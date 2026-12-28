@@ -8,7 +8,7 @@ failed=0
 
 ask_once() { # host database statement
   PGPASSWORD=$(cat "/logins/$2/password") timeout 600 psql -XAtq -v ON_ERROR_STOP=1 \
-    "host=$1 user=$2 dbname=$2 sslmode=require connect_timeout=5" -c "$3"
+    "host=$1 user=$(cat "/logins/$2/username") dbname=$2 sslmode=require connect_timeout=5" -c "$3"
 }
 
 # The operator restarts the copy once, some seconds after its first answer. psql ends with 2

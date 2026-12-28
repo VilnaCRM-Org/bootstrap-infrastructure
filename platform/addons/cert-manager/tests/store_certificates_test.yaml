@@ -1,4 +1,4 @@
-suite: certificates of Kafka and Valkey
+suite: certificates of the stores
 templates:
   - templates/store-certificates.yaml
 release: {name: cert-manager, namespace: cert-manager}
@@ -22,7 +22,7 @@ tests:
     set: {enabled: true}
     documentIndex: 0
     asserts:
-      - hasDocuments: {count: 6}
+      - hasDocuments: {count: 9}
       - equal:
           path: spec
           value:
@@ -57,11 +57,30 @@ tests:
           path: subjects
           value: [{kind: ServiceAccount, name: tls-copy, namespace: valkey-test}]
         documentIndex: 5
+      - equal:
+          path: rules
+          value: [{apiGroups: [""], resources: [secrets], resourceNames: [pg-server-tls], verbs: [get]}]
+        documentIndex: 7
+      - equal:
+          path: subjects
+          value: [{kind: ServiceAccount, name: tls-copy, namespace: databases}]
+        documentIndex: 8
+  - it: gives the server of the databases no client certificate, and the names of its Services
+    values: [../values-test.yaml]
+    set: {enabled: true}
+    documentIndex: 6
+    asserts:
+      - equal: {path: spec.secretName, value: pg-server-tls}
+      - equal: {path: spec.commonName, value: pg-rw}
+      - equal: {path: spec.usages, value: [digital signature, key encipherment, server auth]}
+      - contains: {path: spec.dnsNames, content: pg-rw.databases.svc}
+      - contains: {path: spec.dnsNames, content: pg-pooler.databases.svc.cluster.local}
+      - lengthEqual: {path: spec.dnsNames, count: 16}
   - it: names the stores of prod, and lets only their Jobs read
     values: [../values-prod.yaml]
     set: {enabled: true}
     asserts:
-      - hasDocuments: {count: 6}
+      - hasDocuments: {count: 9}
       - equal:
           path: spec.dnsNames
           value: [kafka.kafka.svc, kafka.kafka.svc.cluster.local, "*.kafka-headless.kafka.svc.cluster.local"]
@@ -74,3 +93,7 @@ tests:
           path: subjects
           value: [{kind: ServiceAccount, name: tls-copy, namespace: valkey}]
         documentSelector: {path: '$[?(@.kind == "RoleBinding")].metadata.name', value: valkey-tls-read}
+      - equal:
+          path: subjects
+          value: [{kind: ServiceAccount, name: tls-copy, namespace: databases}]
+        documentSelector: {path: '$[?(@.kind == "RoleBinding")].metadata.name', value: pg-server-tls-read}

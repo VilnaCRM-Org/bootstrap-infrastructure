@@ -23,6 +23,8 @@ namespaces:
     enabled: true
   kafka:
     enabled: true
+  logs:
+    enabled: true
   observability:
     enabled: true
   release-report:

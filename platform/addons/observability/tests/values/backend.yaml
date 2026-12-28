@@ -19,9 +19,10 @@ targets:
   # 8081 is `iam-control`; its tenant opens it with `scrapePorts: [9092, 8081]`.
   - {namespace: argo-rollouts-api-gateway, ports: [8090]}
   - {namespace: api-gateway-test, ports: [9092, 8081]}
-watch: [user-service-test, core-service-test, notification-service-test, api-gateway-test]
+  - {namespace: logs, ports: [9428, 9598]}
+watch: [user-service-test, core-service-test, notification-service-test, api-gateway-test, logs]
 victoria-metrics-operator:
-  watchNamespaces: [observability, user-service-test, core-service-test, notification-service-test, api-gateway-test]
+  watchNamespaces: [observability, user-service-test, core-service-test, notification-service-test, api-gateway-test, logs]
 # These services bring their own alerts about their pods.
 workloads: [user-service-test, core-service-test, notification-service-test]
 # Only a service with a route of the edge has recording rules here. The canary analysis of

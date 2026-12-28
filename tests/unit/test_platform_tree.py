@@ -2121,6 +2121,22 @@ def test_pt014_an_environment_only_switches_known_namespaces(
     ]
 
 
+@pytest.mark.parametrize(
+    ("entry", "allowed"),
+    [
+        ({"enabled": True, "podSecurity": "privileged"}, True),
+        ({"enabled": True}, False),
+        ({"enabled": True, "podSecurity": "baseline"}, False),
+        ({"enabled": True, "podSecurity": "privileged", "more": 1}, False),
+    ],
+)
+def test_pt014_only_the_reviewed_namespace_is_privileged(
+    entry: dict[str, Any], allowed: bool
+) -> None:
+    assert pt.PRIVILEGED_NAMESPACES == {"logs"}
+    assert pt._namespace_entries_ok({"logs": entry}, ["logs"]) is allowed
+
+
 def test_pt014_namespaces_are_never_pruned(owner: Path) -> None:
     overlay = {"annotations": {pt.SYNC_OPTIONS_KEY: "Prune=true"}}
     file = f"{NAMESPACES}/values-prod.yaml"

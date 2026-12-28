@@ -1,0 +1,140 @@
+{{- if and .Values.enabled .Values.proxy.enabled }}
+# The way of iam-control to the store in prod: a login for one query address and
+# the health check, and only for the lines of iam-gateway. The store joins the filter of
+# files/proxy.yaml to every query and subquery, and a filter that a client adds can only
+# narrow it (tests/unit/test_platform_logs.py pins the form of it).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: victoria-logs-gateway
+  labels:
+    {{- include "logs.proxyLabels" . | nindent 4 }}
+data:
+  auth.yaml: |
+    {{- include "logs.proxyConfig" . | nindent 4 }}
+---
+# Strict scope: it unseals only under this name in this namespace, and only with the
+# sealing key of its cluster.
+apiVersion: bitnami.com/v1alpha1
+kind: SealedSecret
+metadata:
+  name: {{ .Values.proxy.secretName }}
+  namespace: {{ .Release.Namespace }}
+spec:
+  encryptedData:
+    password: {{ required "proxy.encryptedPassword is required" .Values.proxy.encryptedPassword }}
+  template:
+    metadata:
+      name: {{ .Values.proxy.secretName }}
+      namespace: {{ .Release.Namespace }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: victoria-logs-gateway
+  labels:
+    {{- include "logs.proxyLabels" . | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "logs.proxyLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "logs.proxyLabels" . | nindent 8 }}
+      annotations:
+        checksum/config: {{ include "logs.proxyConfig" . | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: vmauth
+          image: {{ include "logs.image" .Values.proxy.image }}
+          args:
+            - -auth.config=/etc/vmauth/auth.yaml
+            # The egress class `logs` of the tenancy knows this port only.
+            - -httpListenAddr=:9428
+            # Its own metrics, flags and profiles. Only the probe of the node gets there.
+            - -httpInternalListenAddr=:8081
+          env:
+            - name: PROXY_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.proxy.secretName }}
+                  key: password
+          ports:
+            - name: http
+              containerPort: 9428
+            - name: internal
+              containerPort: 8081
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: internal
+          resources:
+            {{- toYaml .Values.proxy.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: config
+              mountPath: /etc/vmauth
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: victoria-logs-gateway
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: victoria-logs-gateway
+  labels:
+    {{- include "logs.proxyLabels" . | nindent 4 }}
+spec:
+  selector:
+    {{- include "logs.proxyLabels" . | nindent 4 }}
+  ports:
+    - name: http
+      port: 9428
+      targetPort: http
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: victoria-logs-gateway
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "logs.proxyLabels" . | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.proxy.namespace }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: iam-control
+      ports:
+        - protocol: TCP
+          port: 9428
+  egress:
+    {{- include "logs.dns" . | nindent 4 }}
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "logs.storeLabels" . | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: 9428
+{{- end }}

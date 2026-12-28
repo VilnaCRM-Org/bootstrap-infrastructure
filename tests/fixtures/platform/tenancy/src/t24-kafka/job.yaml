@@ -3,12 +3,13 @@
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: provision-fixture-t24
+  name: provision-fixture-t24-0123456789
   namespace: kafka-test
 spec:
   suspend: true
   backoffLimit: 4
   activeDeadlineSeconds: 900
+  ttlSecondsAfterFinished: 86400
   template:
     metadata:
       labels:

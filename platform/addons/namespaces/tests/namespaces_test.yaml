@@ -9,7 +9,7 @@ tests:
   - it: renders the enabled namespaces in prod, without the two pages
     values: [../values.yaml, ../values-prod.yaml]
     asserts:
-      - hasDocuments: {count: 15}
+      - hasDocuments: {count: 16}
       - {equal: {path: metadata.name, value: api-gateway-secrets}, documentIndex: 0}
       - {equal: {path: metadata.name, value: argo-rollouts}, documentIndex: 1}
       - {equal: {path: metadata.name, value: argo-rollouts-api-gateway}, documentIndex: 2}
@@ -21,14 +21,15 @@ tests:
       - {equal: {path: metadata.name, value: edge}, documentIndex: 8}
       - {equal: {path: metadata.name, value: holding-page}, documentIndex: 9}
       - {equal: {path: metadata.name, value: kafka}, documentIndex: 10}
-      - {equal: {path: metadata.name, value: observability}, documentIndex: 11}
-      - {equal: {path: metadata.name, value: release-report}, documentIndex: 12}
-      - {equal: {path: metadata.name, value: sealed-secrets}, documentIndex: 13}
-      - {equal: {path: metadata.name, value: valkey}, documentIndex: 14}
+      - {equal: {path: metadata.name, value: logs}, documentIndex: 11}
+      - {equal: {path: metadata.name, value: observability}, documentIndex: 12}
+      - {equal: {path: metadata.name, value: release-report}, documentIndex: 13}
+      - {equal: {path: metadata.name, value: sealed-secrets}, documentIndex: 14}
+      - {equal: {path: metadata.name, value: valkey}, documentIndex: 15}
   - it: renders the enabled namespaces in test
     values: [../values.yaml, ../values-test.yaml]
     asserts:
-      - hasDocuments: {count: 18}
+      - hasDocuments: {count: 19}
       - {equal: {path: metadata.name, value: api-gateway-secrets}, documentIndex: 0}
       - {equal: {path: metadata.name, value: argo-rollouts}, documentIndex: 1}
       - {equal: {path: metadata.name, value: argo-rollouts-api-gateway}, documentIndex: 2}
@@ -40,13 +41,19 @@ tests:
       - {equal: {path: metadata.name, value: edge}, documentIndex: 8}
       - {equal: {path: metadata.name, value: holding-page}, documentIndex: 9}
       - {equal: {path: metadata.name, value: kafka-test}, documentIndex: 10}
-      - {equal: {path: metadata.name, value: mail-test}, documentIndex: 11}
-      - {equal: {path: metadata.name, value: observability}, documentIndex: 12}
-      - {equal: {path: metadata.name, value: release-report}, documentIndex: 13}
-      - {equal: {path: metadata.name, value: sealed-secrets}, documentIndex: 14}
-      - {equal: {path: metadata.name, value: status-page}, documentIndex: 15}
-      - {equal: {path: metadata.name, value: uptime-page}, documentIndex: 16}
-      - {equal: {path: metadata.name, value: valkey-test}, documentIndex: 17}
+      - {equal: {path: metadata.name, value: logs}, documentIndex: 11}
+      - {equal: {path: metadata.name, value: mail-test}, documentIndex: 12}
+      - {equal: {path: metadata.name, value: observability}, documentIndex: 13}
+      - {equal: {path: metadata.name, value: release-report}, documentIndex: 14}
+      - {equal: {path: metadata.name, value: sealed-secrets}, documentIndex: 15}
+      - {equal: {path: metadata.name, value: status-page}, documentIndex: 16}
+      - {equal: {path: metadata.name, value: uptime-page}, documentIndex: 17}
+      - {equal: {path: metadata.name, value: valkey-test}, documentIndex: 18}
+  - it: only the namespace of the log collector may mount directories of the node
+    values: [../values.yaml, ../values-test.yaml]
+    documentSelector: {path: metadata.name, value: logs}
+    asserts:
+      - equal: {path: "metadata.labels[\"pod-security.kubernetes.io/enforce\"]", value: privileged}
   - it: every namespace enforces the restricted profile and is never pruned
     set:
       namespaces: {argo-rollouts: {enabled: true}}

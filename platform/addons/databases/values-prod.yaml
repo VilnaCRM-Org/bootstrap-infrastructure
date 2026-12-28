@@ -9,6 +9,8 @@ cluster:
   enabled: true
   # The owner decided on 2026-12-27 to start on 19.0; back to false with 19.1.
   allowFirstRelease: true
+  certificate:
+    enabled: true
   instances: 3
   synchronousStandbys: 1
 databases:

@@ -256,6 +256,29 @@ test:
       - kind: ServiceAccount
         name: tls-copy
         namespace: valkey-test
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata:
+      name: pg-server-tls-read
+      namespace: cert-manager
+    rules:
+      - apiGroups: ['']
+        resources: [secrets]
+        resourceNames: [pg-server-tls]
+        verbs: [get]
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata:
+      name: pg-server-tls-read
+      namespace: cert-manager
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: Role
+      name: pg-server-tls-read
+    subjects:
+      - kind: ServiceAccount
+        name: tls-copy
+        namespace: databases
 prod:
   - *base1
   - *base2
@@ -315,3 +338,26 @@ prod:
       - kind: ServiceAccount
         name: tls-copy
         namespace: valkey
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata:
+      name: pg-server-tls-read
+      namespace: cert-manager
+    rules:
+      - apiGroups: ['']
+        resources: [secrets]
+        resourceNames: [pg-server-tls]
+        verbs: [get]
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata:
+      name: pg-server-tls-read
+      namespace: cert-manager
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: Role
+      name: pg-server-tls-read
+    subjects:
+      - kind: ServiceAccount
+        name: tls-copy
+        namespace: databases

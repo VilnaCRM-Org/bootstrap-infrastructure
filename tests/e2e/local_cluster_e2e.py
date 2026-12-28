@@ -1,24 +1,30 @@
 #!/usr/bin/env python3
 """End-to-end tests of the local cluster with real Docker and k3d (E10, S36.32).
 
-    uv run python tests/e2e/local_cluster_e2e.py start|tilt|faults|backends
+    uv run python tests/e2e/local_cluster_e2e.py start|tilt|faults|backends|hooks
 
 ``start`` is the way of a developer on a clean computer: a missing program is named,
 one command starts the cluster, the hosts answer, and a second start works. ``tilt``
 runs Tilt with a test service. ``faults`` proves that a broken hook Job and a Secret
 with data stop an install. ``backends`` turns on the services that wait for their
 images, each with a stand-in, together with the website, the CRM and the data tier.
-Every scenario deletes its cluster.
+``hooks`` proves that Argo CD judges a new release by the hook Job of the library chart
+that belongs to it, and never by an older one (issue 923). Every scenario deletes its
+cluster.
 """
 
 from __future__ import annotations
 
+import itertools
 import json
 import os
+import random
 import shutil
 import subprocess
 import sys
+import time
 from collections.abc import Callable, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -31,7 +37,9 @@ STATE = ROOT / ".artifacts" / "local-cluster"
 # One cluster per scenario, so that they can run side by side.
 SCENARIO = sys.argv[1] if len(sys.argv) > 1 else "start"
 NAME = f"e2e-{SCENARIO}"
-OFFSET = {"start": 0, "tilt": 1, "faults": 2, "backends": 3}.get(SCENARIO, 0)
+OFFSET = {"start": 0, "tilt": 1, "faults": 2, "backends": 3, "hooks": 4}.get(
+    SCENARIO, 0
+)
 PORTS = ("--http-port", str(8180 + OFFSET), "--registry-port", str(5180 + OFFSET))
 BACKENDS = ("user-service", "api-gateway", "notification-service", "core-service")
 # The address of each store and the class of the network rules. A service reaches one
@@ -46,6 +54,10 @@ HISTORY = ("valkey-history.valkey-test.svc", 6379, "valkey-history")
 CONNECT = (
     "import socket, sys; socket.create_connection((sys.argv[1], int(sys.argv[2])), 10)"
 )
+HOOKS = "hooks"
+HOOK_SECONDS = 90
+# The phases of the hooks of the library chart: the migration and the Job for Kafka.
+PHASES = {"presync": "PreSync", "sync": "Sync"}
 
 
 def run(
@@ -153,11 +165,16 @@ def stand_ins(folder: Path) -> tuple[Path, dict[str, list[tuple[str, int, str]]]
     return target, reach
 
 
+def kubectl(namespace: str, *args: str) -> list[str]:
+    """A command of the pinned kubectl for the cluster of this scenario."""
+    program = next(STATE.glob("tools-*/bin/kubectl"))
+    argv = [str(program), "--kubeconfig", str(STATE / NAME / "kubeconfig")]
+    return [*argv, "--namespace", namespace, *args]
+
+
 def connect(name: str, host: str, port: int) -> bool:
     """Whether a pod of the service opens a connection to a store."""
-    kubectl = next(STATE.glob("tools-*/bin/kubectl"))
-    argv = [str(kubectl), "--kubeconfig", str(STATE / NAME / "kubeconfig")]
-    argv += ["--namespace", f"{name}-test"]
+    argv = kubectl(f"{name}-test")
     pods = subprocess.run(
         [*argv, "get", "pods", "--field-selector=status.phase=Running", "-o", "name"],
         text=True,
@@ -187,11 +204,156 @@ def backends(_services: Sequence[str]) -> None:
             expect(connect(name, host, port), f"{name} reaches {host}:{port}")
 
 
+def hook_applications(names: Sequence[str]) -> None:
+    """Serve the migration Job of the real library chart to one Application per name."""
+    folder = STATE / NAME / "srv" / HOOKS
+    shutil.copytree(ROOT / "tests/charts/vilna-service-consumer", folder)
+    shutil.copytree(ROOT / "charts/vilna-service", folder / "charts/vilna-service")
+    shutil.copy(FIXTURES / "hooks/templates/all.yaml", folder / "templates")
+    git = "git -c user.name=e2e -c user.email=e2e@invalid -c commit.gpgsign=false"
+    for step in ("init -q -b main", "add --all", "commit -q -m chart"):
+        subprocess.run([*git.split(), *step.split()], cwd=folder, check=True)
+    # The image of Argo CD is on the node already.
+    path = "jsonpath={.spec.template.spec.containers[0].image}"
+    argv = kubectl("vilna-local", "get", "deployment/git", "-o", path)
+    image, _, digest = subprocess.check_output(argv, text=True).partition("@")
+    objects = list(yaml.safe_load_all((FIXTURES / "hooks/objects.yaml").read_text()))
+    template = objects.pop()
+    for name in names:
+        kind, phase, _number = name.split("-")
+        library = {
+            "name": name,
+            "image": {"repository": image.rpartition(":")[0], "digest": digest},
+            "migration": {"enabled": True, "command": ["true"]},
+        }
+        shape = {"fixed": kind == "fixed", "phase": PHASES[phase]}
+        app = json.loads(json.dumps(template))
+        app["metadata"]["name"] = name
+        helm = {"valuesObject": {"vilna-service": library, **shape}}
+        app["spec"]["source"]["helm"] = helm
+        objects.append(app)
+    argv = kubectl("argocd", "apply", "-f", "-")
+    subprocess.run(argv, input=yaml.safe_dump_all(objects), text=True, check=True)
+
+
+def slow_cache() -> None:
+    """Let Argo CD see a change up to 10 s late instead of 0.1 s, by its own setting.
+
+    A slow watch does the same. Without it the fault of issue 923 is there too, but not
+    in every run. Argo CD manages this ConfigMap and would set it back, so its
+    controller restarts at once.
+    """
+    setting = {"controller.cluster.cache.events.processing.interval": "10s"}
+    patch = ("patch", "configmap/argocd-cmd-params-cm", "--type=merge", "-p")
+    pod = "pod/argocd-application-controller-0"
+    for args in (
+        (*patch, json.dumps({"data": setting})),
+        ("delete", pod),
+        ("wait", "--for=create", pod, "--timeout=60s"),
+        ("wait", "--for=condition=Ready", pod, "--timeout=120s"),
+    ):
+        subprocess.run(kubectl("argocd", *args), check=True)
+
+
+def follow(namespace: str, kind: str, *fields: str) -> subprocess.Popen[str]:
+    """Write one line with these fields to a file at every change of an object."""
+    line = " ".join(f"{{{field}}}" for field in fields)
+    argv = kubectl(namespace, "get", kind, "--watch", "-o", f"jsonpath={line}\n")
+    with (STATE / NAME / f"{kind}.txt").open("w") as target:
+        return subprocess.Popen(argv, stdout=target, text=True)
+
+
+def seen(kind: str) -> list[list[str]]:
+    """The lines that ``follow`` wrote so far."""
+    text = (STATE / NAME / f"{kind}.txt").read_text(encoding="utf-8")
+    return [line.split() for line in text.splitlines()]
+
+
+def verdicts() -> dict[tuple[str, str], str]:
+    """How Argo CD judged each release of each Application."""
+    rows = [row for row in seen("applications") if len(row) == 3]
+    final = ("Succeeded", "Failed", "Error")
+    return {(name, release): phase for name, release, phase in rows if phase in final}
+
+
+def release_in_turn(name: str, until: float) -> None:
+    """Sync one release after the other; the hook of every second one ends with 3."""
+    for release in itertools.count():
+        migration = {"command": ["sh", "-c", f"exit {release % 2 * 3}"]}
+        library = {"config": {"RELEASE": str(release)}, "migration": migration}
+        source = {"helm": {"valuesObject": {"vilna-service": library}}}
+        info = [{"name": "release", "value": str(release)}]
+        operation = {"info": info, "sync": {"prune": True}}
+        patch = json.dumps({"spec": {"source": source}, "operation": operation})
+        argv = ("patch", f"applications/{name}", "--type=merge", "-p", patch)
+        subprocess.run(kubectl("argocd", *argv), check=True, capture_output=True)
+        while (name, str(release)) not in verdicts():
+            if time.monotonic() > until + 120:
+                raise SystemExit(f"FAILED: release {release} of {name} did not end")
+            time.sleep(0.2)
+        if time.monotonic() > until:
+            return
+        # Without chance the syncs would follow the ticks of the cache.
+        time.sleep(random.uniform(0, 5))
+
+
+def wrong_verdicts(kind: str) -> list[str]:
+    """Syncs that ended otherwise than their own Job, known by its UID in the watch."""
+    jobs: dict[tuple[str, str], dict[str, list[str]]] = {}
+    for uid, name, release, *conditions in seen("jobs"):
+        jobs.setdefault((name, release), {})[uid] = conditions
+    found = []
+    for (name, release), phase in verdicts().items():
+        own = list(jobs.get((name, release), {}).values())
+        result = "Complete" if phase == "Succeeded" else "Failed"
+        if name.startswith(kind) and not any(result in item for item in own):
+            found.append(f"{phase}: release {release} of {name}, its Job: {own}")
+    return found
+
+
+def hooks(_services: Sequence[str]) -> None:
+    """Issue 923: a new release is judged by its own hook Job, never by an older one."""
+    expect(run("up", *file("services"))[0] == 0, "the cluster starts")
+    names = [
+        f"{kind}-{phase}-{number}"
+        for kind in ("fixed", "library")
+        for phase in PHASES
+        for number in range(3)
+    ]
+    hook_applications(names)
+    slow_cache()
+    state = ".status.operationState"
+    app = r".metadata.labels.app\.kubernetes\.io/instance"
+    release = ".spec.template.spec.containers[0].env[0].value"
+    syncs = (".metadata.name", f"{state}.operation.info[0].value", f"{state}.phase")
+    jobs = (".metadata.uid", app, release, ".status.conditions[*].type")
+    watches = [follow("argocd", "applications", *syncs), follow(HOOKS, "jobs", *jobs)]
+    until = time.monotonic() + HOOK_SECONDS
+    with ThreadPoolExecutor(len(names)) as pool:
+        list(pool.map(release_in_turn, names, itertools.repeat(until)))
+    # A Job that Argo CD did not wait for still runs.
+    time.sleep(10)
+    for watch in watches:
+        watch.terminate()
+    broken = [name for name, number in verdicts() if int(number) % 2]
+    wrong = {kind: wrong_verdicts(kind) for kind in ("fixed", "library")}
+    for kind, lines in wrong.items():
+        tries = sum(name.startswith(kind) for name in broken)
+        print("\n  ".join([f"{kind}: {tries} releases with a broken hook", *lines]))
+    # Without a broken release of each Application the last check would prove nothing.
+    expect(set(broken) == set(names), "every Application had a release that must fail")
+    missed = [line for line in wrong["fixed"] if line.startswith("Succeeded")]
+    text = f"with a fixed name {len(missed)} syncs Succeeded, but their Job did not"
+    expect(bool(missed), text)
+    expect(not wrong["library"], "with the library chart each Job decides its own sync")
+
+
 SCENARIOS: dict[str, Callable[[Sequence[str]], None]] = {
     "start": start,
     "tilt": tilt,
     "faults": faults,
     "backends": backends,
+    "hooks": hooks,
 }
 
 

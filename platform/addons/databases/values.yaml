@@ -41,12 +41,25 @@ cluster:
     work_mem: 4MB
     maintenance_work_mem: 64MB
     autovacuum_max_workers: "2"
+  # The certificate of the server and of the Pooler, from the private CA of the add-on
+  # cert-manager (its `storeCertificates`), so that a client can verify the server. A Job copies
+  # it here before the cluster changes. Off, the operator makes its own CA, which lives 90 days.
+  certificate:
+    enabled: false
+    secret: pg-server-tls
 
-# One entry per service: a database and its only login, the owner, with the same name.
-# `namespace` holds the pods of the service. `pooled` says that it connects through the
-# Pooler, `direct` how many connections it opens to `pg-rw` itself: both make the limit of
+# One entry per service: a database and the login that owns it, `owner`, by default with the
+# same name. `namespace` holds the pods of the service. `pooled` says that it connects through
+# the Pooler, `direct` how many connections it opens to `pg-rw` itself: both make the limit of
 # the login. `encryptedPassword` is what kubeseal prints for the key `password` of the
 # Secret `<name>-login` in this namespace; it is not a secret.
+#
+# `runtime` is a second login for the running service. It may connect and use the schema
+# `public`, and gets every other right from the owner. Its Secret is `<name>-runtime-login`.
+# Until its password is sealed, it exists and nobody can log in with it.
+# `retired` names old logins of the service: they stay without a login or a password. Taken out
+# of the list in a later change, Argo CD deletes them. Only after every environment has them
+# as retired (docs/databases.md): else the old login keeps working there.
 databases:
   core:
     namespace: core-service
@@ -58,11 +71,19 @@ databases:
       encryptedPassword: ""
   # Advisory locks and LISTEN need a session, so the gateway never uses the Pooler. It has no
   # copy here: Traefik can read the Secrets of its namespace (docs/databases.md, ADR-52).
+  # The owner runs the migration, one pool of 10. Three pods hold up to 34 connections of the
+  # runtime login during a rollout, and the Job `iam-bootstrap` keeps 6 more.
   gateway:
     namespace: api-gateway
+    owner: iam_owner
     pooled: false
-    direct: 30
+    direct: 10
     encryptedPassword: ""
+    runtime:
+      login: iam_runtime
+      direct: 40
+      encryptedPassword: ""
+    retired: [gateway]
   # Direct: the migration Job. It runs before the objects of its own chart exist, so this
   # add-on puts the Secret `copy.secret` into `namespace`: the same password, sealed for that
   # namespace. Empty, there is no copy; the namespace must exist first.
@@ -91,7 +112,8 @@ pooler:
   parameters:
     max_client_conn: "400"
     default_pool_size: "20"
-    reserve_pool_size: "5"
+    # No reserve: its connections went to the gateway, and max_connections is full in prod.
+    reserve_pool_size: "0"
     reserve_pool_timeout: "3"
     max_prepared_statements: "200"
     query_wait_timeout: "5"
@@ -164,6 +186,14 @@ annotations:
   # The key and the store of a drill, before the copy.
   restoreKey:
     argocd.argoproj.io/sync-wave: "4"
+  # A login that is out of use is not kept once it leaves the list.
+  retired:
+    argocd.argoproj.io/sync-wave: "3"
+  # Part of every sync, after its account and script and before the cluster.
+  tlsCopy:
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    argocd.argoproj.io/sync-wave: "1"
   # The restored copy comes last and is not kept.
   restore:
     argocd.argoproj.io/sync-wave: "5"
@@ -190,6 +220,14 @@ plugin:
       memory: 48Mi
     limits:
       memory: 128Mi
+
+# The Job that copies the certificate of `cluster.certificate` from the namespace
+# `cert-manager`. The same image as in the add-ons kafka and valkey.
+tlsCopy:
+  image:
+    repository: docker.io/library/python
+    tag: 3.14.10-alpine3.24
+    digest: sha256:5862d971d1f0ae26b258cefa4e893556b1d3aba81bd2ff30888704ad378bab67
 
 cloudnative-pg:
   fullnameOverride: cnpg-controller-manager

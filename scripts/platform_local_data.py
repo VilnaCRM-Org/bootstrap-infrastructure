@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 import _cluster_secrets_keys as keys
+import platform_databases as pd
 import platform_secrets_e2e as sealing
 import platform_tree as pt
 from cryptography import x509
@@ -85,6 +86,10 @@ def sealed_databases(
         plain, client = password().encode(), f"{entry['namespace']}-test"
         login = sealing.seal(certificate, DATABASES, f"{name}-login", plain)
         sealed[name] = {"namespace": client, "encryptedPassword": login}
+        if entry.get("runtime"):
+            plain_too, where = password().encode(), f"{name}-runtime-login"
+            own = sealing.seal(certificate, DATABASES, where, plain_too)
+            sealed[name]["runtime"] = {"encryptedPassword": own}
         if entry.get("copy"):
             copied = sealing.seal(certificate, client, entry["copy"]["secret"], plain)
             sealed[name]["copy"] = {"encryptedPassword": copied}
@@ -132,13 +137,13 @@ def _logins(tree: Path, _password: Password) -> list[dict[str, Any]]:
     base = pt._load_yaml_file(folder / "values.yaml")
     values = pt._merge(base, pt._load_yaml_file(folder / "values-local.yaml"))
     made = []
-    for name, entry in values["databases"].items():
-        places = [(DATABASES, f"{name}-login")]
-        copy = entry.get("copy") or {}
+    for login in pd.logins(values):
+        places = [(DATABASES, login.secret)]
+        copy = values["databases"][login.database].get("copy") or {}
         if copy.get("encryptedPassword"):
-            places.append((entry["namespace"], copy["secret"]))
+            places.append((login.space, copy["secret"]))
         for space, title in places:
-            item = dev_secret(space, title, {"username": name})
+            item = dev_secret(space, title, {"username": login.name})
             item["metadata"]["annotations"] = dict(KEEP)
             made.append({**item, "type": "kubernetes.io/basic-auth"})
     return made

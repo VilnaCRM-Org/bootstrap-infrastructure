@@ -13,10 +13,11 @@ tenant:
   kafka: true
   gateway: true
   size: small
-  # The synthetic load enters over the host `api` of the edge, which only test has.
+  # The synthetic load enters over the host `api` of the edge. Without it a canary has no
+  # requests, because nobody uses the gateway before its public name.
   syntheticLoad:
     test: true
-    prod: false
+    prod: true
   # Prod stays off until the launch there (docs/backend-launch.md).
   deploy:
     test: true

@@ -26,10 +26,13 @@ targets:
     ports: [9092, 8081]
   - namespace: user-service-test
     ports: [9090, 9091]
+  # Vector and the log store (docs/edge-and-logs.md).
+  - namespace: logs
+    ports: [9428, 9598]
 # The backend services (docs/backend-launch.md, "Switch on the metrics").
-watch: [user-service-test, api-gateway-test]
+watch: [user-service-test, api-gateway-test, logs]
 victoria-metrics-operator:
-  watchNamespaces: [observability, user-service-test, api-gateway-test]
+  watchNamespaces: [observability, user-service-test, api-gateway-test, logs]
 # The gateway has a route of the edge, so it is in `services`.
 workloads: [user-service-test]
 metrics:

@@ -2,685 +2,787 @@
 # so manifest scanners do not treat the quotas and limits as live manifests.
 tenant: api-gateway
 objects:
-  - apiVersion: v1
-    kind: Namespace
-    metadata:
-      name: api-gateway
-      labels:
-        vilna.io/service: api-gateway
-        vilna.io/env: prod
-        vilna.io/team: platform
-        vilna.io/tier: service
-        policy.sigstore.dev/include: 'true'
-        pod-security.kubernetes.io/enforce: restricted
-        pod-security.kubernetes.io/audit: restricted
-        pod-security.kubernetes.io/warn: restricted
-      annotations:
-        argocd.argoproj.io/sync-options: Prune=false,Delete=false
-  - apiVersion: v1
-    kind: Namespace
-    metadata:
-      name: api-gateway-test
-      labels:
-        vilna.io/service: api-gateway
-        vilna.io/env: test
-        vilna.io/team: platform
-        vilna.io/tier: service
-        policy.sigstore.dev/include: 'true'
-        pod-security.kubernetes.io/enforce: restricted
-        pod-security.kubernetes.io/audit: restricted
-        pod-security.kubernetes.io/warn: restricted
-      annotations:
-        argocd.argoproj.io/sync-options: Prune=false,Delete=false
-  - apiVersion: networking.k8s.io/v1
-    kind: NetworkPolicy
-    metadata:
-      name: default-deny
-      namespace: api-gateway
-    spec:
-      podSelector: {}
-      policyTypes:
-        - Ingress
-        - Egress
-  - apiVersion: networking.k8s.io/v1
-    kind: NetworkPolicy
-    metadata:
-      name: allow-dns
-      namespace: api-gateway
-    spec:
-      podSelector: {}
-      policyTypes:
-        - Egress
-      egress:
-        - to:
-            - namespaceSelector:
-                matchLabels:
-                  kubernetes.io/metadata.name: kube-system
-              podSelector:
-                matchLabels:
-                  k8s-app: kube-dns
-          ports:
-            - protocol: UDP
-              port: 53
-            - protocol: TCP
-              port: 53
-  - apiVersion: networking.k8s.io/v1
-    kind: NetworkPolicy
-    metadata:
-      name: allow-same-namespace
-      namespace: api-gateway
-    spec:
-      podSelector: {}
-      policyTypes:
-        - Ingress
-        - Egress
-      ingress:
-        - from:
-            - podSelector: {}
-      egress:
-        - to:
-            - podSelector: {}
-  - apiVersion: networking.k8s.io/v1
-    kind: NetworkPolicy
-    metadata:
-      name: ingress-edge
-      namespace: api-gateway
-    spec:
-      podSelector: {}
-      policyTypes:
-        - Ingress
-      ingress:
-        - from:
-            - namespaceSelector:
-                matchLabels:
-                  kubernetes.io/metadata.name: edge
-          ports:
-            - protocol: TCP
-              port: 8080
-  - apiVersion: networking.k8s.io/v1
-    kind: NetworkPolicy
-    metadata:
-      name: ingress-observability
-      namespace: api-gateway
-    spec:
-      podSelector: {}
-      policyTypes:
-        - Ingress
-      ingress:
-        - from:
-            - namespaceSelector:
-                matchLabels:
-                  kubernetes.io/metadata.name: observability
-          ports:
-            - protocol: TCP
-              port: 9092
-            - protocol: TCP
-              port: 8081
-  - apiVersion: networking.k8s.io/v1
-    kind: NetworkPolicy
-    metadata:
-      name: ingress-gateway-control
-      namespace: api-gateway
-    spec:
-      podSelector: {}
-      policyTypes:
-        - Ingress
-      ingress:
-        - from:
-            - namespaceSelector:
-                matchLabels:
-                  vilna.io/tier: service
-                  vilna.io/env: prod
-              podSelector:
-                matchLabels:
-                  vilna.io/egress-gateway-control: 'true'
-          ports:
-            - protocol: TCP
-              port: 8081
-  - apiVersion: networking.k8s.io/v1
-    kind: NetworkPolicy
-    metadata:
-      name: egress-services
-      namespace: api-gateway
-    spec:
-      podSelector: {}
-      policyTypes:
-        - Egress
-      egress:
-        - to:
-            - namespaceSelector:
-                matchLabels:
-                  vilna.io/tier: service
-                  vilna.io/env: prod
-          ports:
-            - protocol: TCP
-              port: 8080
-  - apiVersion: networking.k8s.io/v1
-    kind: NetworkPolicy
-    metadata:
-      name: egress-databases
-      namespace: api-gateway
-    spec:
-      podSelector:
-        matchLabels:
-          vilna.io/egress-databases: 'true'
-      policyTypes:
-        - Egress
-      egress:
-        - to:
-            - namespaceSelector:
-                matchLabels:
-                  kubernetes.io/metadata.name: databases
-          ports:
-            - protocol: TCP
-              port: 5432
-  - apiVersion: networking.k8s.io/v1
-    kind: NetworkPolicy
-    metadata:
-      name: egress-kafka
-      namespace: api-gateway
-    spec:
-      podSelector:
-        matchLabels:
-          vilna.io/egress-kafka: 'true'
-      policyTypes:
-        - Egress
-      egress:
-        - to:
-            - namespaceSelector:
-                matchLabels:
-                  kubernetes.io/metadata.name: kafka
-          ports:
-            - protocol: TCP
-              port: 9093
-  - apiVersion: networking.k8s.io/v1
-    kind: NetworkPolicy
-    metadata:
-      name: egress-valkey
-      namespace: api-gateway
-    spec:
-      podSelector:
-        matchLabels:
-          vilna.io/egress-valkey: 'true'
-      policyTypes:
-        - Egress
-      egress:
-        - to:
-            - namespaceSelector:
-                matchLabels:
-                  kubernetes.io/metadata.name: valkey
-          ports:
-            - protocol: TCP
-              port: 6379
-            - protocol: TCP
-              port: 26379
-  - apiVersion: networking.k8s.io/v1
-    kind: NetworkPolicy
-    metadata:
-      name: egress-logs
-      namespace: api-gateway
-    spec:
-      podSelector:
-        matchLabels:
-          vilna.io/egress-logs: 'true'
-      policyTypes:
-        - Egress
-      egress:
-        - to:
-            - namespaceSelector:
-                matchLabels:
-                  kubernetes.io/metadata.name: logs
-          ports:
-            - protocol: TCP
-              port: 9428
-  - apiVersion: networking.k8s.io/v1
-    kind: NetworkPolicy
-    metadata:
-      name: default-deny
-      namespace: api-gateway-test
-    spec:
-      podSelector: {}
-      policyTypes:
-        - Ingress
-        - Egress
-  - apiVersion: networking.k8s.io/v1
-    kind: NetworkPolicy
-    metadata:
-      name: allow-dns
-      namespace: api-gateway-test
-    spec:
-      podSelector: {}
-      policyTypes:
-        - Egress
-      egress:
-        - to:
-            - namespaceSelector:
-                matchLabels:
-                  kubernetes.io/metadata.name: kube-system
-              podSelector:
-                matchLabels:
-                  k8s-app: kube-dns
-          ports:
-            - protocol: UDP
-              port: 53
-            - protocol: TCP
-              port: 53
-  - apiVersion: networking.k8s.io/v1
-    kind: NetworkPolicy
-    metadata:
-      name: allow-same-namespace
-      namespace: api-gateway-test
-    spec:
-      podSelector:
-        matchExpressions:
-          - key: vilna.io/egress-synthetic-load
-            operator: DoesNotExist
-      policyTypes:
-        - Ingress
-        - Egress
-      ingress:
-        - from:
-            - podSelector: {}
-      egress:
-        - to:
-            - podSelector: {}
-  - apiVersion: networking.k8s.io/v1
-    kind: NetworkPolicy
-    metadata:
-      name: ingress-edge
-      namespace: api-gateway-test
-    spec:
-      podSelector: {}
-      policyTypes:
-        - Ingress
-      ingress:
-        - from:
-            - namespaceSelector:
-                matchLabels:
-                  kubernetes.io/metadata.name: edge
-          ports:
-            - protocol: TCP
-              port: 8080
-  - apiVersion: networking.k8s.io/v1
-    kind: NetworkPolicy
-    metadata:
-      name: ingress-observability
-      namespace: api-gateway-test
-    spec:
-      podSelector: {}
-      policyTypes:
-        - Ingress
-      ingress:
-        - from:
-            - namespaceSelector:
-                matchLabels:
-                  kubernetes.io/metadata.name: observability
-          ports:
-            - protocol: TCP
-              port: 9092
-            - protocol: TCP
-              port: 8081
-  - apiVersion: networking.k8s.io/v1
-    kind: NetworkPolicy
-    metadata:
-      name: ingress-gateway-control
-      namespace: api-gateway-test
-    spec:
-      podSelector: {}
-      policyTypes:
-        - Ingress
-      ingress:
-        - from:
-            - namespaceSelector:
-                matchLabels:
-                  vilna.io/tier: service
-                  vilna.io/env: test
-              podSelector:
-                matchLabels:
-                  vilna.io/egress-gateway-control: 'true'
-          ports:
-            - protocol: TCP
-              port: 8081
-  - apiVersion: networking.k8s.io/v1
-    kind: NetworkPolicy
-    metadata:
-      name: egress-services
-      namespace: api-gateway-test
-    spec:
-      podSelector:
-        matchExpressions:
-          - key: vilna.io/egress-synthetic-load
-            operator: DoesNotExist
-      policyTypes:
-        - Egress
-      egress:
-        - to:
-            - namespaceSelector:
-                matchLabels:
-                  vilna.io/tier: service
-                  vilna.io/env: test
-          ports:
-            - protocol: TCP
-              port: 8080
-  - apiVersion: networking.k8s.io/v1
-    kind: NetworkPolicy
-    metadata:
-      name: egress-synthetic-load
-      namespace: api-gateway-test
-    spec:
-      podSelector:
-        matchLabels:
-          vilna.io/egress-synthetic-load: 'true'
-      policyTypes:
-        - Egress
-      egress:
-        - to:
-            - namespaceSelector:
-                matchLabels:
-                  kubernetes.io/metadata.name: edge
-              podSelector:
-                matchLabels:
-                  app.kubernetes.io/name: traefik
-          ports:
-            - protocol: TCP
-              port: 8001
-  - apiVersion: networking.k8s.io/v1
-    kind: NetworkPolicy
-    metadata:
-      name: egress-databases
-      namespace: api-gateway-test
-    spec:
-      podSelector:
-        matchLabels:
-          vilna.io/egress-databases: 'true'
-      policyTypes:
-        - Egress
-      egress:
-        - to:
-            - namespaceSelector:
-                matchLabels:
-                  kubernetes.io/metadata.name: databases
-          ports:
-            - protocol: TCP
-              port: 5432
-  - apiVersion: networking.k8s.io/v1
-    kind: NetworkPolicy
-    metadata:
-      name: egress-kafka
-      namespace: api-gateway-test
-    spec:
-      podSelector:
-        matchLabels:
-          vilna.io/egress-kafka: 'true'
-      policyTypes:
-        - Egress
-      egress:
-        - to:
-            - namespaceSelector:
-                matchLabels:
-                  kubernetes.io/metadata.name: kafka-test
-          ports:
-            - protocol: TCP
-              port: 9093
-  - apiVersion: networking.k8s.io/v1
-    kind: NetworkPolicy
-    metadata:
-      name: egress-valkey
-      namespace: api-gateway-test
-    spec:
-      podSelector:
-        matchLabels:
-          vilna.io/egress-valkey: 'true'
-      policyTypes:
-        - Egress
-      egress:
-        - to:
-            - namespaceSelector:
-                matchLabels:
-                  kubernetes.io/metadata.name: valkey-test
-          ports:
-            - protocol: TCP
-              port: 6379
-            - protocol: TCP
-              port: 26379
-  - apiVersion: networking.k8s.io/v1
-    kind: NetworkPolicy
-    metadata:
-      name: egress-logs
-      namespace: api-gateway-test
-    spec:
-      podSelector:
-        matchLabels:
-          vilna.io/egress-logs: 'true'
-      policyTypes:
-        - Egress
-      egress:
-        - to:
-            - namespaceSelector:
-                matchLabels:
-                  kubernetes.io/metadata.name: logs
-          ports:
-            - protocol: TCP
-              port: 9428
-  - apiVersion: v1
-    kind: ResourceQuota
-    metadata:
-      name: tenancy
-      namespace: api-gateway
-    spec:
-      hard:
-        requests.cpu: '1'
-        requests.memory: 1Gi
-        limits.memory: 2Gi
-        requests.storage: 20Gi
-        persistentvolumeclaims: '4'
-        requests.ephemeral-storage: 2Gi
-        limits.ephemeral-storage: 4Gi
-        count/configmaps: '40'
-        count/secrets: '40'
-        count/services: '10'
-        count/jobs.batch: '20'
-        pods: '20'
-        services.loadbalancers: '0'
-        services.nodeports: '0'
-  - apiVersion: v1
-    kind: ResourceQuota
-    metadata:
-      name: deny-platform-priority
-      namespace: api-gateway
-    spec:
-      hard:
-        pods: '0'
-      scopeSelector:
-        matchExpressions:
-          - scopeName: PriorityClass
-            operator: In
-            values:
-              - vilna-platform
-              - system-cluster-critical
-              - system-node-critical
-  - apiVersion: v1
-    kind: ResourceQuota
-    metadata:
-      name: tenancy
-      namespace: api-gateway-test
-    spec:
-      hard:
-        requests.cpu: 500m
-        requests.memory: 512Mi
-        limits.memory: 1Gi
-        requests.storage: 5Gi
-        persistentvolumeclaims: '2'
-        requests.ephemeral-storage: 1Gi
-        limits.ephemeral-storage: 2Gi
-        count/configmaps: '20'
-        count/secrets: '20'
-        count/services: '10'
-        count/jobs.batch: '10'
-        pods: '10'
-        services.loadbalancers: '0'
-        services.nodeports: '0'
-  - apiVersion: v1
-    kind: ResourceQuota
-    metadata:
-      name: deny-other-priority
-      namespace: api-gateway-test
-    spec:
-      hard:
-        pods: '0'
-      scopeSelector:
-        matchExpressions:
-          - scopeName: PriorityClass
-            operator: NotIn
-            values:
-              - vilna-test
-  - apiVersion: v1
-    kind: LimitRange
-    metadata:
-      name: tenancy
-      namespace: api-gateway
-    spec:
-      limits:
-        - type: Container
-          defaultRequest:
-            cpu: 50m
-            memory: 64Mi
-            ephemeral-storage: 64Mi
-          default:
-            memory: 256Mi
-            ephemeral-storage: 256Mi
-          max:
-            memory: 2Gi
-            ephemeral-storage: 2Gi
-  - apiVersion: v1
-    kind: LimitRange
-    metadata:
-      name: tenancy
-      namespace: api-gateway-test
-    spec:
-      limits:
-        - type: Container
-          defaultRequest:
-            cpu: 50m
-            memory: 64Mi
-            ephemeral-storage: 64Mi
-          default:
-            memory: 256Mi
-            ephemeral-storage: 256Mi
-          max:
-            memory: 1Gi
-            ephemeral-storage: 1Gi
-  - apiVersion: v1
-    kind: ConfigMap
-    metadata:
-      name: kafka-ca
-      namespace: api-gateway
-    data:
-      ca.crt: |
-        -----BEGIN CERTIFICATE-----
-        MIIBezCCASCgAwIBAgIUUZ5vVc4kglxoKZ0W2qrZwTqBHLYwCgYIKoZIzj0EAwIw
-        GzEZMBcGA1UEAxMQdmlsbmFjcm0tcHJvZC1jYTAeFw0yNjEyMjcyMDQyNTNaFw0z
-        NjEyMjQyMDQyNTNaMBsxGTAXBgNVBAMTEHZpbG5hY3JtLXByb2QtY2EwWTATBgcq
-        hkjOPQIBBggqhkjOPQMBBwNCAAQyrgAHmN+rREYIC2UAgCVQDnnIjbkgtAIg+f5z
-        IkvmbXjm17UIxrHnHeYXsEgN58D4yJx4CKj8mpuqj9o0TkKEo0IwQDAOBgNVHQ8B
-        Af8EBAMCAqQwDwYDVR0TAQH/BAUwAwEB/zAdBgNVHQ4EFgQUXQ7A1aySN7ZYHAA2
-        8odjOYeuBVcwCgYIKoZIzj0EAwIDSQAwRgIhAPmXifCvEItK6YUTBrw7lp2e+dEu
-        P5xhrbt4ppWxyV5KAiEA5k2Z8nch6Ux9xi8ykVTB5pvA88LLHhRE0pa98DfCTcM=
-        -----END CERTIFICATE-----
-  - apiVersion: v1
-    kind: ConfigMap
-    metadata:
-      name: valkey-ca
-      namespace: api-gateway
-    data:
-      ca.crt: |
-        -----BEGIN CERTIFICATE-----
-        MIIBezCCASCgAwIBAgIUUZ5vVc4kglxoKZ0W2qrZwTqBHLYwCgYIKoZIzj0EAwIw
-        GzEZMBcGA1UEAxMQdmlsbmFjcm0tcHJvZC1jYTAeFw0yNjEyMjcyMDQyNTNaFw0z
-        NjEyMjQyMDQyNTNaMBsxGTAXBgNVBAMTEHZpbG5hY3JtLXByb2QtY2EwWTATBgcq
-        hkjOPQIBBggqhkjOPQMBBwNCAAQyrgAHmN+rREYIC2UAgCVQDnnIjbkgtAIg+f5z
-        IkvmbXjm17UIxrHnHeYXsEgN58D4yJx4CKj8mpuqj9o0TkKEo0IwQDAOBgNVHQ8B
-        Af8EBAMCAqQwDwYDVR0TAQH/BAUwAwEB/zAdBgNVHQ4EFgQUXQ7A1aySN7ZYHAA2
-        8odjOYeuBVcwCgYIKoZIzj0EAwIDSQAwRgIhAPmXifCvEItK6YUTBrw7lp2e+dEu
-        P5xhrbt4ppWxyV5KAiEA5k2Z8nch6Ux9xi8ykVTB5pvA88LLHhRE0pa98DfCTcM=
-        -----END CERTIFICATE-----
-  - apiVersion: v1
-    kind: ConfigMap
-    metadata:
-      name: kafka-ca
-      namespace: api-gateway-test
-    data:
-      ca.crt: '-----BEGIN CERTIFICATE-----
+- apiVersion: v1
+  kind: Namespace
+  metadata:
+    name: api-gateway
+    labels:
+      vilna.io/service: api-gateway
+      vilna.io/env: prod
+      vilna.io/team: platform
+      vilna.io/tier: service
+      policy.sigstore.dev/include: 'true'
+      pod-security.kubernetes.io/enforce: restricted
+      pod-security.kubernetes.io/audit: restricted
+      pod-security.kubernetes.io/warn: restricted
+    annotations:
+      argocd.argoproj.io/sync-options: Prune=false,Delete=false
+- apiVersion: v1
+  kind: Namespace
+  metadata:
+    name: api-gateway-test
+    labels:
+      vilna.io/service: api-gateway
+      vilna.io/env: test
+      vilna.io/team: platform
+      vilna.io/tier: service
+      policy.sigstore.dev/include: 'true'
+      pod-security.kubernetes.io/enforce: restricted
+      pod-security.kubernetes.io/audit: restricted
+      pod-security.kubernetes.io/warn: restricted
+    annotations:
+      argocd.argoproj.io/sync-options: Prune=false,Delete=false
+- apiVersion: networking.k8s.io/v1
+  kind: NetworkPolicy
+  metadata:
+    name: default-deny
+    namespace: api-gateway
+  spec:
+    podSelector: {}
+    policyTypes:
+    - Ingress
+    - Egress
+- apiVersion: networking.k8s.io/v1
+  kind: NetworkPolicy
+  metadata:
+    name: allow-dns
+    namespace: api-gateway
+  spec:
+    podSelector: {}
+    policyTypes:
+    - Egress
+    egress:
+    - to:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: kube-system
+        podSelector:
+          matchLabels:
+            k8s-app: kube-dns
+      ports:
+      - protocol: UDP
+        port: 53
+      - protocol: TCP
+        port: 53
+- apiVersion: networking.k8s.io/v1
+  kind: NetworkPolicy
+  metadata:
+    name: allow-same-namespace
+    namespace: api-gateway
+  spec:
+    podSelector:
+      matchExpressions:
+      - key: vilna.io/egress-synthetic-load
+        operator: DoesNotExist
+    policyTypes:
+    - Ingress
+    - Egress
+    ingress:
+    - from:
+      - podSelector: {}
+    egress:
+    - to:
+      - podSelector: {}
+- apiVersion: networking.k8s.io/v1
+  kind: NetworkPolicy
+  metadata:
+    name: ingress-edge
+    namespace: api-gateway
+  spec:
+    podSelector: {}
+    policyTypes:
+    - Ingress
+    ingress:
+    - from:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: edge
+      ports:
+      - protocol: TCP
+        port: 8080
+- apiVersion: networking.k8s.io/v1
+  kind: NetworkPolicy
+  metadata:
+    name: ingress-observability
+    namespace: api-gateway
+  spec:
+    podSelector: {}
+    policyTypes:
+    - Ingress
+    ingress:
+    - from:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: observability
+      ports:
+      - protocol: TCP
+        port: 9092
+      - protocol: TCP
+        port: 8081
+- apiVersion: networking.k8s.io/v1
+  kind: NetworkPolicy
+  metadata:
+    name: ingress-gateway-control
+    namespace: api-gateway
+  spec:
+    podSelector: {}
+    policyTypes:
+    - Ingress
+    ingress:
+    - from:
+      - namespaceSelector:
+          matchLabels:
+            vilna.io/tier: service
+            vilna.io/env: prod
+        podSelector:
+          matchLabels:
+            vilna.io/egress-gateway-control: 'true'
+      ports:
+      - protocol: TCP
+        port: 8081
+- apiVersion: networking.k8s.io/v1
+  kind: NetworkPolicy
+  metadata:
+    name: egress-services
+    namespace: api-gateway
+  spec:
+    podSelector:
+      matchExpressions:
+      - key: vilna.io/egress-synthetic-load
+        operator: DoesNotExist
+    policyTypes:
+    - Egress
+    egress:
+    - to:
+      - namespaceSelector:
+          matchLabels:
+            vilna.io/tier: service
+            vilna.io/env: prod
+      ports:
+      - protocol: TCP
+        port: 8080
+- apiVersion: networking.k8s.io/v1
+  kind: NetworkPolicy
+  metadata:
+    name: egress-synthetic-load
+    namespace: api-gateway
+  spec:
+    podSelector:
+      matchLabels:
+        vilna.io/egress-synthetic-load: 'true'
+    policyTypes:
+    - Egress
+    egress:
+    - to:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: edge
+        podSelector:
+          matchLabels:
+            app.kubernetes.io/name: traefik
+      ports:
+      - protocol: TCP
+        port: 8001
+- apiVersion: networking.k8s.io/v1
+  kind: NetworkPolicy
+  metadata:
+    name: egress-databases
+    namespace: api-gateway
+  spec:
+    podSelector:
+      matchLabels:
+        vilna.io/egress-databases: 'true'
+    policyTypes:
+    - Egress
+    egress:
+    - to:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: databases
+      ports:
+      - protocol: TCP
+        port: 5432
+- apiVersion: networking.k8s.io/v1
+  kind: NetworkPolicy
+  metadata:
+    name: egress-kafka
+    namespace: api-gateway
+  spec:
+    podSelector:
+      matchLabels:
+        vilna.io/egress-kafka: 'true'
+    policyTypes:
+    - Egress
+    egress:
+    - to:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: kafka
+      ports:
+      - protocol: TCP
+        port: 9093
+- apiVersion: networking.k8s.io/v1
+  kind: NetworkPolicy
+  metadata:
+    name: egress-valkey
+    namespace: api-gateway
+  spec:
+    podSelector:
+      matchLabels:
+        vilna.io/egress-valkey: 'true'
+    policyTypes:
+    - Egress
+    egress:
+    - to:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: valkey
+      ports:
+      - protocol: TCP
+        port: 6379
+      - protocol: TCP
+        port: 26379
+- apiVersion: networking.k8s.io/v1
+  kind: NetworkPolicy
+  metadata:
+    name: egress-logs
+    namespace: api-gateway
+  spec:
+    podSelector:
+      matchLabels:
+        vilna.io/egress-logs: 'true'
+    policyTypes:
+    - Egress
+    egress:
+    - to:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: logs
+      ports:
+      - protocol: TCP
+        port: 9428
+- apiVersion: networking.k8s.io/v1
+  kind: NetworkPolicy
+  metadata:
+    name: default-deny
+    namespace: api-gateway-test
+  spec:
+    podSelector: {}
+    policyTypes:
+    - Ingress
+    - Egress
+- apiVersion: networking.k8s.io/v1
+  kind: NetworkPolicy
+  metadata:
+    name: allow-dns
+    namespace: api-gateway-test
+  spec:
+    podSelector: {}
+    policyTypes:
+    - Egress
+    egress:
+    - to:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: kube-system
+        podSelector:
+          matchLabels:
+            k8s-app: kube-dns
+      ports:
+      - protocol: UDP
+        port: 53
+      - protocol: TCP
+        port: 53
+- apiVersion: networking.k8s.io/v1
+  kind: NetworkPolicy
+  metadata:
+    name: allow-same-namespace
+    namespace: api-gateway-test
+  spec:
+    podSelector:
+      matchExpressions:
+      - key: vilna.io/egress-synthetic-load
+        operator: DoesNotExist
+    policyTypes:
+    - Ingress
+    - Egress
+    ingress:
+    - from:
+      - podSelector: {}
+    egress:
+    - to:
+      - podSelector: {}
+- apiVersion: networking.k8s.io/v1
+  kind: NetworkPolicy
+  metadata:
+    name: ingress-edge
+    namespace: api-gateway-test
+  spec:
+    podSelector: {}
+    policyTypes:
+    - Ingress
+    ingress:
+    - from:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: edge
+      ports:
+      - protocol: TCP
+        port: 8080
+- apiVersion: networking.k8s.io/v1
+  kind: NetworkPolicy
+  metadata:
+    name: ingress-observability
+    namespace: api-gateway-test
+  spec:
+    podSelector: {}
+    policyTypes:
+    - Ingress
+    ingress:
+    - from:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: observability
+      ports:
+      - protocol: TCP
+        port: 9092
+      - protocol: TCP
+        port: 8081
+- apiVersion: networking.k8s.io/v1
+  kind: NetworkPolicy
+  metadata:
+    name: ingress-gateway-control
+    namespace: api-gateway-test
+  spec:
+    podSelector: {}
+    policyTypes:
+    - Ingress
+    ingress:
+    - from:
+      - namespaceSelector:
+          matchLabels:
+            vilna.io/tier: service
+            vilna.io/env: test
+        podSelector:
+          matchLabels:
+            vilna.io/egress-gateway-control: 'true'
+      ports:
+      - protocol: TCP
+        port: 8081
+- apiVersion: networking.k8s.io/v1
+  kind: NetworkPolicy
+  metadata:
+    name: egress-services
+    namespace: api-gateway-test
+  spec:
+    podSelector:
+      matchExpressions:
+      - key: vilna.io/egress-synthetic-load
+        operator: DoesNotExist
+    policyTypes:
+    - Egress
+    egress:
+    - to:
+      - namespaceSelector:
+          matchLabels:
+            vilna.io/tier: service
+            vilna.io/env: test
+      ports:
+      - protocol: TCP
+        port: 8080
+- apiVersion: networking.k8s.io/v1
+  kind: NetworkPolicy
+  metadata:
+    name: egress-synthetic-load
+    namespace: api-gateway-test
+  spec:
+    podSelector:
+      matchLabels:
+        vilna.io/egress-synthetic-load: 'true'
+    policyTypes:
+    - Egress
+    egress:
+    - to:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: edge
+        podSelector:
+          matchLabels:
+            app.kubernetes.io/name: traefik
+      ports:
+      - protocol: TCP
+        port: 8001
+- apiVersion: networking.k8s.io/v1
+  kind: NetworkPolicy
+  metadata:
+    name: egress-databases
+    namespace: api-gateway-test
+  spec:
+    podSelector:
+      matchLabels:
+        vilna.io/egress-databases: 'true'
+    policyTypes:
+    - Egress
+    egress:
+    - to:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: databases
+      ports:
+      - protocol: TCP
+        port: 5432
+- apiVersion: networking.k8s.io/v1
+  kind: NetworkPolicy
+  metadata:
+    name: egress-kafka
+    namespace: api-gateway-test
+  spec:
+    podSelector:
+      matchLabels:
+        vilna.io/egress-kafka: 'true'
+    policyTypes:
+    - Egress
+    egress:
+    - to:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: kafka-test
+      ports:
+      - protocol: TCP
+        port: 9093
+- apiVersion: networking.k8s.io/v1
+  kind: NetworkPolicy
+  metadata:
+    name: egress-valkey
+    namespace: api-gateway-test
+  spec:
+    podSelector:
+      matchLabels:
+        vilna.io/egress-valkey: 'true'
+    policyTypes:
+    - Egress
+    egress:
+    - to:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: valkey-test
+      ports:
+      - protocol: TCP
+        port: 6379
+      - protocol: TCP
+        port: 26379
+- apiVersion: networking.k8s.io/v1
+  kind: NetworkPolicy
+  metadata:
+    name: egress-logs
+    namespace: api-gateway-test
+  spec:
+    podSelector:
+      matchLabels:
+        vilna.io/egress-logs: 'true'
+    policyTypes:
+    - Egress
+    egress:
+    - to:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: logs
+      ports:
+      - protocol: TCP
+        port: 9428
+- apiVersion: v1
+  kind: ResourceQuota
+  metadata:
+    name: tenancy
+    namespace: api-gateway
+  spec:
+    hard:
+      requests.cpu: '1'
+      requests.memory: 1Gi
+      limits.memory: 2Gi
+      requests.storage: 20Gi
+      persistentvolumeclaims: '4'
+      requests.ephemeral-storage: 2Gi
+      limits.ephemeral-storage: 4Gi
+      count/configmaps: '40'
+      count/secrets: '40'
+      count/services: '10'
+      count/jobs.batch: '20'
+      pods: '20'
+      services.loadbalancers: '0'
+      services.nodeports: '0'
+- apiVersion: v1
+  kind: ResourceQuota
+  metadata:
+    name: deny-platform-priority
+    namespace: api-gateway
+  spec:
+    hard:
+      pods: '0'
+    scopeSelector:
+      matchExpressions:
+      - scopeName: PriorityClass
+        operator: In
+        values:
+        - vilna-platform
+        - system-cluster-critical
+        - system-node-critical
+- apiVersion: v1
+  kind: ResourceQuota
+  metadata:
+    name: tenancy
+    namespace: api-gateway-test
+  spec:
+    hard:
+      requests.cpu: 500m
+      requests.memory: 512Mi
+      limits.memory: 1Gi
+      requests.storage: 5Gi
+      persistentvolumeclaims: '2'
+      requests.ephemeral-storage: 1Gi
+      limits.ephemeral-storage: 2Gi
+      count/configmaps: '20'
+      count/secrets: '20'
+      count/services: '10'
+      count/jobs.batch: '20'
+      pods: '10'
+      services.loadbalancers: '0'
+      services.nodeports: '0'
+- apiVersion: v1
+  kind: ResourceQuota
+  metadata:
+    name: deny-other-priority
+    namespace: api-gateway-test
+  spec:
+    hard:
+      pods: '0'
+    scopeSelector:
+      matchExpressions:
+      - scopeName: PriorityClass
+        operator: NotIn
+        values:
+        - vilna-test
+- apiVersion: v1
+  kind: LimitRange
+  metadata:
+    name: tenancy
+    namespace: api-gateway
+  spec:
+    limits:
+    - type: Container
+      defaultRequest:
+        cpu: 50m
+        memory: 64Mi
+        ephemeral-storage: 64Mi
+      default:
+        memory: 256Mi
+        ephemeral-storage: 256Mi
+      max:
+        memory: 2Gi
+        ephemeral-storage: 2Gi
+- apiVersion: v1
+  kind: LimitRange
+  metadata:
+    name: tenancy
+    namespace: api-gateway-test
+  spec:
+    limits:
+    - type: Container
+      defaultRequest:
+        cpu: 50m
+        memory: 64Mi
+        ephemeral-storage: 64Mi
+      default:
+        memory: 256Mi
+        ephemeral-storage: 256Mi
+      max:
+        memory: 1Gi
+        ephemeral-storage: 1Gi
+- apiVersion: v1
+  kind: ConfigMap
+  metadata:
+    name: databases-ca
+    namespace: api-gateway
+  data:
+    ca.crt: '-----BEGIN CERTIFICATE-----
 
-        MIIBejCCASCgAwIBAgIUYr/hhwP1kB8icWwg+XCFEtKG9x8wCgYIKoZIzj0EAwIw
+      MIIBezCCASCgAwIBAgIUUZ5vVc4kglxoKZ0W2qrZwTqBHLYwCgYIKoZIzj0EAwIw
 
-        GzEZMBcGA1UEAxMQdmlsbmFjcm0tdGVzdC1jYTAeFw0yNjEyMjcxNjA5MTdaFw0z
+      GzEZMBcGA1UEAxMQdmlsbmFjcm0tcHJvZC1jYTAeFw0yNjEyMjcyMDQyNTNaFw0z
 
-        NjEyMjQxNjA5MTdaMBsxGTAXBgNVBAMTEHZpbG5hY3JtLXRlc3QtY2EwWTATBgcq
+      NjEyMjQyMDQyNTNaMBsxGTAXBgNVBAMTEHZpbG5hY3JtLXByb2QtY2EwWTATBgcq
 
-        hkjOPQIBBggqhkjOPQMBBwNCAARwaiHwUOLDq/uPAPAt5JYUaVsZtGpATFcQ8sSl
+      hkjOPQIBBggqhkjOPQMBBwNCAAQyrgAHmN+rREYIC2UAgCVQDnnIjbkgtAIg+f5z
 
-        leJjG9KDutwzW46r1yl14psez33+k9JLMO+sbQ2Eg2m7P/CFo0IwQDAOBgNVHQ8B
+      IkvmbXjm17UIxrHnHeYXsEgN58D4yJx4CKj8mpuqj9o0TkKEo0IwQDAOBgNVHQ8B
 
-        Af8EBAMCAqQwDwYDVR0TAQH/BAUwAwEB/zAdBgNVHQ4EFgQUBdBtCgMUm7n43Vxh
+      Af8EBAMCAqQwDwYDVR0TAQH/BAUwAwEB/zAdBgNVHQ4EFgQUXQ7A1aySN7ZYHAA2
 
-        QFDv7/nc1oYwCgYIKoZIzj0EAwIDSAAwRQIgOq4+5TaSTKzoGMaktEcul9tvxg3s
+      8odjOYeuBVcwCgYIKoZIzj0EAwIDSQAwRgIhAPmXifCvEItK6YUTBrw7lp2e+dEu
 
-        onKmuah5d7ojgPcCIQC9VEXXZpN5Yz83Cj4ubL01ZCjvC5najqLEeuyv+5lYXA==
+      P5xhrbt4ppWxyV5KAiEA5k2Z8nch6Ux9xi8ykVTB5pvA88LLHhRE0pa98DfCTcM=
 
-        -----END CERTIFICATE-----
+      -----END CERTIFICATE-----
 
-        '
-  - apiVersion: v1
-    kind: ConfigMap
-    metadata:
-      name: valkey-ca
-      namespace: api-gateway-test
-    data:
-      ca.crt: '-----BEGIN CERTIFICATE-----
+      '
+- apiVersion: v1
+  kind: ConfigMap
+  metadata:
+    name: kafka-ca
+    namespace: api-gateway
+  data:
+    ca.crt: '-----BEGIN CERTIFICATE-----
 
-        MIIBejCCASCgAwIBAgIUYr/hhwP1kB8icWwg+XCFEtKG9x8wCgYIKoZIzj0EAwIw
+      MIIBezCCASCgAwIBAgIUUZ5vVc4kglxoKZ0W2qrZwTqBHLYwCgYIKoZIzj0EAwIw
 
-        GzEZMBcGA1UEAxMQdmlsbmFjcm0tdGVzdC1jYTAeFw0yNjEyMjcxNjA5MTdaFw0z
+      GzEZMBcGA1UEAxMQdmlsbmFjcm0tcHJvZC1jYTAeFw0yNjEyMjcyMDQyNTNaFw0z
 
-        NjEyMjQxNjA5MTdaMBsxGTAXBgNVBAMTEHZpbG5hY3JtLXRlc3QtY2EwWTATBgcq
+      NjEyMjQyMDQyNTNaMBsxGTAXBgNVBAMTEHZpbG5hY3JtLXByb2QtY2EwWTATBgcq
 
-        hkjOPQIBBggqhkjOPQMBBwNCAARwaiHwUOLDq/uPAPAt5JYUaVsZtGpATFcQ8sSl
+      hkjOPQIBBggqhkjOPQMBBwNCAAQyrgAHmN+rREYIC2UAgCVQDnnIjbkgtAIg+f5z
 
-        leJjG9KDutwzW46r1yl14psez33+k9JLMO+sbQ2Eg2m7P/CFo0IwQDAOBgNVHQ8B
+      IkvmbXjm17UIxrHnHeYXsEgN58D4yJx4CKj8mpuqj9o0TkKEo0IwQDAOBgNVHQ8B
 
-        Af8EBAMCAqQwDwYDVR0TAQH/BAUwAwEB/zAdBgNVHQ4EFgQUBdBtCgMUm7n43Vxh
+      Af8EBAMCAqQwDwYDVR0TAQH/BAUwAwEB/zAdBgNVHQ4EFgQUXQ7A1aySN7ZYHAA2
 
-        QFDv7/nc1oYwCgYIKoZIzj0EAwIDSAAwRQIgOq4+5TaSTKzoGMaktEcul9tvxg3s
+      8odjOYeuBVcwCgYIKoZIzj0EAwIDSQAwRgIhAPmXifCvEItK6YUTBrw7lp2e+dEu
 
-        onKmuah5d7ojgPcCIQC9VEXXZpN5Yz83Cj4ubL01ZCjvC5najqLEeuyv+5lYXA==
+      P5xhrbt4ppWxyV5KAiEA5k2Z8nch6Ux9xi8ykVTB5pvA88LLHhRE0pa98DfCTcM=
 
-        -----END CERTIFICATE-----
+      -----END CERTIFICATE-----
 
-        '
-  - apiVersion: rbac.authorization.k8s.io/v1
-    kind: RoleBinding
-    metadata:
-      name: edge-traefik
-      namespace: api-gateway
-    roleRef:
-      apiGroup: rbac.authorization.k8s.io
-      kind: ClusterRole
-      name: edge-traefik-prod
-    subjects:
-      - kind: ServiceAccount
-        name: traefik
-        namespace: edge
-  - apiVersion: rbac.authorization.k8s.io/v1
-    kind: RoleBinding
-    metadata:
-      name: edge-traefik
-      namespace: api-gateway-test
-    roleRef:
-      apiGroup: rbac.authorization.k8s.io
-      kind: ClusterRole
-      name: edge-traefik-test
-    subjects:
-      - kind: ServiceAccount
-        name: traefik
-        namespace: edge
+      '
+- apiVersion: v1
+  kind: ConfigMap
+  metadata:
+    name: valkey-ca
+    namespace: api-gateway
+  data:
+    ca.crt: '-----BEGIN CERTIFICATE-----
+
+      MIIBezCCASCgAwIBAgIUUZ5vVc4kglxoKZ0W2qrZwTqBHLYwCgYIKoZIzj0EAwIw
+
+      GzEZMBcGA1UEAxMQdmlsbmFjcm0tcHJvZC1jYTAeFw0yNjEyMjcyMDQyNTNaFw0z
+
+      NjEyMjQyMDQyNTNaMBsxGTAXBgNVBAMTEHZpbG5hY3JtLXByb2QtY2EwWTATBgcq
+
+      hkjOPQIBBggqhkjOPQMBBwNCAAQyrgAHmN+rREYIC2UAgCVQDnnIjbkgtAIg+f5z
+
+      IkvmbXjm17UIxrHnHeYXsEgN58D4yJx4CKj8mpuqj9o0TkKEo0IwQDAOBgNVHQ8B
+
+      Af8EBAMCAqQwDwYDVR0TAQH/BAUwAwEB/zAdBgNVHQ4EFgQUXQ7A1aySN7ZYHAA2
+
+      8odjOYeuBVcwCgYIKoZIzj0EAwIDSQAwRgIhAPmXifCvEItK6YUTBrw7lp2e+dEu
+
+      P5xhrbt4ppWxyV5KAiEA5k2Z8nch6Ux9xi8ykVTB5pvA88LLHhRE0pa98DfCTcM=
+
+      -----END CERTIFICATE-----
+
+      '
+- apiVersion: v1
+  kind: ConfigMap
+  metadata:
+    name: databases-ca
+    namespace: api-gateway-test
+  data:
+    ca.crt: '-----BEGIN CERTIFICATE-----
+
+      MIIBejCCASCgAwIBAgIUYr/hhwP1kB8icWwg+XCFEtKG9x8wCgYIKoZIzj0EAwIw
+
+      GzEZMBcGA1UEAxMQdmlsbmFjcm0tdGVzdC1jYTAeFw0yNjEyMjcxNjA5MTdaFw0z
+
+      NjEyMjQxNjA5MTdaMBsxGTAXBgNVBAMTEHZpbG5hY3JtLXRlc3QtY2EwWTATBgcq
+
+      hkjOPQIBBggqhkjOPQMBBwNCAARwaiHwUOLDq/uPAPAt5JYUaVsZtGpATFcQ8sSl
+
+      leJjG9KDutwzW46r1yl14psez33+k9JLMO+sbQ2Eg2m7P/CFo0IwQDAOBgNVHQ8B
+
+      Af8EBAMCAqQwDwYDVR0TAQH/BAUwAwEB/zAdBgNVHQ4EFgQUBdBtCgMUm7n43Vxh
+
+      QFDv7/nc1oYwCgYIKoZIzj0EAwIDSAAwRQIgOq4+5TaSTKzoGMaktEcul9tvxg3s
+
+      onKmuah5d7ojgPcCIQC9VEXXZpN5Yz83Cj4ubL01ZCjvC5najqLEeuyv+5lYXA==
+
+      -----END CERTIFICATE-----
+
+      '
+- apiVersion: v1
+  kind: ConfigMap
+  metadata:
+    name: kafka-ca
+    namespace: api-gateway-test
+  data:
+    ca.crt: '-----BEGIN CERTIFICATE-----
+
+      MIIBejCCASCgAwIBAgIUYr/hhwP1kB8icWwg+XCFEtKG9x8wCgYIKoZIzj0EAwIw
+
+      GzEZMBcGA1UEAxMQdmlsbmFjcm0tdGVzdC1jYTAeFw0yNjEyMjcxNjA5MTdaFw0z
+
+      NjEyMjQxNjA5MTdaMBsxGTAXBgNVBAMTEHZpbG5hY3JtLXRlc3QtY2EwWTATBgcq
+
+      hkjOPQIBBggqhkjOPQMBBwNCAARwaiHwUOLDq/uPAPAt5JYUaVsZtGpATFcQ8sSl
+
+      leJjG9KDutwzW46r1yl14psez33+k9JLMO+sbQ2Eg2m7P/CFo0IwQDAOBgNVHQ8B
+
+      Af8EBAMCAqQwDwYDVR0TAQH/BAUwAwEB/zAdBgNVHQ4EFgQUBdBtCgMUm7n43Vxh
+
+      QFDv7/nc1oYwCgYIKoZIzj0EAwIDSAAwRQIgOq4+5TaSTKzoGMaktEcul9tvxg3s
+
+      onKmuah5d7ojgPcCIQC9VEXXZpN5Yz83Cj4ubL01ZCjvC5najqLEeuyv+5lYXA==
+
+      -----END CERTIFICATE-----
+
+      '
+- apiVersion: v1
+  kind: ConfigMap
+  metadata:
+    name: valkey-ca
+    namespace: api-gateway-test
+  data:
+    ca.crt: '-----BEGIN CERTIFICATE-----
+
+      MIIBejCCASCgAwIBAgIUYr/hhwP1kB8icWwg+XCFEtKG9x8wCgYIKoZIzj0EAwIw
+
+      GzEZMBcGA1UEAxMQdmlsbmFjcm0tdGVzdC1jYTAeFw0yNjEyMjcxNjA5MTdaFw0z
+
+      NjEyMjQxNjA5MTdaMBsxGTAXBgNVBAMTEHZpbG5hY3JtLXRlc3QtY2EwWTATBgcq
+
+      hkjOPQIBBggqhkjOPQMBBwNCAARwaiHwUOLDq/uPAPAt5JYUaVsZtGpATFcQ8sSl
+
+      leJjG9KDutwzW46r1yl14psez33+k9JLMO+sbQ2Eg2m7P/CFo0IwQDAOBgNVHQ8B
+
+      Af8EBAMCAqQwDwYDVR0TAQH/BAUwAwEB/zAdBgNVHQ4EFgQUBdBtCgMUm7n43Vxh
+
+      QFDv7/nc1oYwCgYIKoZIzj0EAwIDSAAwRQIgOq4+5TaSTKzoGMaktEcul9tvxg3s
+
+      onKmuah5d7ojgPcCIQC9VEXXZpN5Yz83Cj4ubL01ZCjvC5najqLEeuyv+5lYXA==
+
+      -----END CERTIFICATE-----
+
+      '
+- apiVersion: rbac.authorization.k8s.io/v1
+  kind: RoleBinding
+  metadata:
+    name: edge-traefik
+    namespace: api-gateway
+  roleRef:
+    apiGroup: rbac.authorization.k8s.io
+    kind: ClusterRole
+    name: edge-traefik-prod
+  subjects:
+  - kind: ServiceAccount
+    name: traefik
+    namespace: edge
+- apiVersion: rbac.authorization.k8s.io/v1
+  kind: RoleBinding
+  metadata:
+    name: edge-traefik
+    namespace: api-gateway-test
+  roleRef:
+    apiGroup: rbac.authorization.k8s.io
+    kind: ClusterRole
+    name: edge-traefik-test
+  subjects:
+  - kind: ServiceAccount
+    name: traefik
+    namespace: edge

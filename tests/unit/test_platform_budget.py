@@ -188,8 +188,7 @@ def test_prod_is_judged_with_one_node_down() -> None:
 
 def test_tenants_count_with_the_quota_of_the_cluster() -> None:
     test, prod = (pb.tenant_demand(ROOT, env) for env in ("test", "prod"))
-    # In test more services run, and in prod each may use more.
-    assert 0 < test.memory <= prod.memory
+    assert 0 < test.memory < prod.memory
     assert test.limit > test.memory
 
 

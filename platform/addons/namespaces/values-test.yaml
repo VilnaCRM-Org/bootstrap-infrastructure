@@ -21,6 +21,8 @@ namespaces:
     enabled: true
   kafka-test:
     enabled: true
+  logs:
+    enabled: true
   mail-test:
     enabled: true
   observability:

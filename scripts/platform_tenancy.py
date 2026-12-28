@@ -82,7 +82,7 @@ KINDS = (
     "ConfigMap",
 )
 # The stores whose public certificate a service gets as the ConfigMap `<store>-ca`.
-AUTHORITIES = ("kafka", "valkey")
+AUTHORITIES = ("databases", "kafka", "valkey")
 CERTIFICATES = re.compile(
     r"(-----BEGIN CERTIFICATE-----\n([A-Za-z0-9+/=]{1,64}\n)+"
     r"-----END CERTIFICATE-----\n)+"

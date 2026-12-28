@@ -418,14 +418,13 @@ def provision(
     change: Callable[[dict[str, Any]], None] = unchanged,
 ) -> tuple[bool, str]:
     """Run the Job of a service and return whether it succeeded, with its log."""
-    job = f"provision-{service}"
+    config, item = tenant_objects(run, chart, service, change)
+    # One attempt is enough to see a refusal.
+    item["spec"]["backoffLimit"] = 0
+    job = item["metadata"]["name"]
+    # The same declaration gives the same name.
     run.kube.run("delete", "job", "-n", KAFKA, job, "--ignore-not-found")
-    objects = tenant_objects(run, chart, service, change)
-    for item in objects:
-        if item["kind"] == "Job":
-            # One attempt is enough to see a refusal.
-            item["spec"]["backoffLimit"] = 0
-    run.apply(*objects)
+    run.apply(config, item)
 
     def finished() -> bool:
         status = run.kube.json("get", "job", "-n", KAFKA, job).get("status", {})
@@ -487,6 +486,9 @@ def foreign_acl() -> dict[str, Any]:
 def policy_drill(run: Run, chart: Path) -> None:
     """S5.3: the API server refuses every other object and every other Job."""
     config, job = tenant_objects(run, chart, "user-service", unchanged)
+    name = job["metadata"]["name"]
+    # Library charts before 0.14.0 name the Job without the hash.
+    older = {**job, "metadata": {**job["metadata"], "name": name[:-11]}}
     unseal = unseal_objects()
     run.apply(namespace(KAFKA_TEST, {}))
 
@@ -507,6 +509,18 @@ def policy_drill(run: Run, chart: Path) -> None:
     edits: dict[str, tuple[dict[str, Any], Callable[[dict[str, Any]], Any]]] = {
         "the grants": (config, lambda item: named(item, "kafka-grants")),
         "another service": (config, lambda item: named(item, "provision-crm")),
+        "a hash after the declaration": (config, lambda item: named(item, name)),
+        "shorter hash": (job, lambda item: named(item, name[:-1])),
+        "longer hash": (job, lambda item: named(item, f"{name}a")),
+        "hash that is not hex": (job, lambda item: named(item, f"{name[:-1]}g")),
+        "Job of another service": (
+            job,
+            lambda item: named(item, f"provision-crm{name[-11:]}"),
+        ),
+        "older Job of another service": (
+            job,
+            lambda item: named(item, "provision-crm"),
+        ),
         "command": (job, lambda item: container(item).update(command=["sh"])),
         "variable": (job, lambda item: container(item)["env"][0].update(value="crm")),
         "image": (job, lambda item: container(item).update(image="alpine:3")),
@@ -555,16 +569,16 @@ def policy_drill(run: Run, chart: Path) -> None:
         ),
     }
     argv = ("apply", "--dry-run=server", "-f", "-")
-    name = job["metadata"]["name"]
-    run.kube.run("delete", "job", "-n", KAFKA, name, "--ignore-not-found")
-    admitted = (config, job, *platform_objects(), *unseal)
+    jobs = (name, older["metadata"]["name"])
+    run.kube.run("delete", "job", "-n", KAFKA, *jobs, "--ignore-not-found")
+    admitted = (config, job, older, *platform_objects(), *unseal)
     for item in admitted:
         run.kube.run(*argv, input_text=json.dumps(item))
-    for name, (source, edit) in edits.items():
+    for case, (source, edit) in edits.items():
         item = json.loads(json.dumps(source))
         edit(item)
         done, text = run.attempt(*argv, input_text=json.dumps(item))
-        expect(not done and POLICY in text, f"the policy admits: {name}: {text}")
+        expect(not done and POLICY in text, f"the policy admits: {case}: {text}")
     run.record("admission", admitted=len(admitted), refused=sorted(edits))
 
 

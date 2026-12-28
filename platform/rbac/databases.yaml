@@ -2,8 +2,11 @@
 # annotations are not compared. The operator and the backup plugin write Secrets and Roles,
 # so all of that is in Roles of the namespace `databases`; the ClusterRole reads nodes and
 # may change only the two webhook configurations of the operator.
-test: &all
-  - apiVersion: rbac.authorization.k8s.io/v1
+# With `cluster.certificate` also the Job that copies the certificate of the server: it may
+# write the one Secret `pg-server-tls` and read no other one.
+local: &all
+  - &base1
+    apiVersion: rbac.authorization.k8s.io/v1
     kind: ClusterRole
     metadata:
       name: cnpg-controller-manager
@@ -22,7 +25,8 @@ test: &all
       - apiGroups: [postgresql.cnpg.io]
         resources: [clusterimagecatalogs]
         verbs: [get, list, watch]
-  - apiVersion: rbac.authorization.k8s.io/v1
+  - &base2
+    apiVersion: rbac.authorization.k8s.io/v1
     kind: ClusterRoleBinding
     metadata:
       name: cnpg-controller-manager
@@ -34,7 +38,8 @@ test: &all
       - kind: ServiceAccount
         name: cnpg-controller-manager
         namespace: databases
-  - apiVersion: rbac.authorization.k8s.io/v1
+  - &base3
+    apiVersion: rbac.authorization.k8s.io/v1
     kind: Role
     metadata:
       name: cnpg-controller-manager
@@ -94,7 +99,8 @@ test: &all
       - apiGroups: [rbac.authorization.k8s.io]
         resources: [rolebindings, roles]
         verbs: [create, get, list, patch, update, watch]
-  - apiVersion: rbac.authorization.k8s.io/v1
+  - &base4
+    apiVersion: rbac.authorization.k8s.io/v1
     kind: Role
     metadata:
       name: barman-cloud
@@ -130,7 +136,8 @@ test: &all
       - apiGroups: [rbac.authorization.k8s.io]
         resources: [rolebindings, roles]
         verbs: [create, get, list, patch, update, watch]
-  - apiVersion: rbac.authorization.k8s.io/v1
+  - &base5
+    apiVersion: rbac.authorization.k8s.io/v1
     kind: RoleBinding
     metadata:
       name: cnpg-controller-manager
@@ -143,7 +150,8 @@ test: &all
       - kind: ServiceAccount
         name: cnpg-controller-manager
         namespace: databases
-  - apiVersion: rbac.authorization.k8s.io/v1
+  - &base6
+    apiVersion: rbac.authorization.k8s.io/v1
     kind: RoleBinding
     metadata:
       name: barman-cloud
@@ -156,5 +164,34 @@ test: &all
       - kind: ServiceAccount
         name: barman-cloud
         namespace: databases
-local: *all
-prod: *all
+test: &on
+  - *base1
+  - *base2
+  - *base3
+  - *base4
+  - *base5
+  - *base6
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata:
+      name: tls-copy
+      namespace: databases
+    rules:
+      - apiGroups: ['']
+        resources: [secrets]
+        resourceNames: [pg-server-tls]
+        verbs: [create, patch]
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata:
+      name: tls-copy
+      namespace: databases
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: Role
+      name: tls-copy
+    subjects:
+      - kind: ServiceAccount
+        name: tls-copy
+        namespace: databases
+prod: *on

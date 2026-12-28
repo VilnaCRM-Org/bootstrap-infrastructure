@@ -1267,7 +1267,7 @@ As a platform maintainer, I want the chosen edge behind the cloudflared tunnel (
 
 - **Given** the cluster, **When** the edge is synced, **Then** each public hostname reaches a test backend through Cloudflare and the tunnel, and a direct request to a node address on 80 or 443 gets no answer
 - **Given** the edge pod without a PodDisruptionBudget or two prod replicas on different nodes, **When** CI renders, **Then** it fails
-- **Given** the edge install, **When** platform values are rendered, **Then** cloudflared runs in its own `cloudflared` namespace (not in `edge`), NetworkPolicies admit ingress to the edge only from that namespace, and the edge always overwrites the client-address header from `CF-Connecting-IP`; no pod CIDR is published (k3s with flannel has one cluster pod CIDR and unstable pod IPs)
+- **Given** the edge install, **When** platform values are rendered, **Then** cloudflared runs in its own `cloudflared` namespace (not in `edge`), NetworkPolicies admit ingress to the edge only from that namespace, and the edge passes on the `CF-Connecting-IP` of the tunnel and drops any other one; no pod CIDR is published (k3s with flannel has one cluster pod CIDR and unstable pod IPs)
 
 **Verification:** kind and k3d conformance suite; external probe
 
@@ -1743,6 +1743,7 @@ As a security reviewer, I want Kafka namespace and policies plus tests that no o
 - **Given** the cluster, **When** the guardrail test runs, **Then** no Strimzi CRD or external listener exists
 - **Given** a service chart declaring `orders.x.v1` while named `user-service`, **When** `service-ci.yml` renders, **Then** it fails
 - Amended by S4.4 (#422), 2026-12-20: **Given** namespaces `kafka` and `kafka-test`, **When** an object is created or updated whose Argo CD tracking annotation (`argocd.argoproj.io/tracking-id`) names an Application other than the Kafka add-on, **Then** the ValidatingAdmissionPolicy `vilna-kafka-tenant` (bound with `validationActions: [Deny]` from the day it ships) admits it only if: its kind is Job, ConfigMap or SealedSecret; its name is `provision-<svc>` (Job and ConfigMap) or `kafka-user-<svc>` (SealedSecret), with `<svc>` derived from the tracking annotation's Application name; it is not the ConfigMap `kafka-grants`; a Job uses the fixed `serviceAccountName` `kafka-provision` and the pinned Kafka tools image; and every Secret or ConfigMap reference of the Job (volumes, `envFrom`, `env.valueFrom`) names only `provision-<svc>`, `kafka-user-<svc>` or the shared CA ConfigMap. S4.4 rejects `kafka: true` in the real tenant catalog (TN001) until this policy enforces; lifting that block depends on this AC
+- Amended (#923), 2026-12-27: the Job is named `provision-<svc>-<10 hexadecimal characters>`, another name for each release, because Argo CD can judge a hook by an older Job with the same name. The ConfigMap keeps `provision-<svc>`. The policy also admits the Job `provision-<svc>` of library charts before 0.14.0, until no service pins one (`docs/vilna-service-chart.md`, "Names of the hook Jobs")
 
 **Verification:** kind test; render test; admission fixtures for `vilna-kafka-tenant`
 
@@ -3942,13 +3943,13 @@ As a platform maintainer, I want Strimzi, Valkey, Loki and Alloy YAML moved out 
 
 **Repository:** `api-gateway-service` · **Phase:** P2 · **Size:** 6 days · **Human-only:** no
 
-As a service developer, I want the edge to always overwrite the client-address header from `CF-Connecting-IP` and the gateway to trust the forwarded client address because only the edge can reach it (the path is cloudflared, edge `HTTPRoute`, gateway; NetworkPolicies admit the edge only from the `cloudflared` namespace and the gateway only from the `edge` namespace; `GATEWAY_PROXY_TRUSTED_CIDRS` stays and holds the cluster pod CIDR as a coarse second check, the NetworkPolicy being the boundary), and with the existing PROXY protocol v2 acceptance verified and kept as a client switch for on-prem installs, so that the gateway sees real client addresses behind the Cloudflare Tunnel.
+As a service developer, I want the edge to pass on only the `CF-Connecting-IP` of the tunnel and the gateway to trust the forwarded client address because only the edge can reach it (the path is cloudflared, edge `HTTPRoute`, gateway; NetworkPolicies admit the edge only from the `cloudflared` namespace and the gateway only from the `edge` namespace; `GATEWAY_PROXY_TRUSTED_CIDRS` stays and holds the cluster pod CIDR as a coarse second check, the NetworkPolicy being the boundary), and with the existing PROXY protocol v2 acceptance verified and kept as a client switch for on-prem installs, so that the gateway sees real client addresses behind the Cloudflare Tunnel.
 
 **Acceptance criteria:**
 
 - **Given** a request through the tunnel with `CF-Connecting-IP`, **When** it arrives, **Then** the logged client address is the header's (and with the PROXY v2 switch on, the PROXY header's)
 - **Given** a connection from outside the cluster pod CIDR, **When** it carries a forwarded-address header, **Then** the header is ignored and the connection address is logged
-- **Given** a request to the edge, **When** it carries a forged client-address header, **Then** the edge overwrites it from `CF-Connecting-IP` (or strips it when that is absent) before the gateway sees it
+- **Given** a request to the edge, **When** it carries a forged client-address header, **Then** the gateway never uses it: `X-Real-IP`, `X-Forwarded-*` and `Forwarded` are dropped, Cloudflare replaces `CF-Connecting-IP`, and the edge drops it for a request that does not come from the tunnel
 - **Given** a pod outside the `edge` namespace, **When** it connects to the gateway, **Then** the NetworkPolicy drops the connection
 - **Given** a header or PROXY v2 header from an address outside `GATEWAY_PROXY_TRUSTED_CIDRS`, **When** it arrives, **Then** the header is not trusted and the client address is not spoofed
 
