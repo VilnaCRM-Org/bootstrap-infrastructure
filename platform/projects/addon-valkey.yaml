@@ -1,7 +1,8 @@
 # Project of the add-on Application `valkey` (issue 317, docs/valkey.md). The cluster of
 # test writes into `valkey-test`, the one of prod into `valkey`; PT015 refuses the other
 # namespace. It has no cluster-scoped kind and no Secret. The CronJob, the Role and the
-# RoleBinding are the copy of one certificate; PT015 pins its rights.
+# RoleBinding are the copy of one certificate; PT015 pins its rights. The Deployment and the
+# second CronJob are the metrics.
 apiVersion: argoproj.io/v1alpha1
 kind: AppProject
 metadata:
@@ -23,6 +24,8 @@ spec:
       kind: Service
     - group: ""
       kind: ServiceAccount
+    - group: apps
+      kind: Deployment
     - group: apps
       kind: StatefulSet
     - group: batch

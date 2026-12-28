@@ -1,1 +1,0 @@
-../../../scripts/_sigv4.py

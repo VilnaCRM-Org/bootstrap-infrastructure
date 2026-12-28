@@ -654,6 +654,19 @@ tests:
             source: |-
               assert!(!contains(encode_json(.), "marker", case_sensitive: false), encode_json(.))
               assert!(contains(string!(.message), "the copy has no table"))
+  - name: "database: a container copy is no exception, the backup copy has its own namespace"
+    inputs:
+      - insert_at: container_lines
+        type: log
+        log_fields:
+          file: /var/log/pods/databases_copy-1_0a1b/copy/0.log
+          message: '2026-12-26T10:00:00Z stdout F marker row of a customer'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              assert!(!contains(encode_json(.), "marker", case_sensitive: false), encode_json(.))
   - name: "database: the reason why the certificate was not copied stays readable"
     inputs:
       - insert_at: container_lines

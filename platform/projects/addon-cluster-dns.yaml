@@ -1,0 +1,28 @@
+# Project of the add-on Application `cluster-dns` (docs/cluster-dns.md). It may write two kinds
+# in `kube-system`, and ADDON_FOREIGN_OBJECTS names the only two objects (PT015).
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: addon-cluster-dns
+  namespace: argocd
+spec:
+  description: Add-on cluster-dns (platform/addons/cluster-dns)
+  sourceRepos:
+    - https://github.com/VilnaCRM-Org/bootstrap-infrastructure.git
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: cluster-dns
+    - server: https://kubernetes.default.svc
+      namespace: kube-system
+  namespaceResourceWhitelist:
+    - group: autoscaling
+      kind: HorizontalPodAutoscaler
+    - group: policy
+      kind: PodDisruptionBudget
+  namespaceResourceBlacklist:
+    - group: argoproj.io
+      kind: AppProject
+    - group: argoproj.io
+      kind: Application
+    - group: argoproj.io
+      kind: ApplicationSet

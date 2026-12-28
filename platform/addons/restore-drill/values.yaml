@@ -1,0 +1,44 @@
+# Restore drill of the cluster `pg` (docs/runbooks/postgres-restore-drill.md). It writes into
+# the namespace of the add-on `databases`, because the operator looks only there. The keys
+# `cluster` and `databases` repeat what that add-on says; a unit test keeps them equal.
+enabled: false
+namespace: databases
+# The admission policy comes before the Role and the CronJob.
+policyAnnotations:
+  argocd.argoproj.io/sync-wave: "-1"
+image:
+  repository: docker.io/library/python
+  tag: 3.14.10-alpine3.24
+  digest: sha256:5862d971d1f0ae26b258cefa4e893556b1d3aba81bd2ff30888704ad378bab67
+restoreDrill:
+  # One CronJob for each entry. It restores the newest state and reads all of it. With
+  # `compare: true` it also reads `pg` and compares the two. With `ageHours` it restores the
+  # state of that many hours ago; that fails when nothing was written to `pg` since then.
+  # Set per environment.
+  drills: {}
+  # A query for each database that must give `t`, in place of `SELECT true`.
+  smoke: {}
+  # `pg` archives an open WAL segment after 60 seconds.
+  settleSeconds: 90
+  # A restore that takes longer fails. The whole Job gets 30 minutes more.
+  restoreMinutes: 60
+  storage: {size: 10Gi, storageClass: local-path}
+  # Sends the verdict to alert-bridge, which writes it into an issue and feeds the alert of a
+  # failed drill (docs/alert-bridge.md).
+  report: false
+  resources:
+    requests: {cpu: 100m, memory: 512Mi}
+    limits: {memory: 1Gi}
+cluster:
+  image:
+    repository: ghcr.io/cloudnative-pg/postgresql
+    tag: 19.0-202612070809-minimal-trixie
+    digest: sha256:e0e62f175db53e4aa6b019b83c3999bb3db6ff04feb9325b7e311b59873c0c23
+  parameters:
+    max_connections: "150"
+    shared_buffers: 256MB
+    effective_cache_size: 640MB
+    work_mem: 4MB
+    maintenance_work_mem: 64MB
+    autovacuum_max_workers: "2"
+databases: [core, gateway, users]

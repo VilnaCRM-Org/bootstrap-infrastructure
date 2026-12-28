@@ -1,0 +1,6 @@
+# Off until the owner has made the bucket, the tokens and the sealed values
+# (docs/backup-copy.md, "Owner steps"). Then turn on both.
+enabled: false
+backupCopy:
+  enabled: false
+  accountId: fb15399f7f93bedd6ccff4e5b0f27f43

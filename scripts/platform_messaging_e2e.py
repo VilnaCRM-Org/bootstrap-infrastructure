@@ -51,8 +51,12 @@ KAFKA_TEST = "kafka-test"
 VALKEY = "valkey"
 EXPORTER = "kafka-exporter"
 EXPORTER_USER = "kafka-exporter-user"
+VALKEY_EXPORTER = "valkey-exporter"
+VALKEY_EXPORTER_ON = "tests/fixtures/platform/valkey-exporter.yaml"
 KAFKA_CLIENT = "kafka-client"
 VALKEY_CLIENT = "valkey-client"
+OBSERVABILITY = "observability"
+SCRAPER = "vmagent"
 VALKEY_LABELS = {
     "vilna.io/egress-valkey": "true",
     "vilna.io/egress-valkey-history": "true",
@@ -261,7 +265,8 @@ def pinned_image(repo: Path, addon: str) -> str:
 def install_secrets(run: Run) -> None:
     """Create the namespaces, the throwaway Secrets and the client pods."""
     names = {name for users in KAFKA_USERS.values() for name in users}
-    for name in ("admin", EXPORTER, "platform", *sorted(names), *VALKEY_USERS):
+    platform = ("admin", EXPORTER, "platform", VALKEY_EXPORTER)
+    for name in (*platform, *sorted(names), *VALKEY_USERS):
         run.tokens.setdefault(name, secrets.token_hex(20))
     tls = make_certificates(run)
     run.apply(namespace(KAFKA, {}), namespace(VALKEY, {}))
@@ -275,6 +280,7 @@ def install_secrets(run: Run) -> None:
         secret(KAFKA, EXPORTER, {"password": run.tokens[EXPORTER]}),
         secret(VALKEY, "valkey-tls", tls[VALKEY]),
         secret(VALKEY, "valkey-acl", {**acl, "platform": run.tokens["platform"]}),
+        secret(VALKEY, VALKEY_EXPORTER, {"password": run.tokens[VALKEY_EXPORTER]}),
     )
     for service, users in KAFKA_USERS.items():
         keys = {user: run.tokens[user] for user in users}
@@ -287,6 +293,11 @@ def install_secrets(run: Run) -> None:
         run.apply(service_namespace(service), secret(service, "drill-client", data))
         run.apply(client_pod(service, VALKEY_CLIENT, image, VALKEY_LABELS))
     install_clients(run, KAFKA, ("admin",), tls[KAFKA]["ca.crt"])
+    # Stands for vmagent, the only pod that the exporter lets in.
+    data = {"ca.crt": tls[VALKEY]["ca.crt"]}
+    labels = {"app.kubernetes.io/name": SCRAPER}
+    run.apply(namespace(OBSERVABILITY, {}), secret(OBSERVABILITY, "drill-client", data))
+    run.apply(client_pod(OBSERVABILITY, SCRAPER, image, labels))
 
 
 def service_namespace(service: str) -> dict[str, Any]:
@@ -345,7 +356,8 @@ def render_addon(run: Run, name: str, env: str) -> str:
     """Render one add-on, switched on."""
     runner, repo = run.deps.runner, run.cfg.repo
     # No environment has the exporter on until the owner seals its password.
-    extra = [repo / EXPORTER_ON] if name == KAFKA else []
+    on = {KAFKA: EXPORTER_ON, VALKEY: VALKEY_EXPORTER_ON}
+    extra = [repo / on[name]] if name in on else []
     return pt.render_enabled_addon(repo, name, env, run.helm, runner, extra)
 
 
@@ -1073,6 +1085,60 @@ def valkey_isolation_drill(run: Run) -> None:
     run.record("valkey isolation", allowed=len(allowed), refused=names)
 
 
+def store_metrics(run: Run, pod: str) -> str:
+    """Return what the exporter tells vmagent about one pod of a store.
+
+    Not through the API server: the network policy lets it in only when the exporter
+    runs on its node.
+    """
+    page = f"http://{VALKEY_EXPORTER}.{VALKEY}.svc.cluster.local:9121/scrape"
+    target = f"rediss://{pod}.valkey.svc.cluster.local:6379"
+    # A failed command would lose what wget says.
+    script = f"timeout 15 wget -qO- '{page}?target={target}' || true"
+    return run.shell(OBSERVABILITY, SCRAPER, script)[1]
+
+
+def valkey_metrics_drill(run: Run) -> None:
+    """The Job gives running stores the user of the metrics; nothing restarts."""
+    pods = [f"{name}-{i}" for name in ("valkey", "valkey-history") for i in (0, 1)]
+    argv = (
+        "get",
+        "pods",
+        "-n",
+        VALKEY,
+        *pods,
+        "-o",
+        "jsonpath={.items[*].metadata.uid}",
+    )
+    before = run.kube.run(*argv)
+    for number in (1, 2):
+        job = f"exporter-user-{number}"
+        run.kube.run("create", "job", "-n", VALKEY, job, "--from=cronjob/exporter-user")
+        run.kube.run(
+            "wait",
+            "-n",
+            VALKEY,
+            f"job/{job}",
+            "--for=condition=Complete",
+            "--timeout=300s",
+        )
+        text = run.kube.run("logs", "-n", VALKEY, f"job/{job}")
+    expect(text.count(": no change") == len(pods), f"the second run changed: {text}")
+    for pod in pods:
+        text = store_metrics(run, pod)
+        for metric in ("redis_up 1", "redis_memory_max_bytes 1"):
+            said = [line for line in text.splitlines() if "error" in line.lower()]
+            said = said[-3:] or [text[-300:]]
+            expect(f"\n{metric}" in text, f"{pod}: {metric} is missing: {said}")
+    expect(run.kube.run(*argv) == before, "a pod of a store was replaced")
+    page = (
+        f"timeout 5 wget -qO- http://{VALKEY_EXPORTER}.valkey.svc.cluster.local:9121/"
+    )
+    done, _text = run.shell("user-service", VALKEY_CLIENT, page)
+    expect(not done, "a service reads the metrics")
+    run.record("valkey metrics", pods=len(pods), restarted=0)
+
+
 def failover_drill(run: Run) -> None:
     """The primary of the cache dies; Sentinel promotes the replica with the data."""
     old = primary(run)
@@ -1287,6 +1353,7 @@ DRILLS: tuple[tuple[str, Callable[[Run, Path], None]], ...] = (
     ("policy", policy_drill),
     ("isolation", lambda run, _chart: isolation_drill(run)),
     ("valkey-isolation", lambda run, _chart: valkey_isolation_drill(run)),
+    ("valkey-metrics", lambda run, _chart: valkey_metrics_drill(run)),
     ("broker", lambda run, _chart: broker_drill(run)),
     ("quorum", lambda run, _chart: quorum_drill(run)),
     ("volume", lambda run, _chart: volume_drill(run)),
@@ -1299,7 +1366,9 @@ DRILLS: tuple[tuple[str, Callable[[Run, Path], None]], ...] = (
 )
 
 NO_JOBS = "!batch.kubernetes.io/job-name"
-WITHOUT_TOPICS = {"policy", "valkey-isolation", "failover", "promotion", "memory"}
+WITHOUT_TOPICS = {
+    *("policy", "valkey-isolation", "valkey-metrics", "failover", "promotion", "memory")
+}
 
 
 def make_exporter_user(run: Run) -> None:
@@ -1321,7 +1390,7 @@ def run_drills(run: Run, only: Iterable[str] = ()) -> None:
     install_addons(run)
     chart = stage_consumer(run)
     make_exporter_user(run)
-    for service in (KAFKA, *VALKEY_USERS):
+    for service in (KAFKA, OBSERVABILITY, *VALKEY_USERS):
         # Without the pods of Jobs: tls-copy runs every ten minutes, and a pod that has
         # ended is never Ready again.
         pods = ("pod", "-l", NO_JOBS, "-n", service, "--for=condition=Ready")
