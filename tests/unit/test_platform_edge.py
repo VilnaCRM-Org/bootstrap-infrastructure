@@ -1214,12 +1214,18 @@ def test_e2e_proves_that_the_load_cannot_name_a_client(
     assert "edge: CF-Connecting-IP of a pod in the cluster is dropped\n" in out
     # The tunnel still brings the address after the change.
     assert out.count("CF-Connecting-IP kept, forged address headers dropped") == 2
-    route, load_pod = cluster.applied[3]
+    route, policy, load_pod = cluster.applied[3]
     gateway = {"name": "edge-load", "namespace": "edge"}
     assert route["spec"]["parentRefs"] == [gateway]
     assert route["spec"]["hostnames"] == [WWW]
-    assert load_pod["metadata"]["labels"] == pe.LOAD_PODS
-    assert load_pod["metadata"]["namespace"] == "website-test"
+    # Only a Job may have the label of the load, so the pod has another one.
+    assert load_pod["metadata"]["labels"] == pe.LOAD_CLIENT
+    assert load_pod["metadata"]["namespace"] == "cloudflared"
+    assert policy["metadata"]["namespace"] == "edge"
+    (rule,) = policy["spec"]["ingress"]
+    assert rule["ports"] == [{"protocol": "TCP", "port": 8001}]
+    (source,) = rule["from"]
+    assert source["podSelector"] == {"matchLabels": pe.LOAD_CLIENT}
     edge = cluster.commits[5]["edge"]
     test = load(ROOT / pe.CHART / "values-test.yaml")
     api = test["gateway"]["listeners"]["api"]
