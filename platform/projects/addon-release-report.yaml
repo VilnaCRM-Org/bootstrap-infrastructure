@@ -32,6 +32,8 @@ spec:
       kind: ServiceAccount
     - group: apps
       kind: Deployment
+    - group: policy
+      kind: PodDisruptionBudget
     - group: networking.k8s.io
       kind: NetworkPolicy
     - group: gateway.networking.k8s.io
