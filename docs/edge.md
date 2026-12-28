@@ -19,7 +19,7 @@ The Gateway is `edge` in namespace `edge`, in both environments.
 | `apex` | `vilnacrmtest.com` | `vilnacrm.com` | `holding-page` and the website namespace |
 | `www` | `www.vilnacrmtest.com` | `www.vilnacrm.com` | `holding-page` and the website namespace |
 | `app` | `app.vilnacrmtest.com` | `app.vilnacrm.com` | `holding-page` and the namespace of the CRM |
-| `api`, prepared, in no cluster ([The host api](backend-launch.md#the-host-api)) | `api.vilnacrmtest.com` | `api.vilnacrm.com` | the gateway namespace |
+| `api`, in test only ([The host api](#the-host-api)) | `api.vilnacrmtest.com` | `api.vilnacrm.com`, prepared | `api-gateway-test`; in prod `api-gateway` |
 
 The website namespace is `website-test` in test and `website` in prod, that of the CRM `crm-test` and `crm`. The CRM
 serves `app` in both. The holding page may take it back ([CRM launch](crm-launch.md#holding-page-back)).
@@ -64,12 +64,14 @@ traefik:
   render fails outside the mode `tunnel` and with a hostPort.
 - A second Gateway, `edge-load`, has the only listener on this port. Only the
   namespaces of the services in `gateway.loadNamespaces` may attach to it: the website
-  and the CRM, and the gateway as soon as it owns the host `api`. The listener has no host, so a wrong route of one service could take
+  and the CRM, and in test the gateway, which owns the host `api` there. The listener has no host, so a wrong route of one service could take
   the load of the other; its canary would then pause. The public Gateway `edge` stays as it is, so a route that
   names `edge` without a `sectionName` never attaches to the load. Traefik serves only the
   Gateways in `traefik.providers.kubernetesGateway.gateways`; both are always listed.
 - The NetworkPolicy admits only pods labelled `vilna.io/egress-synthetic-load: "true"` of
   the same namespaces. The connector is refused.
+- With the host `api`, this entry point drops `CF-Connecting-IP` ([Client address](#client-address)). A load
+  request to the gateway therefore has no client address, and all of them share one limit of the gateway.
 - Each of these namespaces needs its side as well: `syntheticLoad` of the tenant
   ([Platform tenancy](platform-tenancy.md)).
 
@@ -85,29 +87,33 @@ together, that only Traefik reaches the guard, that it reaches nothing, and that
 
 ## Client address
 
-**No backend may trust a client-address header behind this edge until the owner has
-decided how the address is passed on** (ADR-52, open point 1). That includes
-`CF-Connecting-IP`. The website is static and does not use the address.
-
-Traefik v3.8.3 has no built-in way to copy one header into another, so the S3.1
-wording "always overwrites the client-address header" is not met, and S3.1 stays open.
-The proposal is that a backend may read the address when all of these hold:
+A backend may read the client address when all of these hold (owner, 2026-12-26; ADR-52, open point 1):
 
 - it reads only `CF-Connecting-IP`, never `X-Real-IP` or `X-Forwarded-For`;
 - the edge runs in tunnel mode, where its NetworkPolicy admits only the connector;
 - the NetworkPolicy of the backend admits only the Traefik pods;
-- a header check in its environment has passed.
+- a request without the header has no client address. It never falls back to another header, and it still counts against a
+  limit that all such requests share: `Connection: CF-Connecting-IP` makes Traefik drop the header, so a client may be able to
+  hide its address;
+- the proof in its environment has passed ([Prove the client address](#prove-the-client-address-of-the-gateway)).
 
-What a backend gets today:
+Traefik v3.8.3 has no built-in way to copy one header into another. So the edge does not write the header: it keeps
+the one of the tunnel and drops every other one. With the listener `api`, the entry point of the load drops it, because a load
+pod could write any address into it. The render fails, and ED012 reports it, when the load keeps the header or the tunnel
+loses it. Outside tunnel mode every entry point must drop it.
+
+What a backend gets:
 
 | Header sent by a client | What the backend gets |
 | --- | --- |
 | `X-Real-IP`, `X-Forwarded-*` | Dropped. Traefik writes its own peer, the connector pod. |
 | Aliases such as `X_Real_IP` | Dropped (`aliasHeadersStrategy: delete`). |
 | `Forwarded` | Dropped by the entry point middleware `drop-forwarded`, for every route. |
-| `CF-Connecting-IP` | Passed on. Cloudflare sets it; that it replaces a client-sent value through the real tunnel is still to be proven. |
+| `CF-Connecting-IP` through the tunnel | Passed on. Cloudflare sets it; that it replaces a client-sent value through the real tunnel is still to be proven. |
+| `True-Client-IP` | Passed on as the client sent it. No backend may read it. |
+| `CF-Connecting-IP` from a load pod | Dropped where the listener `api` exists. Aliases such as `CF_Connecting_IP` are dropped at every entry point. |
 
-With that proposal, the trust would rest on the edge NetworkPolicy: in tunnel mode
+The trust rests on the edge NetworkPolicy: in tunnel mode
 only pods labelled `app.kubernetes.io/name: cloudflared` in namespace
 `cloudflared` can reach Traefik.
 
@@ -382,8 +388,54 @@ kubectl --context <context> delete -f "$F"
   `kubectl --context <context> -n website-test get pod,service,httproute edge-echo`
   must find nothing. The pod stops after 30 minutes, but the Service and the route stay.
 
-Prod has no backend that needs the address yet. The first one brings its own header
-check, which must not show headers to visitors.
+Prod has no backend that needs the address yet. The first one is the gateway, and its proof shows no header to a visitor.
+
+### Prove the client address of the gateway
+
+S16.11. `scripts/api_address_probe.py` only reads. It sends one plain request and one for each of seven forged address
+headers to `/version.json` of the host `api`, and then compares the log of the gateway with the real address.
+
+```bash
+uv run python scripts/api_address_probe.py ask --host api.vilnacrm.com --record api-address.json
+```
+
+It prints a ray id for each request. Run it in a private folder outside the repository: only you can read the record. Get the lines of the gateway with these ray ids from the log store, one JSON object
+per line, into a file. `<name>` is the field in which the gateway writes the client address that its limits use. Then:
+
+```bash
+uv run python scripts/api_address_probe.py check --record api-address.json --log gateway-lines.json --field <name>
+```
+
+- **Only the second command is a proof.** It passes when each request that reached the gateway has a line with the real
+  address in that field, in full or in the short form of the collector, and no line has the forged one. Cloudflare may refuse a forged
+  request with 403; that is good too. If the gateway itself answered 403, its log has the ray id, and the check fails.
+- The gateway must write the ray id (`CF-Ray`) and the client address of a request into one line, and answer
+  `/version.json` without a login, with `no-store`.
+- The record holds your own public address. Do not commit it, and delete both files after the check.
+- **In test the host asks for a login,** so the first command fails there. A member of the team opens
+  `https://api.vilnacrmtest.com/version.json` in a browser after the login and `https://www.cloudflare.com/cdn-cgi/trace` for
+  the own address, and compares it with the line of the gateway. A forged header needs a request with the cookie of that
+  login; do not put the cookie into a file or a chat.
+
+### The host api
+
+In test the edge has the listener `api`, and only `api-gateway-test` may attach a route. In prod it has none:
+`platform/addons/edge/tests/values/api-host.yaml` holds the lines, and the check of the edge renders and tests them on every pull request.
+The name does not resolve before [Cloudflare](cloudflare-access.md#the-host-api) has it, in either environment.
+
+**Traefik loads no route at all, of any host, until it can read every namespace in its list.** So for each environment:
+
+1. The namespace of the gateway and its RoleBinding `edge-traefik` exist first. The tenant `api-gateway` renders both in every
+   cluster. Its Application `tenancy-api-gateway` must be Synced and Healthy there; in test the
+   [status page](status-page.md) shows it.
+2. **No canary runs, and none starts until 20 minutes after the new pod.** The change restarts Traefik once. Follow
+   [Restart Traefik](#restart-traefik), with its measurement from outside.
+3. For prod: copy the lines of `api-host.yaml` to `platform/addons/edge/values-prod.yaml`, keep the file, because the check
+   reads it, and correct the unit test that expects no such listener. Do it only after test has worked.
+4. After the restart every host that worked before still answers. If one does not, revert the change: the Gateway loses
+   the listener and Traefik the namespace.
+
+Between this and the first route of the gateway, the host answers 404 inside the cluster. Nothing outside can ask for it.
 
 ### Withdraw
 
@@ -470,10 +522,11 @@ state of `main`.
 - **A restarted Traefik can answer 404 or 503 for a moment.** Its readiness check
   `/ping` answers before the routes are loaded. The first check waits 10 seconds,
   which makes this less likely and does not rule it out. Step 6 above measures it.
-- **S3.1 stays open.** Its criterion that the edge overwrites the client-address
-  header is not met. The owner has not decided yet whether backends read
-  `CF-Connecting-IP` instead (ADR-52, open point 1). Until then no backend may trust
-  a client-address header.
+- **S3.1 differs from its text.** The edge does not overwrite the client-address header. It keeps the one of the
+  tunnel and drops the others, as the owner decided on 2026-12-26 (ADR-52, open point 1). It stays open until the
+  [proof from outside](#prove-the-client-address-of-the-gateway) has passed.
+- **`CF-Connecting-IP` is worth as much as the namespace `cloudflared`.** A pod there with the label of the connector can
+  write any address.
 - The [HTTPS listeners](#https-to-the-origin) are off. The website does not need them:
   Cloudflare ends the TLS connection, redirects HTTP to HTTPS
   ([Cloudflare edge TLS](cloudflare-edge-tls.md)), and the connector reaches Traefik inside

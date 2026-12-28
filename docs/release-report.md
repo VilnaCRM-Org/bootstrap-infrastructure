@@ -70,8 +70,8 @@ One exception: after step 2 `release-report` itself is not Healthy until step 3.
 3. The edge, in `platform/addons/edge/values-<env>.yaml`: add `release-report` to `gateway.listeners.apex.namespaces` and to
    `traefik.providers.kubernetesGateway.namespaces`. **This restarts Traefik once.** Merge it only when no canary of the website
    or the CRM runs, and start none for 20 minutes after ([why](edge.md#restart-traefik)). Not together with step 2: Traefik must
-   find its RoleBinding in the namespace. For test also add `release-report` to the list in
-   `platform/addons/edge/tests/values/api-host.yaml`, because that list replaces the other one.
+   find its RoleBinding in the namespace. For prod the list in
+   `platform/addons/edge/tests/values/api-host.yaml` needs it too, because that list replaces the other one.
 4. Look from outside. The website must answer as before, and the report must be there:
 
    ```bash

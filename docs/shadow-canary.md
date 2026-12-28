@@ -312,6 +312,9 @@ When the gateway has it, check it from outside. Until now this ran only against 
 python3 scripts/gateway_conformance.py shadow --environment test --path /health --token-file verify-shadow.token
 ```
 
+From outside this works in prod only. In test `shadow-api` has no name, and `api` asks for a login
+([The host api](cloudflare-access.md#the-host-api)); do not loosen either for this check. S37.8 has to decide its way into test.
+
 It does not see which version answers: compare the digest that the health page reports.
 
 Until this exists, a service behind the gateway cannot switch the shadow canary on: VS22 asks for a route of its own at

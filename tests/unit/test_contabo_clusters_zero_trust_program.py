@@ -1248,7 +1248,12 @@ def _declare_problems(tree: ast.Module) -> list[str]:
         "_access_record(node, tunnel, node_app, settings, provider)",
         "ingress = _tunnel(",
         "_access_app(STATUS_KEY, policy, account_id, settings, provider)",
-        "_ingress_rules(settings, public, uptime_rules, status_app, view_app)",
+        "_ingress_rules(settings, public, uptime_rules, status_app, view_app, api_app)",
+        "_public_rules(public, settings, api_app)",
+        "_login_check(public['apiLogin']['teamDomain'], api_app)",
+        "_public_records(ingress, public, settings, provider, api_app)",
+        "_access_app(API_KEY, policy, account_id, settings, provider)",
+        "depends_on=[api_app] if key == API_KEY and api_app is not None else []",
         "_view_rules(settings, view_app)",
         "view_app = _view_app(settings, policy, account_id, provider)",
         "_access_app(VIEW_KEY, policy, account_id, settings, provider)",
@@ -1282,6 +1287,7 @@ TRACKED_NAMES = frozenset(
         "node_app",
         "status_app",
         "view_app",
+        "api_app",
         "cloudflare",
         "pulumi",
         "TUNNEL_DOMAIN",
@@ -1297,6 +1303,7 @@ ALLOWED_BINDINGS = sorted(
         ("_tunnel", "tunnel", "Assign", "cloudflare.ZeroTrustTunnelCloudflared"),
         ("_access_app", "policy", "arg", ""),
         ("_view_app", "policy", "arg", ""),
+        ("_api_app", "policy", "arg", ""),
         ("_access_record", "tunnel", "arg", ""),
         ("_access_record", "app", "arg", ""),
         ("_status_rule", "app", "arg", ""),
@@ -1304,6 +1311,9 @@ ALLOWED_BINDINGS = sorted(
         ("_view_rules", "app", "arg", ""),
         ("_ingress_rules", "app", "arg", ""),
         ("_ingress_rules", "view_app", "arg", ""),
+        ("_ingress_rules", "api_app", "arg", ""),
+        ("_public_rules", "api_app", "arg", ""),
+        ("_public_records", "api_app", "arg", ""),
         ("_public_records", "tunnel", "arg", ""),
         ("declare", "ingress", "Assign", "_tunnel"),
         ("declare", "hosts", "Assign", "{}"),
@@ -1321,6 +1331,7 @@ ALLOWED_BINDINGS = sorted(
             "if status else None",
         ),
         ("declare", "view_app", "Assign", "_view_app"),
+        ("declare", "api_app", "Assign", "_api_app"),
         ("declare", "node_app", "Assign", "_access_app"),
         ("declare", "tunnel", "For", "hosts.items()"),
     ]
@@ -1440,6 +1451,10 @@ EXPECTED_RETURNS = {
     "_public_rules": 1,
     "_ingress_rules": 1,
     "_check_stand_in": 0,
+    "_check_api_login": 1,
+    "_check_test_hosts": 0,
+    "_api_login": 1,
+    "_api_app": 2,
     "_stand_in_rules": 2,
     "_public_records": 4,
     "_stand_in_record": 0,
@@ -1643,11 +1658,22 @@ def test_program_reference_sites_are_direct_same_stack_outputs() -> None:
         ("[app.aud]", "[app.aud, other.aud]"),
         ('f"{stand_in}.{TUNNEL_DOMAIN}"', 'f"{stand_in}.example.com"'),
         ('key, public["standInTunnel"],', 'key, "0f0f",'),
-        ("uptime_rules, status_app, view_app)", "uptime_rules, policy, view_app)"),
         (
-            "uptime_rules, status_app, view_app)",
-            "uptime_rules, status_app, status_app)",
+            "uptime_rules, status_app, view_app, api_app)",
+            "uptime_rules, policy, view_app, api_app)",
         ),
+        (
+            "uptime_rules, status_app, view_app, api_app)",
+            "uptime_rules, status_app, status_app, api_app)",
+        ),
+        (
+            "uptime_rules, status_app, view_app, api_app)",
+            "uptime_rules, status_app, view_app, None)",
+        ),
+        ("settings, provider, api_app)", "settings, provider, None)"),
+        ('["teamDomain"], api_app)', '["teamDomain"], view_app)'),
+        ("_access_app(API_KEY, policy,", "_access_app(API_KEY, status_app,"),
+        ("depends_on=[api_app] if", "depends_on=[] if"),
         ("VIEW_KEY, ingress, view_app,", "VIEW_KEY, view_app, ingress,"),
         ("{tunnel_id}.{TUNNEL_DOMAIN}", "{tunnel_id}.example.com"),
         ("name=UPTIME_HOST", 'name="www.vilnacrm.com"'),
@@ -1884,7 +1910,7 @@ def test_enabled_and_serving_declares_rules_in_order_and_four_records(
         assert record["opts"]["protect"] is True
         assert record["opts"]["retain_on_delete"] is True
         assert "import_" not in record["opts"]
-        assert "depends_on" not in record["opts"]
+        assert record["opts"]["depends_on"] == []
     assert rec.exports["publicHosts"] == PUBLIC_NAMES
     assert not any(h.startswith("kube-") for h in PUBLIC_NAMES)
     assert rec.warnings == []
@@ -2125,11 +2151,15 @@ def test_public_hosts_pass_the_zero_trust_content_check(
     guard = _guard(monkeypatch)
     extra = {} if hosts is None else {"hosts": hosts}
     settings = _settings(publicHosts=_public(**extra), **REAL_SETTINGS)
-    rec = _run(monkeypatch, settings, stack="test")
-    config = _guard_config(guard, "rehearsal", settings)
+    # The host api is without a login only in prod.
+    ci_stack, layout = (
+        ("prod", "main") if "api" in (hosts or []) else ("test", "rehearsal")
+    )
+    rec = _run(monkeypatch, settings, stack=ci_stack)
+    config = _guard_config(guard, layout, settings)
 
     def urn_of(token: str, name: str) -> str:
-        return f"urn:pulumi:test::contabo-clusters::{token}::{name}"
+        return f"urn:pulumi:{ci_stack}::contabo-clusters::{token}::{name}"
 
     steps = []
     for kind, token in _tokens(guard).items():
@@ -2222,6 +2252,155 @@ def test_hosts_must_be_a_unique_non_empty_list_of_known_keys(
 ) -> None:
     with pytest.raises(ValueError, match="publicHosts.hosts"):
         _run(monkeypatch, _settings(publicHosts=_public(hosts=hosts)))
+
+
+# ------------------------------------------- the login of the host api in test (S16.5)
+
+
+def _api_public(**overrides: Any) -> dict[str, Any]:
+    login = {"enabled": True, "teamDomain": VIEW_TEAM}
+    return _public(hosts=["apex", "api"], apiLogin=login) | overrides
+
+
+@pytest.mark.parametrize("serve", [True, False])
+def test_the_host_api_of_test_is_behind_the_login(
+    monkeypatch: pytest.MonkeyPatch, serve: bool
+) -> None:
+    """Application first, then the record; the connector checks the login as well."""
+    settings = _settings(publicHosts=_api_public(serve=serve), **REAL_SETTINGS)
+    guard = _guard(monkeypatch)
+    rec = _run(monkeypatch, settings, stack="test")
+    apps = rec.of("ZeroTrustAccessApplication")
+    app, node = apps["zt-app-api"], apps["zt-app-n-1"]
+    assert (app["name"], app["domain"]) == ("api.example.test", "api.example.test")
+    same = set(node) - {"name", "domain", "opts", "policies"}
+    assert set(app) == set(node)
+    assert {key: app[key] for key in same} == {key: node[key] for key in same}
+    records = rec.of("DnsRecord")
+    assert "zt-dns-api" not in records
+    (dependency,) = records["zt-dns-public-api"]["opts"]["depends_on"]
+    assert dependency.name == "zt-app-api"
+    assert records["zt-dns-public-apex"]["opts"]["depends_on"] == []
+    expected = guard.zero_trust_expected(_guard_config(guard, "rehearsal", settings))
+    configs = rec.of("ZeroTrustTunnelCloudflaredConfig")
+    rules = configs["zt-config-rehearsal-ingress"]["config"]["ingresses"]
+    declared = _camel_inputs(rules)
+    if serve:
+        login = rules[1]["origin_request"]["access"]
+        assert (login["required"], login["team_name"]) == (True, "example-team")
+        assert [tag.value for tag in login["aud_tags"]] == ["zt-app-api-aud"]
+        access = declared[1]["originRequest"]["access"]
+        access["audTags"] = [guard.ZT_API_AUDIENCE_SLOT]
+        assert "originRequest" not in declared[0]
+    key = (guard.ZT_TUNNEL_CONFIG_TYPE, "zt-config-rehearsal-ingress")
+    assert expected[key].inputs["config"]["ingresses"] == declared
+    names = {name for kind in _tokens(guard) for name in rec.of(kind)}
+    assert {name for _type, name in expected} == names
+
+
+def test_the_login_of_the_api_exists_before_its_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The first of the two changes: an application, and neither record nor rule."""
+    settings = _settings(publicHosts=_api_public(hosts=["apex"]), **REAL_SETTINGS)
+    guard = _guard(monkeypatch)
+    rec = _run(monkeypatch, settings, stack="test")
+    assert "zt-app-api" in rec.of("ZeroTrustAccessApplication")
+    assert "zt-dns-public-api" not in rec.of("DnsRecord")
+    expected = guard.zero_trust_expected(_guard_config(guard, "rehearsal", settings))
+    _assert_same_resources(guard, rec, expected)
+
+
+def test_the_stand_in_never_opens_the_api_of_test(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The lost name has no login, so it gets no rule while the name of test has one."""
+    settings = _settings(
+        publicHosts=_api_public(standInFor="vilnacrm.com"), **REAL_SETTINGS
+    )
+    guard = _guard(monkeypatch)
+    rec = _run(monkeypatch, settings, stack="test")
+    configs = rec.of("ZeroTrustTunnelCloudflaredConfig")
+    rules = configs["zt-config-rehearsal-ingress"]["config"]["ingresses"]
+    hosts = [rule.get("hostname") for rule in rules]
+    assert hosts == ["example.test", "api.example.test", "vilnacrm.com", None]
+    expected = guard.zero_trust_expected(_guard_config(guard, "rehearsal", settings))
+    key = (guard.ZT_TUNNEL_CONFIG_TYPE, "zt-config-rehearsal-ingress")
+    ingresses = expected[key].inputs["config"]["ingresses"]
+    assert [rule.get("hostname") for rule in ingresses] == hosts
+
+
+@pytest.mark.parametrize(
+    ("ci_stack", "layout", "public", "message"),
+    [
+        ("test", "rehearsal", {"apiLogin": None}, "only with apiLogin"),
+        (
+            "test",
+            "rehearsal",
+            {"apiLogin": {"enabled": False, "teamDomain": VIEW_TEAM}},
+            "only with apiLogin",
+        ),
+        (
+            "test",
+            "rehearsal",
+            {"apiLogin": {"enabled": "true", "teamDomain": VIEW_TEAM}},
+            "only with apiLogin",
+        ),
+        ("test", "rehearsal", {"apiLogin": True}, "object with only"),
+        ("test", "rehearsal", {"apiLogin": {"enabled": True}}, "object with only"),
+        (
+            "test",
+            "rehearsal",
+            {"apiLogin": {"enabled": True, "teamDomain": None}},
+            "teamDomain",
+        ),
+        (
+            "test",
+            "rehearsal",
+            {"apiLogin": {"enabled": True, "teamDomain": "login.example.com"}},
+            "must be <team>",
+        ),
+        ("test", "rehearsal", {"hosts": ["api", "shadow-api"]}, "not name shadow-api"),
+        (
+            "test",
+            "rehearsal",
+            {"hosts": ["shadow-api"], "apiLogin": None, "serve": False},
+            "not name shadow-api",
+        ),
+        ("prod", "main", {}, "only for the test cluster"),
+        # The shape counts while everything is off as well.
+        ("prod", "main", {"enabled": False, "serve": False}, "only for the test"),
+    ],
+)
+def test_the_host_api_without_its_login_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+    ci_stack: str,
+    layout: str,
+    public: dict[str, Any],
+    message: str,
+) -> None:
+    settings = _settings(publicHosts=_api_public(**public), **REAL_SETTINGS)
+    guard = _guard(monkeypatch)
+    with pytest.raises(ValueError, match=message):
+        _run(monkeypatch, settings, stack=ci_stack)
+    with pytest.raises(guard.GuardInputError, match=message):
+        _guard_config(guard, layout, settings)
+
+
+@pytest.mark.parametrize(
+    "key", ["zoneId", "accessIdentityProviderId", "accessGithubTeam"]
+)
+def test_the_host_api_needs_a_complete_access_configuration(
+    monkeypatch: pytest.MonkeyPatch, key: str
+) -> None:
+    settings = _settings(
+        publicHosts=_api_public(), **{**REAL_SETTINGS, key: "REPLACE_WITH_X"}
+    )
+    guard = _guard(monkeypatch)
+    with pytest.raises(ValueError, match="complete Access"):
+        _run(monkeypatch, settings, stack="test")
+    with pytest.raises(guard.GuardInputError, match="complete Access"):
+        _guard_config(guard, "rehearsal", settings)
 
 
 # ----------------------------------------------------- loss of the prod site (645)

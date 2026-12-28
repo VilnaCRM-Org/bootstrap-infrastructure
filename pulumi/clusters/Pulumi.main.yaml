@@ -37,7 +37,8 @@ config:
     # fails. `hosts` picks from apex, www, app, flags, api, shadow-api; the
     # last three wait for their services (flags: S9.6). Unknown keys are
     # refused. Existing records are never imported: delete a conflicting
-    # record by hand first.
+    # record by hand first. `api` is public here and has no login: add it to `hosts` only
+    # after the yes of the owner, docs/cloudflare-access.md, "The host api".
     publicHosts:
       enabled: true
       serve: true

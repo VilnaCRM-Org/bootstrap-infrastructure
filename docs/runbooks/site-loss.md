@@ -25,6 +25,9 @@ Both are keys of `contabo-clusters:zeroTrust.publicHosts`, unset in normal times
 | `standInFor: vilnacrm.com` | `pulumi/clusters/Pulumi.rehearsal.yaml` | The ingress tunnel of test also answers `vilnacrm.com`, `www` and `app`, and sends them to the edge under the names of test. No DNS record changes, and no visitor sees a difference |
 | `standInTunnel: <tunnel id>` | `pulumi/clusters/Pulumi.main.yaml` | The three public records of prod point to that tunnel. Three updates in place, nothing else. The preview warns `points to the stand-in tunnel` |
 
+**With `api` in the `hosts` of prod there are four records, not three,** in every step below, and `api.vilnacrm.com` joins the
+list after `--switched`. The test cluster does not serve this name: it answers 404 until prod is back.
+
 **The first one always comes first.** A record that points to a tunnel without a rule for its name gives 404.
 
 The first switch can be applied on a quiet day. Then the incident needs one apply instead of two. `@Kravalg` decides this.
