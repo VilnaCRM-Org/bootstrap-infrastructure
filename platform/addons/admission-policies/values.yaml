@@ -33,7 +33,7 @@ platformBindings:
   - name: release-report-reader
     role: Role/release-report-reader
     account: release-report/release-report
-    namespaces: [user-service, user-service-test]
+    namespaces: [api-gateway, api-gateway-test, user-service, user-service-test]
   # Argo Rollouts runs the Rollouts of the service (platform/rbac/argo-rollouts.yaml).
   - name: argo-rollouts-workloads
     role: Role/argo-rollouts-workloads

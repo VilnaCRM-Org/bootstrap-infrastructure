@@ -3,7 +3,7 @@ enabled: false
 environment: test
 host: vilnacrmtest.com
 edgeRole: edge-traefik-test
-services: [user-service]
+services: [user-service, api-gateway-service]
 # The k3d and kind servers get an address from a Docker network.
 apiServer:
   cidrs: [172.16.0.0/12, 192.168.0.0/16]

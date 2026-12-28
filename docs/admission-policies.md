@@ -48,7 +48,7 @@ subject must all match, and the namespace too when the entry names some:
 | `sealed-secrets-unseal`, only for user-service, notification-service and core-service | Role of the same name | `sealed-secrets/sealed-secrets-controller` |
 | `observability-operator`, `observability-scrape`, for the same three and the gateway | Role of the same name | `observability/victoria-metrics-operator`, `observability/vmagent` |
 | `kube-state-metrics` | Role of the same name | `observability/kube-state-metrics` |
-| `release-report-reader`, only in the two namespaces of user-service | Role of the same name | `release-report/release-report` ([release report](release-report.md)) |
+| `release-report-reader`, only in the namespaces of user-service and `api-gateway` | Role of the same name | `release-report/release-report` ([release report](release-report.md)) |
 | `status-page-reader`, only in test | Role of the same name | `status-page/status-page` |
 
 A service that copies one of them gives rights to that controller only, and nothing to
