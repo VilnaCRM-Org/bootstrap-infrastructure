@@ -173,7 +173,7 @@ addons:
       path: platform/addons/argocd
       # renovate: datasource=helm registryUrl=https://argoproj.github.io/argo-helm depName=argo-cd addon=argocd
       version: 10.20.2
-      digest: sha256:6c9c27b9f5c3e796f5dbd3ca24e18ed466cf50085b09414c33e3026b3e813a68
+      digest: sha256:e27aef591f7028b396fe1271c1d147991cbd8ddf358b3bff98591b0a06c090a6
     released: 2026-11-30
     adopted: 2026-12-17
     images:
@@ -192,7 +192,7 @@ addons:
       path: platform/addons/namespaces
       upstream: false
       version: 0.1.0
-      digest: sha256:7659e88844e109dc29dc562756ddda0c909536ad2cd964af94c691eba29a174d
+      digest: sha256:7e2fe7658c6fe68cfcfb953d9aed7c7f9e24dc4c322f5e9d998ac7e27a9dbea9
     # Own chart without images; released is the date of the pinned Kubernetes
     # 1.34.13, the only upstream it depends on.
     released: 2026-10-28
@@ -205,7 +205,7 @@ addons:
       path: platform/addons/admission-policies
       upstream: false
       version: 0.1.0
-      digest: sha256:63442b4076277a60a30f4068282b95575e50f6655661d6fab085155061919066
+      digest: sha256:531929c41fe6f0acfb0756940bc0e040474afd47d88d5af5ee9a8c1369f64ed2
     # Own chart without images; released is the date of the pinned Kubernetes
     # 1.34.13, the only upstream it depends on.
     released: 2026-10-28
@@ -307,7 +307,7 @@ addons:
       path: platform/addons/databases
       # renovate: datasource=helm registryUrl=https://cloudnative-pg.github.io/charts depName=cloudnative-pg addon=databases
       version: 0.30.0
-      digest: sha256:cf545462b7a8e52c3afc727f82e7d1523dc0e1d98b31bc284c36c4b421791d68
+      digest: sha256:c42a8d6211ea005738b939463b9af30521c30aff0866b7390cf94dd6268efa01
     # CloudNativePG 1.31.0, the youngest part.
     released: 2026-12-10
     adopted: 2026-12-24
@@ -474,7 +474,7 @@ addons:
       path: platform/addons/observability
       # renovate: datasource=helm registryUrl=https://victoriametrics.github.io/helm-charts depName=victoria-metrics-operator addon=observability
       version: 0.69.0
-      digest: sha256:3c76568c3c616bf8ecc7b1bedf4afbbb06d0f46b7c3a74a2dac30cc45c8588c2
+      digest: sha256:22275140218fed3871195b8b1a8c753aa4db2ea421f45fa0c3cd1f2daa990097
     released: 2026-11-27
     adopted: 2026-12-22
     images:
@@ -535,7 +535,7 @@ addons:
       path: platform/addons/logs
       upstream: false
       version: 0.1.0
-      digest: sha256:cca593fe935f219cb924dcb8a649ac46fa002394eea33bae88633537878f85e1
+      digest: sha256:afb9e45d7781f8f8ea04ef958966ff6226996bf22b14106629a48d78e4a89109
     released: 2026-11-30
     adopted: 2026-12-27
     images:
@@ -642,7 +642,7 @@ addons:
       path: platform/addons/release-report
       upstream: false
       version: 0.1.0
-      digest: sha256:7adac9986854d4e11eb0a03e66af1cdf36e71cb9d6fb6590333202fd7fe9b198
+      digest: sha256:0cfc8ddadfd355b6a58adda055c67dded136841b819f0e658376f9002c5249d7
     released: 2026-11-15
     adopted: 2026-12-27
     images:
@@ -687,7 +687,7 @@ addons:
       path: platform/addons/api-gateway-secrets
       upstream: false
       version: 0.1.0
-      digest: sha256:73b5c80d95a50b58574dda4cba1090f319fff10ef68a7c471f0fc820b3ad74b1
+      digest: sha256:9c42799dda2b528acf74f8f1b990318c02b2505c6a5839757cc16846d40f55c3
     # Own chart without images; released is the date of the pinned Kubernetes
     # 1.34.13, the only upstream it depends on.
     released: 2026-10-28
@@ -716,7 +716,7 @@ addons:
       path: platform/addons/kafka
       upstream: false
       version: 0.1.0
-      digest: sha256:7f4ee4ea358b547d538a45cbcc05cbf2f0f1f93b349f719c2a8ab677dddf01dd
+      digest: sha256:6cd9e53717f4e9b8f2ca813a830abb616e4873ca3da6651e6e148ff9c5fd7a33
     released: 2026-12-03
     adopted: 2026-12-27
     images:
@@ -739,14 +739,18 @@ addons:
       path: platform/addons/valkey
       upstream: false
       version: 0.1.0
-      digest: sha256:fbca962d903b553e810fafa029e5335a85022293aea68280b15421ba017b8ba5
-    released: 2026-12-09
-    adopted: 2026-12-23
+      digest: sha256:b962db1baffcee62eb3ac2f9eb1345ff2312c358af678a6bf5ae0603918a38b1
+    released: 2026-12-13
+    adopted: 2026-12-27
     images:
       - name: docker.io/valkey/valkey
         # renovate: datasource=docker depName=docker.io/valkey/valkey addon=valkey
         tag: 9.2.2-alpine3.25
         digest: sha256:63acba13b60aa26caba528dd1db935fc635607daf043cd49f76162187059784c
+      - name: docker.io/oliver006/redis_exporter
+        # renovate: datasource=docker depName=docker.io/oliver006/redis_exporter addon=valkey
+        tag: v1.100.0
+        digest: sha256:726d1dfe7f19aba7118541081a4991e367f6e6fda012756ab3cea3a3a9852ea9
       - name: docker.io/library/python
         # renovate: datasource=docker depName=docker.io/library/python addon=valkey
         tag: 3.14.10-alpine3.24
@@ -770,3 +774,50 @@ addons:
         # renovate: datasource=docker depName=ghcr.io/twin/gatus addon=uptime-page
         tag: v5.38.0
         digest: sha256:085ed63da963728965d00a3c78aa6167e3bf135218485b893201758e079e8415
+  backup-copy:
+    chart:
+      name: backup-copy
+      source: local
+      path: platform/addons/backup-copy
+      upstream: false
+      version: 0.1.0
+      digest: sha256:ae9065b4560cf81a1aa90fc005cb2a515c9f060d0bede062af99394a343125dd
+    released: 2026-12-09
+    adopted: 2026-12-27
+    images:
+      - name: docker.io/library/python
+        # renovate: datasource=docker depName=docker.io/library/python addon=backup-copy
+        tag: 3.14.10-alpine3.24
+        digest: sha256:5862d971d1f0ae26b258cefa4e893556b1d3aba81bd2ff30888704ad378bab67
+  cluster-dns:
+    chart:
+      name: cluster-dns
+      source: local
+      path: platform/addons/cluster-dns
+      upstream: false
+      version: 0.1.0
+      digest: sha256:f04c51f724f85703c6d93c45de0f83cfa77006a8e14839f87c96b9bdeedf3bc8
+    # Own chart without images; released is the date of the pinned Kubernetes
+    # 1.34.13, the only upstream it depends on.
+    released: 2026-10-28
+    adopted: 2026-12-27
+    images: []
+  restore-drill:
+    chart:
+      name: restore-drill
+      source: local
+      path: platform/addons/restore-drill
+      upstream: false
+      version: 0.1.0
+      digest: sha256:298e0fc955c6ab7809f727f6f88ad28834bb5143dc26bcf36c3d4bc71115bbe7
+    released: 2026-12-10
+    adopted: 2026-12-27
+    images:
+      - name: docker.io/library/python
+        # renovate: datasource=docker depName=docker.io/library/python addon=restore-drill
+        tag: 3.14.10-alpine3.24
+        digest: sha256:5862d971d1f0ae26b258cefa4e893556b1d3aba81bd2ff30888704ad378bab67
+      - name: ghcr.io/cloudnative-pg/postgresql
+        # renovate: datasource=docker depName=ghcr.io/cloudnative-pg/postgresql addon=restore-drill
+        tag: 19.0-202612070809-minimal-trixie
+        digest: sha256:e0e62f175db53e4aa6b019b83c3999bb3db6ff04feb9325b7e311b59873c0c23

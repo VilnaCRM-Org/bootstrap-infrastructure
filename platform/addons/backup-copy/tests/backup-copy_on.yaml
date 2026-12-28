@@ -1,0 +1,10 @@
+enabled: true
+backupCopy:
+  enabled: true
+  accountId: "00000000000000000000000000000000"
+  encrypted:
+    SOURCE_ACCESS_KEY_ID: AgA=
+    SOURCE_SECRET_ACCESS_KEY: AgB=
+    COPY_ACCESS_KEY_ID: AgC=
+    COPY_SECRET_ACCESS_KEY: AgD=
+    BACKUP_SSE_KEY: AgE=

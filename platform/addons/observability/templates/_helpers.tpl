@@ -23,6 +23,9 @@ the NetworkPolicies of this chart cover, or when the store address would change.
 {{- if or (ne (toJson $names) (toJson ($names | uniq))) (ne (toJson $scraped) (toJson ($scraped | uniq))) -}}
 {{- fail "watch and targets must name each namespace once, and not the namespace of this add-on" -}}
 {{- end -}}
+{{- if and (has "valkey" $scraped) (has "valkey-test" $scraped) -}}
+{{- fail "targets must name one Valkey: a cluster runs valkey or valkey-test" -}}
+{{- end -}}
 {{- if and (has "kafka" $scraped) (has "kafka-test" $scraped) -}}
 {{- fail "targets must name one Kafka: a cluster runs kafka or kafka-test" -}}
 {{- end -}}

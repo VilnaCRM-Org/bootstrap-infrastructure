@@ -1,0 +1,3 @@
+# The drill makes the Secret valkey-exporter itself and runs the exporter with it.
+exporter:
+  enabled: true

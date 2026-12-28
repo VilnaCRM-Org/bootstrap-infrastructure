@@ -1,0 +1,6 @@
+apiVersion: v2
+name: backup-copy
+description: Copies the backups of the databases into a locked bucket (issue 696, docs/backup-copy.md). Local chart without an upstream; off until the owner has made its tokens.
+type: application
+version: 0.1.0
+appVersion: 3.14.10

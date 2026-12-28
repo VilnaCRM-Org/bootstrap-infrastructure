@@ -108,8 +108,8 @@ metadata:
   labels:
     {{- toYaml $labels | nindent 4 }}
 spec:
-  # Not on a full five minutes: the other Jobs of the platform start there.
-  schedule: "4-59/10 * * * *"
+  # Not with the Jobs that start every 5 minutes, such as user-service-reap.
+  schedule: "3-59/10 * * * *"
   concurrencyPolicy: Forbid
   startingDeadlineSeconds: 300
   successfulJobsHistoryLimit: 1

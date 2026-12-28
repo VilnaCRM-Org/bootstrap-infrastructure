@@ -157,6 +157,7 @@ ADDON_CLUSTER_KINDS: dict[str, frozenset[tuple[str, str]]] = {
     ),
     "replicator": frozenset({CLUSTER_KIND_ROLE, CLUSTER_KIND_BINDING}),
     "cluster-view": frozenset({CLUSTER_KIND_ROLE, CLUSTER_KIND_BINDING}),
+    "restore-drill": frozenset({CLUSTER_KIND_POLICY, CLUSTER_KIND_POLICY_BINDING}),
     "monitoring-crds": frozenset({CLUSTER_KIND_CRD}),
     "observability": frozenset({CLUSTER_KIND_CRD}),
     "admission-policies": frozenset(
@@ -187,6 +188,7 @@ ADDONS_WITHOUT_IMAGE = frozenset(
         "alert-receiver",
         "api-gateway-access",
         "api-gateway-secrets",
+        "cluster-dns",
     }
 )
 # Extra destination namespaces per add-on dir (reviewed policy). Each controller of
@@ -201,6 +203,8 @@ ADDONS_WITHOUT_IMAGE = frozenset(
 # those of the services behind it.
 # `databases` puts one sealed password into those of core-service and user-service
 # (ADDON_FOREIGN_OBJECTS).
+# `restore-drill` works in the namespace of the database operator, and `cluster-dns`
+# keeps the second pod of the CoreDNS of k3s (ADDON_FOREIGN_OBJECTS).
 # `sealed-secrets` reads its key in `kube-system` and unseals in the others, and
 # `replicator` writes its copies in `edge`. `kafka` and `valkey` use the second
 # namespace only in test (TEST_NAMESPACE_ADDONS).
@@ -219,6 +223,7 @@ ADDON_EXTRA_NAMESPACES: dict[str, tuple[str, ...]] = {
             for suffix in ("", "-test")
         ),
     ),
+    "cluster-dns": ("kube-system",),
     "databases": (
         "core-service",
         "core-service-test",
@@ -249,11 +254,18 @@ ADDON_EXTRA_NAMESPACES: dict[str, tuple[str, ...]] = {
         "website-test",
     ),
     "kafka": ("kafka-test",),
-    "release-report": ("user-service", "user-service-test"),
+    "release-report": (
+        "api-gateway",
+        "api-gateway-test",
+        "user-service",
+        "user-service-test",
+    ),
     "replicator": ("edge",),
+    "restore-drill": ("databases",),
     "sealed-secrets": (
         "kube-system",
         "api-gateway-secrets",
+        "backup-copy",
         "cert-manager",
         "databases",
         "kafka",
@@ -288,12 +300,30 @@ ADDON_FOREIGN_OBJECTS: dict[str, frozenset[str]] = {
             "NetworkPolicy/api-gateway-test/egress-api-server",
         }
     ),
+    "cluster-dns": frozenset(
+        {
+            "HorizontalPodAutoscaler/kube-system/coredns",
+            "PodDisruptionBudget/kube-system/coredns",
+        }
+    ),
     "databases": frozenset(
         {
             "SealedSecret/core-service/pg-role-core",
             "SealedSecret/core-service-test/pg-role-core",
             "SealedSecret/user-service/pg-role-users",
             "SealedSecret/user-service-test/pg-role-users",
+        }
+    ),
+    "restore-drill": frozenset(
+        {
+            "ConfigMap/databases/restore-drill",
+            "ConfigMap/databases/restore-drill-smoke",
+            "ServiceAccount/databases/restore-drill",
+            "CronJob/databases/restore-drill-latest",
+            "NetworkPolicy/databases/restore-drill",
+            "NetworkPolicy/databases/restore-drill-cluster",
+            "NetworkPolicy/databases/restore-drill-operator",
+            "NetworkPolicy/databases/restore-drill-source",
         }
     ),
 }
@@ -322,6 +352,7 @@ RBAC_PINNED = (
     "policy-controller",
     "release-report",
     "replicator",
+    "restore-drill",
     "sealed-secrets",
     "status-page",
 )

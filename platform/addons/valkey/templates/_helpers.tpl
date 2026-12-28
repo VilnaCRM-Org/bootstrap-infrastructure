@@ -19,7 +19,7 @@
 {{- $seen := list -}}
 {{- $names := dict -}}
 {{- range $user := $users -}}
-{{- if or (not (regexMatch "^[a-z][a-z0-9-]{2,62}$" $user.name)) (has $user.name (list "platform" "default")) -}}
+{{- if or (not (regexMatch "^[a-z][a-z0-9-]{2,62}$" $user.name)) (has $user.name (list "platform" "default" "exporter")) -}}
 {{- fail (printf "users.%s: bad user name %q" $store $user.name) -}}
 {{- end -}}
 {{- if hasKey $names $user.name -}}
@@ -103,6 +103,17 @@ seccompProfile:
       port: 53
     - protocol: TCP
       port: 53
+{{- end -}}
+
+{{/* The way of the metrics to every server of both stores. */}}
+{{- define "valkey.storesEgress" -}}
+- to:
+    - podSelector:
+        matchExpressions:
+          - {key: app.kubernetes.io/name, operator: In, values: [valkey, valkey-history]}
+  ports:
+    - protocol: TCP
+      port: 6379
 {{- end -}}
 
 {{- define "valkey.clients" -}}

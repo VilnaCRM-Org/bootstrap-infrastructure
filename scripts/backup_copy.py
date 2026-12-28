@@ -1,6 +1,8 @@
-"""Keep a second copy of the backups in the locked bucket (S36.14, S36.13).
+"""Keep a second copy of the backups in a locked bucket (S36.14, S36.13).
 
-copy     Write each object that has no copy yet to the locked bucket.
+copy     Write each object that has no copy yet to the locked bucket. With --prune also
+         delete the copies that are older than 35 days and whose object is gone, while
+         the databases have a base backup of the last two days.
 check    Fail when an object is older than an hour and has no copy.
 restore  Write the copies of one backup bucket into an empty bucket, with their
          first names; the newest copies that were made before a given time.
@@ -11,9 +13,12 @@ scope    Prove that the SOURCE_ key pair cannot read or change another bucket.
 A locked object cannot be overwritten, and Barman writes ``backup.info`` more than once.
 So the name of a copy is ``<bucket>/<name>@<etag>``: every version stays until the lock
 ends. ``docs/backup-copy.md`` is the runbook. Objects of the databases are encrypted
-with a key of ours; with BACKUP_SSE_KEY they are read and written with it.
+with a key of ours; with BACKUP_SSE_KEY they are read and written with it. They have an
+own locked bucket, because a token that writes a bucket can also read it, and the pod
+that copies them must not read the snapshots of etcd.
 
-It uses only the standard library, because it runs in the cluster (charts/backup-copy).
+It uses only the standard library, because it runs in the cluster (add-on
+``backup-copy``, which holds a copy of this file; a unit test keeps them equal).
 Each bucket has its own key pair: SOURCE_, COPY_ and RESTORE_ before ACCESS_KEY_ID and
 SECRET_ACCESS_KEY. ``check`` also takes the read token of CI. Without
 ``--go``, ``copy``, ``restore``, ``fetch`` and ``lock`` print what they would do.
@@ -32,10 +37,19 @@ from pathlib import Path, PurePosixPath
 
 import r2_objects as r2
 
-LOCKED = "backups-copy-locked"
-SOURCES = ("backups-etcd", "backups-pg", "backups-pg-rehearsal")
+# Each backup bucket and the locked bucket of its copies.
+LOCKED = {
+    "backups-etcd": "backups-copy-locked",
+    "backups-pg": "backups-pg-locked",
+    "backups-pg-rehearsal": "backups-copy-locked",
+}
+SOURCES = tuple(LOCKED)
 FORBIDDEN = 403
 MAX_LAG = datetime.timedelta(hours=1)
+# Longer than the 30 days of the lock and than the 14 days of the backups.
+KEEP = datetime.timedelta(days=35)
+# `pg` makes a base backup every day; without it the WAL files restore nothing.
+BASE_AGE = datetime.timedelta(days=2)
 
 
 def copy_name(bucket: str, item: r2.Item) -> str:
@@ -78,6 +92,53 @@ def copy(
             failed += 1
             print(f"error: {item.key}: {error}", file=sys.stderr)
     return len(left), failed
+
+
+def has_new_base(
+    source: r2.Bucket, items: Iterable[r2.Item], sse: str | None, now: datetime.datetime
+) -> bool:
+    """Say whether Barman finished a base backup in the last two days."""
+    found = [(PurePosixPath(item.key), item) for item in items]
+    data = {path.parent for path, _ in found if path.name.startswith("data.tar")}
+    for path, item in found:
+        new = now - item.modified < BASE_AGE and path.parent in data
+        if new and path.name == "backup.info":
+            with tempfile.TemporaryDirectory(prefix="backup-copy-") as folder:
+                info = Path(folder) / "info"
+                source.download(item, info, sse)
+                if "status=DONE" in info.read_text("utf-8").splitlines():
+                    return True
+    return False
+
+
+def expired(
+    source: r2.Bucket, locked: r2.Bucket, sse: str | None, now: datetime.datetime
+) -> list[r2.Item]:
+    """Return the old copies of the versions that the source does not hold any more."""
+    items = list(source.items())
+    if not has_new_base(source, items, sse, now):
+        raise r2.R2Error(f"{source.name} has no new base backup, so no copy may go")
+    names = {copy_name(source.name, item) for item in items}
+    return [
+        item
+        for item in locked.items(f"{source.name}/")
+        if item.key not in names and now - item.modified > KEEP
+    ]
+
+
+def prune(
+    source: r2.Bucket, locked: r2.Bucket, sse: str | None, go: bool
+) -> tuple[int, int]:
+    """Delete the expired copies; one that stays does not stop the others."""
+    old = expired(source, locked, sse, r2.utc_now())
+    failed = 0
+    for item in old if go else ():
+        try:
+            locked.delete(item.key)
+        except r2.R2Error as error:
+            failed += 1
+            print(f"error: {item.key}: {error}", file=sys.stderr)
+    return len(old), failed
 
 
 def late(items: Iterable[r2.Item], now: datetime.datetime) -> list[r2.Item]:
@@ -171,8 +232,10 @@ def parse(argv: Sequence[str] | None) -> argparse.Namespace:
     commands = parser.add_subparsers(dest="command", required=True)
     for name in ("copy", "check", "restore", "fetch", "lock", "scope"):
         command = commands.add_parser(name)
-        if name != "lock":
-            command.add_argument("--bucket", choices=SOURCES, required=True)
+        # `lock` proves the locked bucket that belongs to this backup bucket.
+        command.add_argument("--bucket", choices=SOURCES, required=True)
+        if name == "copy":
+            command.add_argument("--prune", action="store_true")
         if name == "scope":
             command.add_argument("--own", required=True, help="the bucket of the key")
         if name in ("restore", "fetch"):
@@ -202,7 +265,7 @@ def open_bucket(name: str, role: str, environ: Mapping[str, str]) -> r2.Bucket:
 def run_proof(args: argparse.Namespace, environ: Mapping[str, str]) -> int:
     """Run ``lock`` or ``scope``."""
     scope = args.command == "scope"
-    bucket, role = (args.bucket, "SOURCE") if scope else (LOCKED, "COPY")
+    bucket, role = (args.bucket, "SOURCE") if scope else (LOCKED[args.bucket], "COPY")
     opened = open_bucket(bucket, role, environ)
     if args.go and scope:
         prove_scope(open_bucket(args.own, role, environ), opened, r2.utc_now())
@@ -225,6 +288,9 @@ def run_copies(
         return 1 if left else 0
     count, failed = copy(source, locked, sse, args.go)
     print(f"{count} objects of {source.name} without a copy, {failed} failed")
+    if args.prune and not failed:
+        count, failed = prune(source, locked, sse, args.go)
+        print(f"{count} old copies of {source.name}, {failed} not deleted")
     return 1 if failed else 0
 
 
@@ -241,7 +307,7 @@ def run_restore(
     if args.command == "fetch":
         fetch(locked, chosen, args.to, sse)
         return 0
-    if args.to_bucket in (*SOURCES, LOCKED):
+    if args.to_bucket in {*SOURCES, *LOCKED.values()}:
         raise r2.R2Error("restore into a scratch bucket, never into a bucket in use")
     restore(locked, chosen, open_bucket(args.to_bucket, "RESTORE", environ), sse)
     return 0
@@ -251,7 +317,7 @@ def run(args: argparse.Namespace, environ: Mapping[str, str]) -> int:
     """Open the buckets and run one command."""
     if args.command in ("lock", "scope"):
         return run_proof(args, environ)
-    locked = open_bucket(LOCKED, "COPY", environ)
+    locked = open_bucket(LOCKED[args.bucket], "COPY", environ)
     if args.command in ("restore", "fetch"):
         return run_restore(args, locked, environ)
     source = open_bucket(args.bucket, "SOURCE", environ)
