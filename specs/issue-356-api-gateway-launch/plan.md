@@ -46,7 +46,7 @@ The others name the digests and texts they need in their hand-over.
 | C | api-gateway-service and bootstrap: sealed values of test and prod | Only ciphertext, made by the owner | The offline checks pass |
 | D | bootstrap: `deploy.test: true`, `kafka: true` | The switch, metrics, Sealed Secrets for `api-gateway-secrets` (its controller starts only when that namespace exists), the listener `api` of test, the empty namespaces of prod. Restarts the monitoring and Traefik of test | Release 1 runs in test and its checks pass |
 | E | Release 1, then release 2 | Written by the robot | Before F: release 1 runs in test and its checks pass. Before the promotion: release 2 was healthy in test for 30 minutes |
-| F | bootstrap: the same platform parts in prod | Needs only release 1: that one proves the logins, the certificates, Kafka, Valkey and the sealed values, and nothing of the gateway runs in prod yet. Changes nothing in test, so release 2 may run beside it. Restarts the monitoring and Traefik: no canary may run | All Applications of prod are Healthy |
+| F | bootstrap: the same platform parts in prod | Needs only release 1: that one proves the logins, the certificates, Kafka, Valkey and the sealed values, and nothing of the gateway runs in prod yet. In test it changes only one network rule of user-service, so release 2 may run beside it. Restarts the monitoring and Traefik: no canary may run | All Applications of prod are Healthy |
 | G | bootstrap: `deploy.prod: true` | One switch, last. **Never before `deploy/prod` exists in api-gateway-service** | The pods run the promoted digest: **dark** |
 | H | bootstrap: public host | Packages 7 and 8, then DNS, first test, then prod | The probe of S16.11 passes from outside: **public** |
 
