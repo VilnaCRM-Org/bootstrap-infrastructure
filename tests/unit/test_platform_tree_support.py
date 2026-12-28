@@ -269,8 +269,9 @@ def make_tree(root: Path) -> Path:
     write(root, f"{addon}/values.yaml", VALUES_TEXT)
     classes = ROOT / addon / "templates/priorityclasses.yaml"
     write(root, f"{addon}/templates/priorityclasses.yaml", classes.read_bytes())
-    for env in ("local", "test", "prod"):
-        write(root, f"{addon}/values-{env}.yaml", "argo-cd: {}\n")
+    copies = {"repoServer": {"replicas": 2}, "applicationSet": {"replicas": 2}}
+    for env, values in (("local", {}), ("test", {}), ("prod", copies)):
+        write(root, f"{addon}/values-{env}.yaml", {"argo-cd": values})
         write(root, f"platform/root/{env}.yaml", root_app(env))
         write(root, f"platform/root/{env}/kustomization.yaml", overlay(env))
     write(
