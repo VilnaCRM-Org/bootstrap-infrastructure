@@ -16,6 +16,10 @@ store:
     repository: quay.io/victoriametrics/victoria-logs
     tag: v1.55.0
     digest: sha256:7bec543b83cbff641e4b568c6f28d8e9cd779e4eab3add9f8806c32af23ea1e1
+  # With these two a first start with full nodes stays below the limit. The target is what
+  # the runtime of Go keeps to; change it together with the limit, at about 70 % of it.
+  threads: 2
+  memoryTarget: 180MiB
   resources:
     requests:
       cpu: 20m
@@ -30,6 +34,7 @@ image:
   digest: sha256:44d58adfe4f30fee3e4a565c6c196a5b51f8407790e7cd2980adc666bdd997c8
 
 collector:
+  threads: 2
   resources:
     requests:
       cpu: 20m

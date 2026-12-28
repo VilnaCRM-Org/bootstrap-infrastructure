@@ -284,6 +284,21 @@ Measured on one machine with the images and the configuration of this repository
 | Access log in Traefik | no difference seen (18 to 20 MiB) | not measured | none | none |
 | Rules at Cloudflare | none | none | none | none |
 
+**The first start is the hardest moment**, because each collector sends the whole backlog of its node at once. In test the store
+was killed four times on 2026-12-28 when it came up. The same start with made-up logs shows the cause: a thread, with buffers of
+its own, for each CPU of the node. Both programs now have two threads, and the store has a memory target.
+Peak memory with a limit of 256 MiB and 600 MiB of old logs on each node:
+
+| Start | Before | Now |
+| --- | --- | --- |
+| Store, three nodes at once, long lines too | killed again and again | 201 MiB |
+| Vector | 254 MiB, killed twice in 30 seconds on 8 threads | 136 MiB; 159 with lines of 12 KiB |
+| Lines that arrived, one node | 1.2 of 3.4 million after 90 seconds; a killed store loses what it has only in memory | all 3422906 |
+
+`make test-platform-logs-start` repeats a smaller start in about 30 seconds. Run it after a change of the images, the limits or
+the threads. On a node with a backlog the last lines arrive after a minute or two. A collector that fills its queue
+faster than the store takes it still drops new lines, and the alert for dropped lines tells it.
+
 On the disk of a node: at most 256 MiB of waiting lines for the store, 512 MiB for the archive
 and 250 MB of audit files. The node that runs the store has its volume in addition.
 
@@ -519,7 +534,8 @@ Afterwards run `docker stop old-logs`, which deletes the copy in the store, and 
 
 `make test-platform-logs` runs the pipeline in Vector and the alerts in `vmalert-tool`, without a
 network. `make test-platform-tenancy` runs it too, with the helm-unittest suites of the edge
-and of the add-on `logs`. `make test-policy` covers the Cloudflare rules in the guard.
+and of the add-on `logs`. `make test-platform-logs-start` starts both programs with their
+limits on made-up nodes full of old logs, also as part of `make test-platform-tenancy`. `make test-policy` covers the Cloudflare rules in the guard.
 
 ## Limits
 
