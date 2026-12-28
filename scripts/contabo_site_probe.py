@@ -4,10 +4,10 @@ The host list comes from the committed ``Pulumi.<stack>.yaml`` files through the
 pre-apply guard, so a new host is probed without a change here:
 
 * a served public host with a page (apex, www, app) must answer 200;
-* the public host ``api`` must answer 200 on ``/version.json``, which needs no login; in
-  test it is behind Cloudflare Access and counts as such a host (S16.5, S16.11);
 * the uptime page, which runs in test under a host of the prod zone, must answer 200 as
   long as the test stack has its route;
+* the host ``api`` must answer like the API gateway (``_gateway_probe.py``), once a
+  stack file lists it. In test it must ask a visitor for the login instead;
 * a host behind Cloudflare Access must redirect a visitor without a login to the
   login page of our own Access team, so a lost or foreign login is found as well;
 * the host with a login for agents (managed OAuth) may also refuse with 401, because
@@ -32,9 +32,11 @@ import urllib.parse
 import urllib.request
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from functools import partial
 from http.client import HTTPException
 from pathlib import Path
 
+import _gateway_probe as gateway
 import contabo_preapply_guard as guard
 from _release_http import Opener, default_opener
 
@@ -42,13 +44,15 @@ LOGIN_DOMAIN = ".cloudflareaccess.com"
 TIMEOUT = 15
 ATTEMPTS = 3
 PAUSE = 20
-# Public host -> the path that answers anybody with 200. The others (shadow-api, flags)
-# have none.
-PAGE_PATHS = {"apex": "/", "www": "/", "app": "/", "api": "/version.json"}
-API_KEY = "api"
-API_APPLICATION = f"zt-app-{API_KEY}"
-PUBLIC_RECORD = "zt-dns-public-"
-
+# Seconds for all hosts together. The job in contabo-site-probe.yml ends after 20
+# minutes, and it must still write its issue when no host answers. Each stack file has
+# an equal share, and the next one gets what is left: an outage of test hides no prod.
+BUDGET = 840
+# The other public hosts (shadow-api, flags) have no page to ask for.
+PAGE_KEYS = frozenset({"apex", "www", "app"})
+GATEWAY_KEY = "api"
+GATEWAY_LOGIN = f"zt-app-{GATEWAY_KEY}"
+TEST_STACK = "rehearsal"
 
 # Radar serves its read-only tools for agents here (docs/kube-access.md).
 AGENT_PATH = "/mcp-readonly"
@@ -63,6 +67,7 @@ class Target:
     team: str | None = None
     agents: bool = False
     path: str = "/"
+    gateway: bool = False
 
 
 def access_teams(configs: Sequence[guard.StackConfig]) -> dict[str, str]:
@@ -82,18 +87,22 @@ def _uptime_targets(rules: Sequence[Mapping[str, object]]) -> list[Target]:
     return [Target(host, False)] if host in hosts else []
 
 
-def _open_pages(config: guard.StackConfig) -> set[str]:
-    """Return the public hosts that answer without a login."""
-    keys = set(PAGE_PATHS) if config.public_serve else set()
-    return keys - ({API_KEY} if config.api_access_team else set())
+def _public_targets(key: str, host: str, team: str | None, test: bool) -> list[Target]:
+    """Return the checks of one public host; some have nothing to ask for.
+
+    The gateway of test is only for people with a login. So it is good only while it
+    asks for that, whatever the stack file declares.
+    """
+    if key == GATEWAY_KEY:
+        return [Target(host, True, team) if test else Target(host, False, gateway=True)]
+    return [Target(host, False)] if key in PAGE_KEYS else []
 
 
 def targets(config: guard.StackConfig, teams: Mapping[str, str]) -> list[Target]:
     """Return the hosts that this stack publishes."""
-    found = []
+    found: list[Target] = []
     for (type_token, name), item in guard.zero_trust_expected(config).items():
-        key = name.removeprefix(PUBLIC_RECORD)
-        if name == API_APPLICATION and API_KEY not in config.public_hosts:
+        if name == GATEWAY_LOGIN and GATEWAY_KEY not in config.public_hosts:
             # The login exists one apply before the name.
             continue
         if type_token == guard.ZT_ACCESS_APPLICATION_TYPE:
@@ -103,9 +112,12 @@ def targets(config: guard.StackConfig, teams: Mapping[str, str]) -> list[Target]
                 found.append(Target(item.inputs["domain"], True, team, agents, path))
         elif type_token == guard.ZT_TUNNEL_CONFIG_TYPE:
             found.extend(_uptime_targets(item.inputs["config"]["ingresses"]))
-        elif key != name and key in _open_pages(config):
-            found.append(Target(item.inputs["name"], False, path=PAGE_PATHS[key]))
-    return sorted(found, key=lambda target: (target.host, target.path))
+        elif name.startswith("zt-dns-public-") and config.public_serve:
+            key = name.removeprefix("zt-dns-public-")
+            host, team = item.inputs["name"], teams.get(str(config.account_id))
+            test = config.stack == TEST_STACK
+            found.extend(_public_targets(key, host, team, test))
+    return sorted(set(found), key=lambda target: (target.host, target.path))
 
 
 def _answer(opener: Opener, address: str) -> tuple[int, str, str]:
@@ -137,6 +149,8 @@ def _agent_login(status: int, challenge: str, host: str) -> bool:
 
 def problem(opener: Opener, target: Target) -> str | None:
     """Return what is wrong with one host, or None."""
+    if target.gateway:
+        return gateway.problem(opener, target.host)
     try:
         status, location, challenge = _answer(opener, target.host + target.path)
     except (OSError, HTTPException, ValueError) as error:
@@ -152,16 +166,31 @@ def problem(opener: Opener, target: Target) -> str | None:
     return f"status {status}, expected the redirect to the Access login"
 
 
-def probe(opener: Opener, target: Target, pause: Callable[[float], None]) -> str | None:
-    """Return the last problem after a few attempts, or None at the first success."""
-    found = None
+def probe(
+    opener: Opener,
+    target: Target,
+    pause: Callable[[float], None],
+    late: Callable[[], bool] = lambda: False,
+) -> str | None:
+    """Return the last problem after a few attempts, or None at the first success.
+
+    A run that is ``late`` starts no new attempt. A host never asked is a problem.
+    """
+    found: str | None = "not asked, the run took too long"
     for attempt in range(ATTEMPTS):
+        if late():
+            break
         if attempt:
             pause(PAUSE)
         found = problem(opener, target)
         if found is None:
             return None
     return found
+
+
+def _after(end: float) -> bool:
+    """Return whether this moment has passed."""
+    return time.monotonic() > end
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -172,13 +201,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     opener, failed = default_opener(), False
     configs = {path: guard.load_stack_config(path) for path in args.files}
     teams = access_teams(list(configs.values()))
-    for path, config in configs.items():
+    start = time.monotonic()
+    for number, (path, config) in enumerate(configs.items(), start=1):
+        end = start + BUDGET * number / len(configs)
         found = targets(config, teams)
         if not found:
             failed = True
             print(f"- {path.name}: no published host found")
         for target in found:
-            result = probe(opener, target, time.sleep)
+            late = partial(_after, end)
+            result = probe(opener, target, time.sleep, late)
             failed = failed or result is not None
             print(f"- {target.host}{target.path.rstrip('/')}: {result or 'ok'}")
     return 1 if failed else 0

@@ -382,31 +382,65 @@ Each needs an address, which is a secret. Alertmanager reads it from the key `ur
 `alertmanager-slack` or `alertmanager-heartbeat` in `observability`. Never put an address in a
 values file or into `configRawYaml`: Git is public.
 
-1. **Owner:** decide the Slack channel (ADR-30) and create an incoming webhook, or create a
-   heartbeat at the monitor. Let the monitor wait 10 minutes.
-2. Turn on Sealed Secrets ([Switch-on order](platform-tree.md#switch-on-order), step 1).
-3. **Owner:** seal the address for the namespace `observability` under the name of the Secret,
-   as the [token of the zone](platform-tree.md#switch-on-order) is sealed.
-4. In one pull request, commit the SealedSecret in a small add-on of its own. Its project has two
-   destinations, its own namespace and `observability`. **The checks refuse this today**, and the change that allows it
-   needs a security review, because it widens a guardrail:
-   - `scripts/platform_tree.py`: PT015 refuses a SealedSecret outside the namespace of its
-     add-on. Allow exactly this add-on, this namespace and the two names above. PT008 needs the
-     namespace in `ADDON_EXTRA_NAMESPACES`, and PT009 the add-on in `ADDONS_WITHOUT_IMAGE`.
-   - `platform/rbac/<name>.yaml` with an empty list for each environment (PT015).
-   - `platform/projects/addon-<name>.yaml` and its entry in the `kustomization.yaml` there.
-   - `platform/versions.yaml`: the entry of the add-on (PT001).
+#### Slack
 
-   The project `addon-observability` must not get the kind SealedSecret instead: it reaches the
-   namespaces of the website, where Traefik can read Secrets, and check ED009 refuses it.
-5. When the Secret exists, set the values above in a second pull request, with the new digest
-   of the add-on in `platform/versions.yaml`. The render then
-   opens HTTPS to public addresses in the NetworkPolicy of Alertmanager. A NetworkPolicy knows no
-   host names, so this is every public address. Without the Secret the new pod does not start.
-6. `AlertsReachNobody` stops only with Slack. Check that a test alert arrives. It needs no kube
-   credentials: set `alertmanager.testAlert: true` in the values of the environment, with the new
-   digest. `TestAlert` arrives a few minutes after the sync. Revert it, and the message that it is
-   resolved arrives too.
+The messages go to `#platform-events`, for test and prod alike. The add-on `alert-receiver` carries the sealed address, one
+for each cluster. Steps 1 and 2 are done for both, step 3 for test. For prod it needs only `enabled: true` and the new digest.
+The receiver is still off. Do test completely before prod.
+
+1. **Owner:** open <https://api.slack.com/apps> and create one app for each cluster, named `VilnaCRM test` and
+   `VilnaCRM prod`. Turn on "Incoming Webhooks" and add one webhook for `#platform-events`. The name of the app is the only
+   sign of the environment in a message, and the webhook alone decides the channel: Slack ignores the one in our values.
+   Two apps also mean that one webhook can be revoked without the other.
+2. **Owner:** seal the webhook. `sealing-test.crt` is the public certificate of the cluster
+   ([how to get it](platform-tree.md#switch-on-order), owner step 3). Paste the webhook, then press Ctrl-D twice and not
+   Enter, so it is in no file and in no shell history:
+
+   ```bash
+   kubeseal --raw --scope strict --cert sealing-test.crt --namespace observability --name alertmanager-slack --from-file=/dev/stdin
+   ```
+
+   For prod:
+
+   ```bash
+   kubeseal --raw --scope strict --cert sealing-prod.crt --namespace observability --name alertmanager-slack --from-file=/dev/stdin
+   ```
+
+   The output starts with `Ag` and is no secret. Give only this to whoever writes the pull request, never the webhook.
+3. First pull request: in `platform/addons/alert-receiver/values-<env>.yaml` set `enabled: true` and `slack.encryptedUrl`,
+   with the new digest in `platform/versions.yaml`. The render refuses a value that is not the output of `kubeseal`. In
+   `docs/registers/secret-rotation.json` give `observability/alertmanager-slack` its class and date.
+4. Check that the Application `alert-receiver` lists the SealedSecret `alertmanager-slack` and is Synced and Healthy. Healthy alone
+   is not enough: an Application without objects is Healthy too. A value of the wrong cluster or name does not unseal, and
+   the Application is Degraded.
+5. Second pull request, **only after step 4**, because the new pod does not start without the Secret. In
+   `platform/addons/observability/values-<env>.yaml`, with the new digest:
+
+   ```yaml
+   alertmanager:
+     receiver: slack
+     testAlert: true
+     slack:
+       channel: "#platform-events"
+   ```
+
+   The render then opens HTTPS to public addresses in the NetworkPolicy of Alertmanager. A NetworkPolicy knows no host
+   names, so this is every public address.
+6. `TestAlert` arrives a few minutes after the sync, and `AlertsReachNobody` ends. Take `testAlert` out again, and the message
+   that it is resolved arrives too.
+
+**The way back:** `receiver: none` stops the messages. Leave `alert-receiver` on. When the webhook has leaked, revoke it in
+the settings of the app first, then repeat steps 1 to 3 and restart nothing: Alertmanager reads the file again.
+
+**Why an add-on of its own.** The project `addon-observability` reaches the namespaces of the website, where Traefik can read
+Secrets, so check ED009 refuses it the kind SealedSecret. The project of `alert-receiver` has this one kind, and the checks
+admit one object of it: `alertmanager-slack` in `observability` (PT015, PT019).
+
+#### Heartbeat
+
+It needs a monitor outside the cluster, which is not chosen yet. Then add its Secret `alertmanager-heartbeat` to `alert-receiver`
+and to `ADDON_FOREIGN_OBJECTS` and `SEALED_OPAQUE` in `scripts/platform_tree.py`, a change with a security review. Let the
+monitor wait 10 minutes. `AlertsReachNobody` stops only with Slack.
 
 ## No data is never success
 
