@@ -36,12 +36,12 @@ config:
     # api, shadow-api; the last three wait for their services (flags: S9.6).
     # Unknown keys are refused. Existing records are never imported: delete a
     # conflicting record by hand first.
-    # `api` waits for the gateway. Only the team may reach it here, so it needs `apiLogin`
-    # first: two pull requests, docs/cloudflare-access.md, "The host api".
+    # Only the team may reach `api` here: never without `apiLogin`, docs/cloudflare-access.md,
+    # "The host api".
     publicHosts:
       enabled: true
       serve: true
-      hosts: [apex, www, app]
+      hosts: [apex, www, app, api]
       edgeService: http://traefik.edge.svc.cluster.local:80
       apiLogin:
         enabled: true
