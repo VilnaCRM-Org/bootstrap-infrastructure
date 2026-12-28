@@ -25,8 +25,8 @@ needs a sealed value: the cluster, the databases, the logins, the Pooler and the
 
 ## Databases and logins
 
-Each entry of `databases` in `values.yaml` makes one database and one login with the same
-name. The login owns the database. The operator revokes `CONNECT` from `PUBLIC`, so no login
+Each entry of `databases` in `values.yaml` makes one database and the login that owns it. The
+login has the name of the database or the name in `owner`. The operator revokes `CONNECT` from `PUBLIC`, so no login
 gets into another database. No service receives a superuser: `enableSuperuserAccess` is
 `false`.
 
@@ -41,7 +41,118 @@ reaches the service:
 | --- | --- | --- |
 | user-service | The owner seals the same password twice more: as `databases.users.copy`, which this add-on puts as the Secret `pg-role-users` into the namespace of the service for the migration, and inside the `DATABASE_URL` that user-service seals itself (owner step 4) | Ready; needs Sealed Secrets on |
 | core-service | The same way: `databases.core.copy` becomes the Secret `pg-role-core` in the namespace of the service | Ready; needs the same. Whether the service gets a second login for its migrations, so that the running service does not own its tables, is open: decide it before sealing |
-| api-gateway | A sealed copy too, but in a namespace of its own, `api-gateway-secrets`. The namespace of the gateway has routes, so Traefik reads its Secrets (ADR-52). The owner chose this on 2026-12-26 | The add-on `api-gateway-secrets` is ready and off ([Backend launch](backend-launch.md#decision-secrets-of-the-gateway)). The gateway must first read its password through the Kubernetes API. It also asks for two logins; this add-on has one |
+| api-gateway | [Two logins](#the-two-logins-of-the-gateway), in test; prod still has the one login `gateway`. A sealed copy of each password, but in a namespace of its own, `api-gateway-secrets`. The namespace of the gateway has routes, so Traefik reads its Secrets (ADR-52). The owner chose this on 2026-12-26 | The add-on `api-gateway-secrets` is ready and off ([Backend launch](backend-launch.md#decision-secrets-of-the-gateway)). The gateway must first read its passwords through the Kubernetes API |
+
+### The two logins of the gateway
+
+| Login | Used by | Connections | Secret here | Rights |
+| --- | --- | --- | --- | --- |
+| `iam_owner` | The migration Job | 10 | `gateway-login` | Owns the database `gateway` and its schema `public` |
+| `iam_runtime` | The service and the Job `iam-bootstrap` | 40 | `gateway-runtime-login` | May connect and use the schema. **No right on any table** |
+
+So the running service cannot change its own audit log, as long as its owner does not allow it.
+The platform grants no right on a table: only the service knows which ones are append-only. The
+migration Job of the gateway runs three things as `iam_owner`, in this order, before
+`iam-bootstrap` starts:
+
+1. The part of its `deploy/database/roles.sh` from `REVOKE ALL ON SCHEMA public` on, without
+   the lines that create roles or the database: the default rights for new tables.
+2. The migrations.
+3. `deploy/database/runtime-grants.sql`, which takes `UPDATE` and `DELETE` on the audit log and
+   every write on the tables of the audit chain and of the migrations away again.
+
+Without step 1 or 3 the service fails with `permission denied`; it never gets too much. All
+three ran on 2026-12-27 against this add-on, with the files of the gateway's commit `d7209eb`.
+The drill `rights` repeats the principle.
+
+`iam_runtime` exists without a password until `databases.gateway.runtime.encryptedPassword` is
+sealed ([owner step 5](#owner-steps)), so nobody can log in with it before. `iam_owner` uses
+the password that `gateway` had: only the name in the Secret changes.
+
+Both connect to `pg-rw`, never through the Pooler. The three pods of the service hold up to 34
+connections during a rollout. The other 6 are what `iam-bootstrap` keeps open; its pool may grow
+to 10, and with all pods at their limit the last 4 are refused and it tries again. Do not run
+it during a rollout of the service.
+
+**An old login goes in two steps.** A name in `retired` stays as a role that nobody can log in
+with. A later pull request takes it out of the list; then Argo CD deletes the object and the
+operator drops the role. **Not before prod has switched and synced with `retired: [gateway]`**:
+else the old object stays in prod with its login, because it carries `Prune=false`. That fails, and changes nothing else, while the role owns
+something: `gateway` owns nothing once the database and its schema belong to `iam_owner`. A table
+that `gateway` made itself would stay with it, so nothing may use the database `gateway` before
+the change. The gateway does not run in prod yet; look before the switch that the database has
+no table.
+
+A [restore](runbooks/postgres-restore.md) to a time before the change has the database of the old
+owner; the check of the copy then fails for `gateway`.
+
+## Certificate of the server
+
+The operator signs the server with a CA of its own that lives 90 days. A client cannot pin that,
+so with it `sslmode=require` is all there is. With `cluster.certificate.enabled` the cluster and
+the Pooler use `pg-server-tls` from the private CA of [cert-manager](kafka.md#how-the-certificate-gets-there),
+the same CA as for Kafka and Valkey. **On in test, off in prod.**
+
+| Part | Where |
+| --- | --- |
+| The certificate, one year, renewed 30 days before its end | `storeCertificates` of the add-on cert-manager; its names are those of the Services `pg-rw`, `pg-ro`, `pg-r` and `pg-pooler` |
+| The copy into `databases`, every 10 minutes and once in every sync before the cluster changes | The CronJob `tls-copy` and the Job `tls-copy-now` |
+| The CA for the services | `authorities.databases` of `platform/tenancy/values.yaml`: every service with the egress class `databases` has the ConfigMap `databases-ca` with the key `ca.crt` |
+
+A client then connects with `sslmode=verify-full` and `sslrootcert` on that file.
+
+**Neither the switch nor a renewal restarts PostgreSQL**: the operator loads the files into the
+running servers. The switch rolls the Pooler, one pod after the other: a client through it may see
+some refused connections for a few seconds and must try again. Measured on 2026-12-27 on a copy
+of prod (three instances, two Pooler pods, a write every 0.2 seconds):
+
+| Step | PostgreSQL pods and volumes | Direct writes | Writes through the Pooler |
+| --- | --- | --- | --- |
+| All of the prod step below | The same pods, starts and volumes | 0 of 219 failed | 3 of 208 failed, within 4 seconds |
+| Renewal by the same CA, then a failover | Loaded without a restart | 2 failed at the failover | 0 of 169 failed |
+| Renewal by **another** CA | Loaded without a restart | None failed | Every one failed after the next failover, until the Pooler restarted |
+| The switch back off | The same pods | None failed | 1 failed |
+
+So:
+
+- **The Pooler reads the files only when it starts.** After a renewal it shows the old certificate
+  until its next restart. A service with `sslmode=require` does not notice. Before a service uses
+  `verify-full` on `pg-pooler`, somebody must restart the Pooler within the 30 days after each
+  renewal (`kubectl rollout restart -n databases deployment/pg-pooler`). No alert reminds of it; add one
+  before the first such service.
+- **For a new CA** put the old and the new certificate into `authorities.databases` first, and
+  restart the Pooler right after the change.
+
+The account `tls-copy` may write the one Secret `pg-server-tls` and read the one source in
+`cert-manager`. Until that Secret exists, it could create it with another type, for example as a
+token of the operator, whose account has many rights in this namespace. The time is the few
+seconds of the first sync, and the image and the script are pinned. Nothing else can start a pod
+with that account except who may already change this namespace.
+
+### Switch the gateway and the certificate on in prod
+
+Only after both have worked in test. One pull request, no order between the parts:
+
+1. `platform/addons/cert-manager/values-prod.yaml`: the entry `pg-server-tls` of
+   `values-test.yaml` without a change, and its reader in the `prod` list of
+   `platform/rbac/cert-manager.yaml`.
+2. `platform/addons/databases/values-prod.yaml`: take out the lines "until test" (`owner`,
+   `direct`, `runtime`, `retired`, `reserve_pool_size`) and set `cluster.certificate.enabled:
+   true`; the `prod` list of `platform/rbac/databases.yaml` becomes the one of `test`.
+3. `platform/tenancy/values.yaml`: the CA of prod as `authorities.databases.prod`, and the
+   recorded renders.
+4. The digests in `platform/versions.yaml`.
+
+If the certificate is not there within 15 minutes, `tls-copy-now` fails and the sync ends before
+the cluster changes: PostgreSQL goes on as before. Fix the cause and sync again.
+
+The way back:
+
+- **Certificate:** `cluster.certificate.enabled: false`. First take every service back from
+  `verify-full` to `require`: the CA of the operator is not in `databases-ca`, so they would all
+  be refused.
+- **Logins: a revert is not enough.** Git would give the database back to `gateway`, but the
+  schema and the tables stay with `iam_owner`, and both new logins stay. Correct forward instead.
 
 **The AppProject of this add-on stays as it is.** It lets the add-on write all its kinds in the
 namespaces of core-service and user-service, not only the copies. An Application of its own for the
@@ -73,7 +184,7 @@ service by hand, and seal a new `encryptedPassword`. Only the new password ends 
 | gateway | `pg-rw.databases.svc:5432` | Advisory locks and `LISTEN` need a session |
 | migrations of every service | `pg-rw.databases.svc:5432` | They take an advisory lock |
 
-All use `sslmode=require`; the cluster and the Pooler are set to refuse a connection without
+All use at least `sslmode=require`; the cluster and the Pooler are set to refuse a connection without
 TLS. In transaction mode a session lock stays on the server connection after the client has
 left: the spike measured that a lock taken through the Pooler blocked the next direct session.
 Never point the gateway or a migration at it.
@@ -104,11 +215,14 @@ runs one drill.
 | `network` | With a right password, a pod without the label and a pod of a foreign namespace reach neither address (S2.3) |
 | `session` | On `pg-rw` the gateway keeps an advisory lock against others, loses it when it leaves, and receives a `NOTIFY`. The same test fails on `pg-pooler` (S25.3) |
 | `pooler` | PgBouncer is 1.21 or newer and runs with the settings of the values. 15 clients more than it has server connections work with prepared statements while each pauses for 7 seconds; in session mode they would be cut off after 5 (S25.3) |
+| `rights` | `iam_owner` makes tables; `iam_runtime` reads and writes them, but cannot change or empty the one that its owner made append-only, make a table or become the owner |
+| `certificate` | The certificate of another CA goes on and is renewed. A client with `verify-full` gets in on both addresses, the server does not restart, and its pod and volume stay the same |
 | `secrets` | Each password is in exactly the Secrets that `databases` names, in a search through all Secrets of the cluster, and there is no Secret of a superuser (S2.3, S25.2) |
 
 What the drills do not prove: backups, which need an object store; more than one instance or Pooler
-pod; Argo CD applying the add-on; and the copy of the password for the gateway, which belongs to
-another add-on ([Databases and logins](#databases-and-logins)).
+pod; Argo CD applying the add-on; the Job `tls-copy` with its rights (the drill `certificate`
+writes the Secret itself; the run of 2026-12-27 used the Job); and the copy of the passwords for
+the gateway, which belongs to another add-on ([Databases and logins](#databases-and-logins)).
 
 ## Connection and memory sizing
 
@@ -117,14 +231,20 @@ uv run python ./scripts/platform_databases.py size
 ```
 
 `make test-platform-tree` runs it too. It adds up the limits of the logins, which are the
-direct connections plus 25 per Pooler pod, and the memory at `max_connections`: 3 MiB per
+direct connections plus the pool of each Pooler pod (20 in test, 25 in prod), and the memory at `max_connections`: 3 MiB per
 connection (2.5 MB measured), `shared_buffers`, `work_mem` for 16 queries and the autovacuum
 workers. Over a limit it fails and names the service to shrink.
 
 | | core | gateway | users | Sum with reserve | Memory |
 | --- | --- | --- | --- | --- | --- |
-| Test | 30 | 30 | 30 | 100 of 150 | 962 of 1,024 MiB |
+| Test | 25 | 10 + 40 | 25 | 110 of 150 | 962 of 1,024 MiB |
 | Prod | 55 | 30 | 55 | 150 of 150 | 962 of 1,024 MiB |
+| Prod with the two logins | 45 | 10 + 40 | 45 | 150 of 150 | 962 of 1,024 MiB |
+
+The gateway got its 20 more connections from the reserve of the Pooler, 5 per service and pod.
+PgBouncer uses a reserve only when a client has waited for 3 seconds. Without it a client waits
+for one of the 20 connections, at most 5 seconds, as before. To raise `max_connections` instead
+would restart every instance.
 
 Prod is full. A fourth service, or a third Pooler pod, needs a larger memory limit first.
 
@@ -400,9 +520,18 @@ commit. Take `sealing-test.crt` or `sealing-prod.crt` out of the escrow file as 
    For prod take `sealing-prod.crt` and `--env prod`. The copy of core-service waits for the
    decision about its second login. Nobody can read the first password later, so **make both
    values of `core` again in one run** when the copy comes.
-5. When the add-on `api-gateway-secrets` is switched on, make and seal
-   `databases.gateway.encryptedPassword` again, together with the copy for that namespace: nobody
-   can read the first one.
+5. For the [two logins of the gateway](#the-two-logins-of-the-gateway), when the add-on
+   `api-gateway-secrets` is ready to take the copies: nobody can read the first password of
+   `gateway-login`, so make both new. Each password has two sealed forms from one run, one for
+   this add-on and one for the Secret of the gateway:
+
+   | Login | Value of this add-on | Name for `kubeseal` here | Secret of the gateway |
+   | --- | --- | --- | --- |
+   | `iam_owner` | `databases.gateway.encryptedPassword` | `gateway-login` | `iam-migrate-database` |
+   | `iam_runtime` | `databases.gateway.runtime.encryptedPassword` | `gateway-runtime-login` | `iam-control-database` |
+
+   The runbook of the add-on `api-gateway-secrets` has the command, because it knows the form of
+   its Secrets. Use other passwords for prod than for test.
 6. Accept or reject the backup plugin in the spike record.
 
 ## Switch-on order

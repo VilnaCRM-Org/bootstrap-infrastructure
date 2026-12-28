@@ -12,7 +12,10 @@ and checks what the plan promises:
 * ``isolation``: a login reaches its own database and no other one;
 * ``network``: only labelled pods of the services reach the databases at all;
 * ``session``: the gateway has a real session on ``pg-rw`` and none through the Pooler;
-* ``pooler``: PgBouncer shares its connections by transaction, with prepared statements.
+* ``pooler``: PgBouncer shares its connections by transaction, with prepared statements;
+* ``rights``: the runtime login of the gateway has only the rights that its owner gives;
+* ``certificate``: a certificate of another authority goes on and is renewed while no
+  instance restarts, and a client can verify both addresses with that authority.
 
 It needs Docker and about 3 GB of memory. The cluster is always deleted, except with
 ``--keep``. The drills print no password and put none into a Secret: a client gets it on
@@ -35,6 +38,7 @@ from typing import Any
 
 import _cluster_secrets_keys as keys
 import platform_databases as pd
+import platform_local_data as pld
 import platform_messaging_e2e as pme
 import platform_secrets_e2e as pse
 import platform_tree as pt
@@ -52,11 +56,17 @@ DIRECT = "pg-rw"
 POOLER = "pg-pooler"
 ADDRESSES = (DIRECT, POOLER)
 GATEWAY = "gateway"
-CNPG = "postgresql.cnpg.io/v1"
+CERTIFICATE = "pg-server-tls"
+RUNTIME = "iam_runtime"
+OWNER = "iam_owner"
+CNPG_GROUP = "postgresql.cnpg.io"
+CNPG = f"{CNPG_GROUP}/v1"
 # The databases that belong to no service.
 SHARED_DATABASES = ("postgres", "app", "template1")
 REFUSED = "permission denied for database"
 WRONG_LOGIN = "authentication failed"
+# A login without a password. PgBouncer finds none for it and does not know it.
+RETIRED = {DIRECT: WRONG_LOGIN, POOLER: "no such user"}
 WITHOUT_TLS = {DIRECT: "no encryption", POOLER: "SSL required"}
 UNREACHABLE = re.compile("Connection refused|timeout expired")
 FLOATING_TAGS = ("19-minimal-trixie", "19.0-minimal-trixie", "latest")
@@ -113,6 +123,38 @@ f=$(mktemp)
 printf 'SELECT 1;\n\\sleep %s s\nSELECT 1;\n' "$2" > "$f"
 exec pgbench -n -M prepared -f "$f" -c "$3" -t 2 "$1"
 """
+# $1 is the connection, $2 the statement and $3 the certificate of the authority.
+VERIFY = (
+    "IFS= read -r PGPASSWORD; export PGPASSWORD PGCONNECT_TIMEOUT=10; f=$(mktemp);"
+    """ printf %s "$3" > "$f";"""
+    ' exec psql -XAtq -v ON_ERROR_STOP=1 "$1 sslrootcert=$f" -c "$2"'
+)
+# What a service does as the owner of its database: a table whose rows never change, in
+# the way of deploy/database of api-gateway-service.
+OWNED = """
+ALTER DEFAULT PRIVILEGES IN SCHEMA public
+  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO iam_runtime;
+CREATE TABLE drill_audit (id int);
+CREATE TABLE drill_rows (id int);
+REVOKE UPDATE, DELETE ON drill_audit FROM iam_runtime;
+"""
+ALLOWED = (
+    "INSERT INTO drill_audit VALUES (1)",
+    "SELECT * FROM drill_audit",
+    "INSERT INTO drill_rows VALUES (1)",
+    "UPDATE drill_rows SET id = 2",
+    "DELETE FROM drill_rows",
+)
+DENIED = (
+    "UPDATE drill_audit SET id = 2",
+    "DELETE FROM drill_audit",
+    "TRUNCATE drill_audit",
+    "ALTER TABLE drill_audit DISABLE TRIGGER ALL",
+    "DROP TABLE drill_audit",
+    "CREATE TABLE drill_mine (id int)",
+    "SET ROLE iam_owner",
+)
+NO_RIGHT = re.compile("permission denied|must be owner")
 SETTINGS = (
     "data_checksums",
     "io_method",
@@ -126,11 +168,22 @@ SETTINGS = (
 def homes(values: Mapping[str, Any]) -> dict[str, set[str]]:
     """Return per login the Secrets that may hold its password, as namespace/name."""
     found = {}
-    for name, entry in values["databases"].items():
-        found[name] = {f"{SPACE}/{name}-login"}
-        if "copy" in entry:
-            found[name].add(f"{entry['namespace']}/{entry['copy']['secret']}")
+    for login in pd.logins(values):
+        found[login.name] = {f"{SPACE}/{login.secret}"}
+        copy = values["databases"][login.database].get("copy")
+        if copy and not login.runtime:
+            found[login.name].add(f"{login.space}/{copy['secret']}")
     return found
+
+
+def owners(values: Mapping[str, Any]) -> dict[str, str]:
+    """Return per namespace of a service the login that owns its database."""
+    return {item.space: item.name for item in pd.logins(values) if not item.runtime}
+
+
+def place(values: Mapping[str, Any], login: str) -> pd.Login:
+    """Return the database and the namespace of a login."""
+    return next(item for item in pd.logins(values) if item.name == login)
 
 
 def sealed_values(run: Run, values: Mapping[str, Any], cert: Any) -> dict[str, Any]:
@@ -140,15 +193,17 @@ def sealed_values(run: Run, values: Mapping[str, Any], cert: Any) -> dict[str, A
         space, _, secret = where.partition("/")
         return pse.seal(cert, space, secret, run.tokens[name].encode())
 
-    databases = {}
-    for name, places in homes(values).items():
-        entry: dict[str, Any] = {}
-        for where in places:
-            if where == f"{SPACE}/{name}-login":
-                entry["encryptedPassword"] = seal(where, name)
+    databases: dict[str, dict[str, Any]] = {}
+    for login in pd.logins(values):
+        entry = databases.setdefault(login.database, {})
+        for where in homes(values)[login.name]:
+            sealed = {"encryptedPassword": seal(where, login.name)}
+            if login.runtime:
+                entry["runtime"] = sealed
+            elif where == f"{SPACE}/{login.secret}":
+                entry |= sealed
             else:
-                entry["copy"] = {"encryptedPassword": seal(where, name)}
-        databases[name] = entry
+                entry["copy"] = sealed
     # A backup needs an object store and keys, which this cluster does not have.
     return {
         "cluster": {"enabled": True},
@@ -216,10 +271,9 @@ def client_pod(
 
 def install(run: Run, values: Mapping[str, Any]) -> dict[str, Any]:
     """Install both add-ons and the clients, and return the sealed overlay."""
-    for name in values["databases"]:
-        run.tokens[name] = secrets.token_hex(24)
-    services = {entry["namespace"] for entry in values["databases"].values()}
-    for name in (SPACE, SEALER, STRANGER, *sorted(services)):
+    for login in pd.logins(values):
+        run.tokens[login.name] = secrets.token_hex(24)
+    for name in (SPACE, SEALER, STRANGER, *sorted(owners(values))):
         run.apply(pme.namespace(name, {}))
     cert = install_sealer(run, values)
     overlay = sealed_values(run, values, cert)
@@ -232,19 +286,20 @@ def install_clients(run: Run, values: Mapping[str, Any]) -> None:
     """Start a client per service and two strangers; wait until the clients get in."""
     image = values["cluster"]["image"]
     reference = f"{image['repository']}:{image['tag']}@{image['digest']}"
-    owners = {entry["namespace"]: name for name, entry in values["databases"].items()}
-    pods = [client_pod(space, reference) for space in (*sorted(owners), STRANGER)]
-    pods.append(client_pod(min(owners), reference, UNLABELLED, labelled=False))
+    spaces = sorted(owners(values))
+    pods = [client_pod(space, reference) for space in (*spaces, STRANGER)]
+    pods.append(client_pod(spaces[0], reference, UNLABELLED, labelled=False))
     run.apply(*pods)
     for pod in pods:
         meta = pod["metadata"]
         what = f"pod/{meta['name']}"
         wait_ready(run, meta["namespace"], what, condition="condition=Ready")
-    for login in owners.values():
+    for login in owners(values).values():
+        own = place(values, login).database
         # The network plugin admits a new pod some seconds after its start.
         for address in ADDRESSES:
 
-            def enters(target: str = connection(login, address, login)) -> bool:
+            def enters(target: str = connection(login, address, own)) -> bool:
                 return client(run, values, login, PSQL, target, "SELECT 1")[0]
 
             wait_for(run, f"the first connection of {login} to {address}", enters, 60)
@@ -261,6 +316,11 @@ def install_sealer(run: Run, values: Mapping[str, Any]) -> Any:
     controller = f"deployment/{pse.CONTROLLER}"
     wait_ready(run, SEALER, controller, condition="condition=Available")
     return cert
+
+
+def retired(entry: Mapping[str, Any]) -> list[str]:
+    """Return the old logins of a service, which nobody may use."""
+    return entry.get("retired") or []
 
 
 def install_databases(
@@ -288,10 +348,13 @@ def install_databases(
     except pt.E2EError as error:
         raise pt.E2EError(f"{error}: {last}") from error
     wait_ready(run, SPACE, "cluster.postgresql.cnpg.io/pg", condition="condition=Ready")
-    for name in values["databases"]:
-        for kind in ("databaserole", "database"):
-            what = f"{kind}.postgresql.cnpg.io/{name}"
-            wait_ready(run, SPACE, what, condition="jsonpath={.status.applied}=true")
+    old = [name for entry in values["databases"].values() for name in retired(entry)]
+    roles = [login.name for login in pd.logins(values)] + old
+    for what in (
+        *(f"databaserole.{CNPG_GROUP}/{name.replace('_', '-')}" for name in roles),
+        *(f"database.{CNPG_GROUP}/{name}" for name in values["databases"]),
+    ):
+        wait_ready(run, SPACE, what, condition="jsonpath={.status.applied}=true")
     wait_ready(run, SPACE, f"deployment/{POOLER}", condition="condition=Available")
     run.record("start", seconds=round(run.now() - start, 1))
 
@@ -312,7 +375,7 @@ def client(
 
     The password goes in on stdin, so neither an argument nor an error shows it.
     """
-    space = values["databases"][login]["namespace"]
+    space = place(values, login).space
     argv = ("exec", "-i", "-n", space, CLIENT, "--", "bash", "-c", script, "drill")
     return run.attempt(*argv, *args, input_text=f"{run.tokens[login]}\n")
 
@@ -389,14 +452,21 @@ def secrets_drill(
 
 
 def forbidden(
-    logins: Sequence[str], login: str, address: str
+    values: Mapping[str, Any], login: pd.Login, address: str
 ) -> list[tuple[str, str, str, str]]:
     """Return what a login must not reach: user, database, sslmode and the refusal."""
-    others = [name for name in logins if name != login]
+    mine = login.database
+    others = [name for name in values["databases"] if name != mine]
+    foreign = [item for item in pd.logins(values) if item.name != login.name]
+    old = retired(values["databases"][mine])
     return [
-        *((login, name, "require", REFUSED) for name in (*others, *SHARED_DATABASES)),
-        *((name, name, "require", WRONG_LOGIN) for name in others),
-        (login, login, "disable", WITHOUT_TLS[address]),
+        *(
+            (login.name, name, "require", REFUSED)
+            for name in (*others, *SHARED_DATABASES)
+        ),
+        *((item.name, item.database, "require", WRONG_LOGIN) for item in foreign),
+        *((name, mine, "require", RETIRED[address]) for name in old),
+        (login.name, mine, "disable", WITHOUT_TLS[address]),
     ]
 
 
@@ -405,16 +475,16 @@ def isolation_drill(
 ) -> None:
     """S2.3, S25.2: a login gets into its own database and into no other one."""
     sql = "SELECT current_user || ' in ' || current_database()"
-    for login in values["databases"]:
-        refused = 0
+    for item in pd.logins(values):
+        login, refused = item.name, 0
         for address in ADDRESSES:
-            target = connection(login, address, login)
+            target = connection(login, address, item.database)
             done, text = client(run, values, login, PSQL, target, sql)
             expect(
-                done and text.strip() == f"{login} in {login}",
+                done and text.strip() == f"{login} in {item.database}",
                 f"{login} does not reach its own database on {address}: {text}",
             )
-            cases = forbidden(list(values["databases"]), login, address)
+            cases = forbidden(values, item, address)
             for user, database, tls, reason in cases:
                 target = connection(user, address, database, tls)
                 done, text = client(run, values, login, PSQL, target, sql)
@@ -431,11 +501,9 @@ def network_drill(
     run: Run, values: Mapping[str, Any], _overlay: dict[str, Any]
 ) -> None:
     """S2.3: with a right password, a pod that the policies do not name gets nowhere."""
-    owners = {entry["namespace"]: name for name, entry in values["databases"].items()}
-    space = min(owners)
-    login = owners[space]
+    space, login = min(owners(values).items())
     for address in ADDRESSES:
-        target = connection(login, address, login)
+        target = connection(login, address, place(values, login).database)
         for where, pod in ((STRANGER, CLIENT), (space, UNLABELLED)):
             argv = ("exec", "-i", "-n", where, pod, "--", "bash", "-c", PSQL, "drill")
             password = f"{run.tokens[login]}\n"
@@ -452,9 +520,9 @@ def network_drill(
 
 def session_facts(run: Run, values: Mapping[str, Any], address: str) -> dict[str, bool]:
     """Take a lock and listen as the gateway, and say what of a session it had."""
-    target, direct = (connection(GATEWAY, host, GATEWAY) for host in (address, DIRECT))
+    target, direct = (connection(RUNTIME, host, GATEWAY) for host in (address, DIRECT))
     lock = str(secrets.randbelow(2**31))
-    done, text = client(run, values, GATEWAY, SESSION, target, direct, lock)
+    done, text = client(run, values, RUNTIME, SESSION, target, direct, lock)
     expect(done, f"the session on {address} failed: {text}")
     facts = dict(re.findall(r"^(first|second|after|end)=(\w+)$", text, re.MULTILINE))
     expect(facts.get("first") == "true", f"no lock on {address}: {text}")
@@ -519,12 +587,99 @@ def pooler_drill(run: Run, values: Mapping[str, Any], _overlay: dict[str, Any]) 
     # In session mode the clients above the pool would wait longer than the Pooler lets
     # them, because the others keep their connection while they sleep.
     pause = int(wanted["query_wait_timeout"]) + 2
-    login = next(name for name, entry in values["databases"].items() if entry["pooled"])
-    target = connection(login, POOLER, login)
+    database = next(
+        name for name, entry in values["databases"].items() if entry["pooled"]
+    )
+    login = values["databases"][database].get("owner") or database
+    target = connection(login, POOLER, database)
     done, text = client(run, values, login, BENCH, target, str(pause), str(clients))
     whole = f"number of transactions actually processed: {2 * clients}/{2 * clients}"
     expect(done and whole in text, f"{clients} clients do not share the pool: {text}")
     run.record("pool shared", clients=clients, server_connections_at_most=size)
+
+
+def rights_drill(run: Run, values: Mapping[str, Any], _overlay: dict[str, Any]) -> None:
+    """S16.8: the service of the gateway cannot change what only its owner may."""
+    owner, runtime = (connection(name, DIRECT, GATEWAY) for name in (OWNER, RUNTIME))
+    done, text = client(run, values, OWNER, PSQL, owner, OWNED)
+    expect(done, f"{OWNER} cannot make its tables: {text}")
+    for sql in ALLOWED:
+        done, text = client(run, values, RUNTIME, PSQL, runtime, sql)
+        expect(done, f"{RUNTIME} cannot do its work, {sql}: {text}")
+    for sql in DENIED:
+        done, text = client(run, values, RUNTIME, PSQL, runtime, sql)
+        refused = not done and NO_RIGHT.search(text) is not None
+        expect(refused, f"{RUNTIME} was not refused, {sql}: {text}")
+    run.record("rights", allowed=len(ALLOWED), refused=len(DENIED))
+
+
+def running(run: Run) -> dict[str, str]:
+    """Return what a restart or a new volume of the cluster would change."""
+    found = {"start": superuser(run, "SELECT pg_postmaster_start_time()")}
+    argv = ("get", "pods,pvc", "-n", SPACE, "-l", "cnpg.io/cluster=pg")
+    for item in run.kube.json(*argv)["items"]:
+        meta = item["metadata"]
+        if meta["labels"].get("cnpg.io/podRole") != "pooler":
+            found[f"{item['kind']}/{meta['name']}"] = meta["uid"]
+    return found
+
+
+def hand_over(run: Run) -> str:
+    """Put a new certificate where the Job of the add-on would, and return its CA."""
+    hosts = [f"{address}.{SPACE}.svc" for address in ADDRESSES]
+    files = pld.certificate(DIRECT, hosts)
+    secret = {
+        "apiVersion": "v1",
+        "kind": "Secret",
+        "type": "kubernetes.io/tls",
+        "metadata": {
+            "name": CERTIFICATE,
+            "namespace": SPACE,
+            "labels": {"cnpg.io/reload": "true"},
+        },
+        "stringData": files,
+    }
+    run.apply(secret)
+    return files["ca.crt"]
+
+
+def verified(run: Run, values: Mapping[str, Any], address: str, ca: str) -> bool:
+    """Whether a client that checks name and authority gets in."""
+    login = min(owners(values).values())
+    own = place(values, login).database
+    target = connection(login, address, own, "verify-full")
+    return client(run, values, login, VERIFY, target, "SELECT 1", ca)[0]
+
+
+def certificate_drill(
+    run: Run, values: Mapping[str, Any], overlay: dict[str, Any]
+) -> None:
+    """S25.3: the certificate of the private CA goes on and is renewed in place."""
+    before = running(run)
+    first = hand_over(run)
+    expect(not verified(run, values, DIRECT, first), "the certificate is on already")
+    cluster = {**overlay["cluster"], "certificate": {"enabled": True}}
+    items = render(run, SPACE, {**overlay, "cluster": cluster})
+    # The operator loads the certificate first; the Pooler starts again with it.
+    for kind in ("Cluster", "Pooler"):
+        server_apply(run, [item for item in items if item["kind"] == kind])
+    for address in ADDRESSES:
+
+        def trusted(where: str = address) -> bool:
+            return verified(run, values, where, first)
+
+        wait_for(run, f"the certificate on {address}", trusted, 120)
+    second = hand_over(run)
+    wait_for(
+        run,
+        "the renewed certificate",
+        lambda: verified(run, values, DIRECT, second),
+        120,
+    )
+    expect(not verified(run, values, DIRECT, first), "the old authority still works")
+    after = running(run)
+    expect(before == after, f"the cluster restarted: {before} became {after}")
+    run.record("certificate", unchanged=len(after))
 
 
 Drill = Callable[[Run, Mapping[str, Any], dict[str, Any]], None]
@@ -534,6 +689,8 @@ DRILLS: tuple[tuple[str, Drill], ...] = (
     ("network", network_drill),
     ("session", session_drill),
     ("pooler", pooler_drill),
+    ("rights", rights_drill),
+    ("certificate", certificate_drill),
     # Last, so that it also sees what the other drills and the operator left behind.
     ("secrets", secrets_drill),
 )

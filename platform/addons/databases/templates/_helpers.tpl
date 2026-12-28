@@ -100,6 +100,28 @@ spec:
       port: {{ . }}
 {{- end -}}
 
+{{/*
+The logins of one database as a list: (dict "name" "database" "pooler"). The owner comes first.
+`secret` holds the password of the login; `sealed` says whether there is one. The owner must
+have one, and secrets.yaml stops the render without it.
+*/}}
+{{- define "databases.logins" -}}
+{{- $owner := .database.owner | default .name }}
+- login: {{ $owner }}
+  secret: {{ .name }}-login
+  connections: {{ include "databases.connections" . }}
+  sealed: true
+{{- with .database.runtime }}
+{{- if $.database.pooled }}
+{{- fail (printf "databases.%s: a login `runtime` cannot use the Pooler yet" $.name) }}
+{{- end }}
+- login: {{ .login }}
+  secret: {{ $.name }}-runtime-login
+  connections: {{ int .direct }}
+  sealed: {{ not (empty .encryptedPassword) }}
+{{- end }}
+{{- end -}}
+
 {{/* The most connections of one login: its own and those that every Pooler pod may open. */}}
 {{- define "databases.connections" -}}
 {{- $total := int .database.direct -}}

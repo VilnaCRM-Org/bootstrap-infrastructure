@@ -1,4 +1,4 @@
-"""How the certificates and passwords of Kafka and Valkey get into their namespaces."""
+"""How the certificates and passwords of the stores get into their namespaces."""
 
 from __future__ import annotations
 
@@ -151,6 +151,15 @@ def test_the_connection_trusts_only_the_authority_of_the_cluster(
     }
 
 
+def test_the_copy_of_the_databases_differs_only_by_the_label_for_the_operator() -> None:
+    text = (ADDONS / "databases/files/tls-copy.py").read_text("utf-8")
+    code = text.split('"""', 2)[2]
+    label = 'LABELS = {"cnpg.io/reload": "true"}\n'
+    assert label in code
+    same = code.replace(label, "").replace(', "labels": LABELS', "")
+    assert same == SCRIPT.read_text("utf-8").split('"""', 2)[2]
+
+
 @pytest.mark.parametrize("path", ["files/tls-copy.py", "templates/tls-copy.yaml"])
 def test_both_stores_have_the_same_copy(path: str) -> None:
     kafka, valkey = ((ADDONS / name / path).read_text("utf-8") for name in STORES)
@@ -159,8 +168,9 @@ def test_both_stores_have_the_same_copy(path: str) -> None:
 
 def test_cert_manager_and_the_stores_agree_on_the_names() -> None:
     entries = load("platform/addons/cert-manager/values-test.yaml")["storeCertificates"]
-    assert [item["commonName"] for item in entries] == list(STORES)
-    for item in entries:
+    *stores, database = entries
+    assert [item["commonName"] for item in stores] == list(STORES)
+    for item in stores:
         name = item["commonName"]
         store = load(f"platform/addons/{name}/values.yaml")
         test = load(f"platform/addons/{name}/values-test.yaml")
@@ -169,6 +179,13 @@ def test_cert_manager_and_the_stores_agree_on_the_names() -> None:
         assert test["tlsCopy"] == {"enabled": True}
         assert store["tlsCopy"]["enabled"] is False
         assert all(f".{test['namespace']}.svc" in host for host in item["dnsNames"])
+    # The operator checks the server by these names too, so none may be missing.
+    values = load("platform/addons/databases/values.yaml")
+    assert database["name"] == values["cluster"]["certificate"]["secret"]
+    assert database["namespace"] == "databases"
+    services = ("pg-rw", "pg-ro", "pg-r", "pg-pooler")
+    ends = ("", ".databases", ".databases.svc", ".databases.svc.cluster.local")
+    assert database["dnsNames"] == [f"{name}{end}" for name in services for end in ends]
 
 
 # The order of docs/kafka.md, "Turn it on". Each step alone breaks something, so a pull
@@ -196,6 +213,13 @@ def store_needs(root: Path, env: str, there: set[str]) -> dict[str, Any]:
             for other in ("sealed-secrets", "cert-manager"):
                 on = values_of(root, other, env)["enabled"]
                 needs[f"{name} needs {other}"] = on
+    certificate = values_of(root, "databases", env)["cluster"].get("certificate", {})
+    if certificate.get("enabled"):
+        issuer = values_of(root, "cert-manager", env)
+        made = {item["namespace"] for item in issuer.get("storeCertificates", [])}
+        needs["databases needs its certificate"] = (
+            issuer["enabled"] and "databases" in made
+        )
     return needs
 
 
@@ -223,6 +247,9 @@ def tenant_needs(root: Path, env: str, tenant: dict[str, Any]) -> dict[str, Any]
         values = values_of(root, "databases", env)
         on = values["enabled"] and values["cluster"].get("enabled", False)
         needs["the cluster of databases"] = on
+        if values["cluster"].get("certificate", {}).get("enabled"):
+            authority = platform["authorities"].get("databases", {}).get(env)
+            needs[f"authorities.databases.{env}"] = authority
     if "valkey" in reached:
         needs["valkey"] = values_of(root, "valkey", env)["enabled"]
     # Without it the ConfigMap <store>-ca is missing and no pod of the service starts.
@@ -280,6 +307,7 @@ def test_the_order_is_checked(tmp_path: Path) -> None:
     for name in names[1:]:
         edit(name, **off)
     edit("kafka", sealed={"admin": ""})
+    edit("databases", cluster={"enabled": False})
     chart = tmp_path / "cert-manager/Chart.yaml"
     old = "version: 1.21.4\ndependencies: [{version: v1.21.3}]\n"
     chart.write_text(old, "utf-8")
@@ -344,6 +372,14 @@ def test_the_order_is_checked(tmp_path: Path) -> None:
         "tenant x needs the cluster of databases",
         "tenant x needs valkey",
     ]
+    known_on = {"enabled": True, "certificate": {"enabled": True}}
+    edit("databases", cluster=known_on)
+    edit("cert-manager", storeCertificates=[])
+    found = order_problems(tmp_path, "test")
+    assert "databases needs its certificate" in found
+    assert "tenant x needs authorities.databases.test" in found
+    edit("cert-manager", storeCertificates=[{"namespace": "databases"}])
+    assert "databases needs its certificate" not in order_problems(tmp_path, "test")
     edit("databases", cluster={"enabled": True})
     authorities.write_text(yaml.safe_dump(none), "utf-8")
     assert "tenant x needs authorities.valkey.test" in order_problems(tmp_path, "test")
