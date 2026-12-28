@@ -490,11 +490,3 @@ workloads:
     object: Pooler/pg-pooler
     allow: [cpu-limit:pgbouncer, liveness:pgbouncer]
     reason: *stores
-  - addon: valkey
-    object: StatefulSet/valkey*
-    allow: [cpu-limit:valkey]
-    reason: *stores
-  - addon: valkey
-    object: StatefulSet/valkey*
-    allow: [no-spread]
-    reason: *stores

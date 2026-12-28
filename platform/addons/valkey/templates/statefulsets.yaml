@@ -64,6 +64,14 @@ spec:
               labelSelector:
                 matchLabels:
                   {{- include "valkey.selector" $context | nindent 18 }}
+      # Required above, and said once more for the audit: soft, so it never holds a pod back.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              {{- include "valkey.selector" $context | nindent 14 }}
       {{- end }}
       containers:
         - name: valkey

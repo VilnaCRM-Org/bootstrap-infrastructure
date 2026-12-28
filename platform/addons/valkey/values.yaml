@@ -85,10 +85,12 @@ users:
 resources:
   store:
     requests: {cpu: 25m, memory: 128Mi}
-    limits: {memory: 256Mi}
+    # 168m at rest on the slowest node (2026-12-28). It answers from one thread; the rest is for TLS and the copy.
+    limits: {cpu: "2", memory: 256Mi}
   sentinel:
     requests: {cpu: 10m, memory: 16Mi}
-    limits: {memory: 64Mi}
+    # 230m at rest on the slowest node. A slow Sentinel starts a failover that nobody needs.
+    limits: {cpu: "2", memory: 64Mi}
   exporter:
     requests: {cpu: 10m, memory: 16Mi}
     limits: {cpu: 500m, memory: 64Mi}

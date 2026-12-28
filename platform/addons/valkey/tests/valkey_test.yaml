@@ -35,6 +35,23 @@ tests:
         documentSelector: {path: '$[?(@.kind == "StatefulSet")].metadata.name', value: valkey-history}
       - equal: {path: spec.replicas, value: 3}
         documentSelector: {path: '$[?(@.kind == "StatefulSet")].metadata.name', value: valkey-sentinel}
+  - it: asks for one pod on each node and gives each two CPUs in prod
+    values: [../values-prod.yaml]
+    set: {enabled: true}
+    template: templates/statefulsets.yaml
+    asserts:
+      - equal: {path: "spec.template.spec.topologySpreadConstraints[0].whenUnsatisfiable", value: ScheduleAnyway}
+        documentSelector: {path: '$[?(@.kind == "StatefulSet")].metadata.name', value: valkey}
+      - equal: {path: "spec.template.spec.containers[0].resources.limits.cpu", value: "2"}
+        documentSelector: {path: '$[?(@.kind == "StatefulSet")].metadata.name', value: valkey}
+      - equal: {path: "spec.template.spec.topologySpreadConstraints[0].whenUnsatisfiable", value: ScheduleAnyway}
+        documentSelector: {path: '$[?(@.kind == "StatefulSet")].metadata.name', value: valkey-history}
+      - equal: {path: "spec.template.spec.containers[0].resources.limits.cpu", value: "2"}
+        documentSelector: {path: '$[?(@.kind == "StatefulSet")].metadata.name', value: valkey-history}
+      - equal: {path: "spec.template.spec.topologySpreadConstraints[0].whenUnsatisfiable", value: ScheduleAnyway}
+        documentSelector: {path: '$[?(@.kind == "StatefulSet")].metadata.name', value: valkey-sentinel}
+      - equal: {path: "spec.template.spec.containers[0].resources.limits.cpu", value: "2"}
+        documentSelector: {path: '$[?(@.kind == "StatefulSet")].metadata.name', value: valkey-sentinel}
   - it: keeps the name lookups of Sentinel short
     values: [../values-prod.yaml]
     set: {enabled: true}
@@ -55,6 +72,7 @@ tests:
       - hasDocuments: {count: 2}
       - equal: {path: spec.replicas, value: 1}
       - equal: {path: metadata.namespace, value: valkey-test}
+      - notExists: {path: spec.template.spec.topologySpreadConstraints}
   - it: has no Service outside the cluster
     values: [../values-prod.yaml]
     set: {enabled: true}
