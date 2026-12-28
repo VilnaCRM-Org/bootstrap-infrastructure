@@ -8,7 +8,7 @@
 {{- $_ := set $documents "capacity" ($.Files.Get "dashboards/capacity.yaml") }}
 {{- end }}
 {{- range $service := .Values.services }}
-{{- $text := $.Files.Get "dashboards/service.yaml" | replace "SERVICE" $service.name | replace "NAMESPACE" $service.namespace }}
+{{- $text := $.Files.Get "dashboards/service.yaml" | replace "SERVICE" $service.name | replace "APPLICATION" (trimSuffix "-test" $service.namespace) | replace "NAMESPACE" $service.namespace }}
 {{- $_ := set $documents (printf "service-%s" $service.name) $text }}
 {{- end }}
 {{- range $namespace := .Values.workloads }}
