@@ -149,7 +149,7 @@ State: **ready** = in this repository, off; **ready, off** = the same, and it ne
 | R2 bucket `user-service-avatars-test` and its token | Owner | open |
 | Mail relay `smtp-relay.brevo.com:587` | Owner, only for prod | open |
 | It may render no NetworkPolicy: the platform refuses one of a service | user-service | done in its pull request with `networkPolicy.enabled: false`. The name `networkpolicy.yaml.txt` does not keep it off |
-| Host `api`, so that a client reaches it | Platform, [with the gateway](#the-host-api) | published in test for the team, not in prod |
+| Host `api`, so that a client reaches it | Platform, [with the gateway](#the-host-api) | published in test for the team and in prod |
 | OAuth client for the smoke test, after the first migration made the tables | user-service: in test a Job of its chart registers it after each sync (`registerClient: true`) | ready, checked in [step 10](#order-in-test) |
 | Archive of the audit log for 400 days | Not planned | open |
 | CronJob `user-service-reap`, every 5 minutes | Platform | ready: the policy `vilna-tenancy-load-cronjobs` [excepts exactly this one](admission-policies.md#the-cronjob-of-user-service) |
@@ -175,7 +175,7 @@ State: **ready** = in this repository, off; **ready, off** = the same, and it ne
 | Where its secrets live: [option 1](#decision-secrets-of-the-gateway) | api-gateway-service reads them through the API | open; the platform side is ready |
 | Tenant name and repository name told apart, or no release is possible | Platform | ready |
 | Way to the services on 8080 and back | Platform | ready, `egress-services`. The pods of the load do not have it |
-| Host `api` on the edge | Platform | [published in test for the team, not in prod](#the-host-api) |
+| Host `api` on the edge | Platform | [published in test for the team and in prod](#the-host-api) |
 | The load of a canary: `api-gateway-test` in `loadNamespaces`, Jobs with the name `iam-gateway-load` | Platform | ready. The checks add the gateway to the load together with its host |
 | Recording rules `service:*` for `iam-gateway` | Platform | ready, [step 5 of the metrics](#switch-on-the-metrics) |
 | Plain HTTP on 8080 between edge and gateway | Both | ready. The [owner](#owner-decisions) accepts its ADR 0040 |
