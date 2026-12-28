@@ -362,7 +362,7 @@ def test_a_service_without_a_page_is_watched_by_its_report(
     assert "verdict=healthy" in (tmp_path / OUTPUT).read_text()
     # The records of the branch name the commits, and the clock is the one of the wall.
     assert asked == [("user-service", "prod", [item], site.clock.wall)] * pw.WINDOW
-    assert routes == [(tmp_path, "prod")] * pw.WINDOW
+    assert routes == [(tmp_path, "user-service", "prod")] * pw.WINDOW
     assert site.seen == 0
 
 
@@ -531,6 +531,23 @@ def test_a_failed_deployment_says_when_and_where_to_look(
     ):
         assert part in body, part
     assert "{service}" not in body and "<service>" not in body
+
+
+@pytest.mark.parametrize(
+    ("service", "namespace", "rollout"),
+    [
+        ("user-service", "user-service", "user-service-web"),
+        ("api-gateway-service", "api-gateway", "iam-gateway"),
+    ],
+)
+def test_the_hint_names_the_objects_of_the_tenant(
+    service: str, namespace: str, rollout: str
+) -> None:
+    _line, hint = pw._notes(pw.FAILED, service, pw.Times())
+    assert f"namespace\n`{namespace}`:" in hint
+    assert f"The Application `{namespace}-prod` in `argocd`" in hint
+    assert f"the Rollout `{rollout}` whose" in hint
+    assert ("api-gateway-service" in hint) is False and "{" not in hint
 
 
 def test_the_hint_is_there_without_times_and_the_line_needs_both_ends(

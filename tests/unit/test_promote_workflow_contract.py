@@ -39,14 +39,21 @@ SERVICE_EXPR = (
     "|| github.event.workflow_run.display_title == 'Release PR crm') "
     "&& 'crm') || ((github.event.schedule == '13,28,43,58 * * * *' "
     "|| github.event.workflow_run.display_title == 'Release PR user-service') "
-    "&& 'user-service') || 'website'"
+    "&& 'user-service') || (github.event.workflow_run.display_title "
+    "== 'Release PR api-gateway-service' && 'api-gateway-service') || 'website'"
 )
 SWITCHES = {
+    "api-gateway-service": "API_GATEWAY_PROMOTION_AUTOMATION_ENABLED",
     "crm": "CRM_PROMOTION_AUTOMATION_ENABLED",
     "user-service": "USER_SERVICE_PROMOTION_AUTOMATION_ENABLED",
     "website": "PROMOTION_AUTOMATION_ENABLED",
 }
-SUFFIXES = {"crm": "-crm", "user-service": "-user-service", "website": ""}
+SUFFIXES = {
+    "api-gateway-service": "-api-gateway-service",
+    "crm": "-crm",
+    "user-service": "-user-service",
+    "website": "",
+}
 
 
 def table(values: dict[str, str]) -> str:
@@ -56,6 +63,8 @@ def table(values: dict[str, str]) -> str:
 SWITCH = (
     f"(vars[({SERVICE_EXPR}) == 'crm' && '{SWITCHES['crm']}' "
     f"|| ({SERVICE_EXPR}) == 'user-service' && '{SWITCHES['user-service']}' "
+    f"|| ({SERVICE_EXPR}) == 'api-gateway-service' "
+    f"&& '{SWITCHES['api-gateway-service']}' "
     f"|| '{SWITCHES['website']}'])"
 )
 SAME_ACTOR = (
@@ -92,7 +101,12 @@ def test_only_the_schedule_a_release_run_and_the_maintainers_can_start_it() -> N
                     "required": False,
                     "default": "website",
                     "type": "choice",
-                    "options": ["website", "crm", "user-service"],
+                    "options": [
+                        "website",
+                        "crm",
+                        "user-service",
+                        "api-gateway-service",
+                    ],
                 }
             }
         },
@@ -131,7 +145,7 @@ def test_a_workflow_with_the_name_of_the_release_run_starts_nothing() -> None:
     assert "always()" not in SELECT["if"] + JOBS["promote"]["if"]
     # Of the run that started this one only its title is used, to compare it.
     used = TEXT
-    for name in ("crm", "user-service"):
+    for name in ("crm", "user-service", "api-gateway-service"):
         title = f"github.event.workflow_run.display_title == 'Release PR {name}'"
         used = used.replace(title, "")
     assert used.count("github.event.workflow_run.") == 3
@@ -153,7 +167,7 @@ def test_the_job_outlives_the_longest_wait() -> None:
 
 def test_one_run_serves_one_service_the_same_everywhere() -> None:
     assert list(st.SITES) == ["website", "crm"]
-    assert rt.SERVICES == ("website", "crm", "user-service")
+    assert rt.SERVICES == ("website", "crm", "user-service", "api-gateway-service")
     assert DOCUMENT["env"]["SERVICE"] == "${{ " + SERVICE_EXPR + " }}"
     for job in (SELECT, PROMOTE, JOBS["watch"]):
         assert "strategy" not in job and "SERVICE" not in str(job.get("env"))
@@ -200,6 +214,8 @@ def test_the_service_follows_the_cron_the_input_and_the_default() -> None:
         ("", "", "Release PR crm"): "crm",
         ("", "user-service", ""): "user-service",
         ("", "", "Release PR user-service"): "user-service",
+        ("", "api-gateway-service", ""): "api-gateway-service",
+        ("", "", "Release PR api-gateway-service"): "api-gateway-service",
     }
     group = JOBS["promote"]["concurrency"]["group"].removeprefix("deploy-prod${{")
     for (schedule, service, title), want in runs.items():

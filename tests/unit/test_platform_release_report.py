@@ -21,8 +21,10 @@ from test_platform_tree_support import ROOT, pt
 sys.path.insert(0, str(ROOT / "scripts"))
 
 import _release_report as reader  # noqa: E402
+from release_pr import REPOSITORIES  # noqa: E402
 
 ADDON = ROOT / "platform/addons/release-report"
+TENANTS = {repository: tenant for tenant, repository in REPOSITORIES.items()}
 OLD, NEW = ("sha256:" + letter * 64 for letter in "ab")
 IMAGE = "ghcr.io/vilnacrm-org/user-service"
 
@@ -113,6 +115,21 @@ def test_the_report_names_the_digest_and_nothing_else() -> None:
         f"{root}/user-service-test",
         "/api/v1/namespaces/user-service-test/pods",
     ]
+
+
+def test_the_gateway_is_read_by_its_tenant_and_named_by_its_repository() -> None:
+    image = "ghcr.io/vilnacrm-org/api-gateway-service"
+    for env, space in (("prod", "api-gateway"), ("test", "api-gateway-test")):
+        # An image with the name of the tenant is not the one of the service.
+        other = pod(f"ghcr.io/vilnacrm-org/api-gateway@{OLD}")
+        api = FakeApi(application(), pod(f"{image}@{NEW}"), other)
+        found = rp.report(api, "api-gateway-service", env, 1, "api-gateway")
+        assert (found["service"], found["digests"]) == ("api-gateway-service", [NEW])
+        assert found["healthy"] is True
+        assert api.asked == [
+            f"/apis/argoproj.io/v1alpha1/namespaces/argocd/applications/api-gateway-{env}",
+            f"/api/v1/namespaces/{space}/pods",
+        ]
 
 
 def test_the_release_automation_understands_the_report(tmp_path: Path) -> None:
@@ -268,9 +285,9 @@ def test_a_start_removes_the_report_of_the_container_before(
     old.write_text("old")
     seen: list[Any] = []
 
-    def update(api: Any, service: str, env: str, target: Path) -> None:
+    def update(api: Any, service: str, env: str, target: Path, tenant: str) -> None:
         assert not old.exists()
-        seen.append((api, service, env, target))
+        seen.append((api, service, env, target, tenant))
 
     monkeypatch.setattr(rp, "Api", lambda host, port: (host, port))
     monkeypatch.setattr(rp, "update", update)
@@ -283,14 +300,18 @@ def test_a_start_removes_the_report_of_the_container_before(
 
     monkeypatch.setattr(rp.time, "sleep", sleep)
     environ = {
-        "REPORT_SERVICES": "user-service",
+        "REPORT_SERVICES": "user-service api-gateway-service=api-gateway",
         "REPORT_ENVIRONMENT": "test",
         "REPORT_INTERVAL_SECONDS": "30",
         "KUBERNETES_SERVICE_HOST": "10.43.0.1",
         "KUBERNETES_SERVICE_PORT": "443",
     }
     rp.main(environ, rounds=1, public=tmp_path)
-    assert seen == [(("10.43.0.1", 443), "user-service", "test", old)]
+    api, gateway = ("10.43.0.1", 443), old.with_name("api-gateway-service.json")
+    assert seen == [
+        (api, "user-service", "test", old, "user-service"),
+        (api, "api-gateway-service", "test", gateway, "api-gateway"),
+    ]
     # Without a number of rounds it never ends by itself.
     with pytest.raises(KeyboardInterrupt):
         rp.main(environ, public=tmp_path)
@@ -360,6 +381,12 @@ def test_it_is_on_in_both_and_agrees_with_the_reader() -> None:
         assert values["enabled"] is True and values["host"] == host
         assert values["environment"] == env
         assert tuple(values["services"]) == reader.REPORTED
+        # The Role in `argocd` names exactly the Applications that the reporter reads.
+        argocd = load(f"platform/addons/argocd/values-{env}.yaml")["argo-cd"]
+        assert argocd["releaseReport"]["applications"] == [
+            f"{TENANTS.get(name, name)}-{env}" for name in reader.REPORTED
+        ]
+    assert base["tenants"] == TENANTS
     # Two rounds may fail before a reader calls the report out of date.
     assert 3 * base["intervalSeconds"] <= reader.MAX_AGE
     assert 2 * rp.TIMEOUT_SECONDS <= rp.ROUND_SECONDS < base["intervalSeconds"]
@@ -369,6 +396,10 @@ def test_its_rights_reach_only_the_pods_of_the_services() -> None:
     pins = load("platform/rbac/release-report.yaml")
     for env in ("test", "prod"):
         roles = [item for item in pins[env] if item["kind"] == "Role"]
+        end = "" if env == "prod" else "-test"
+        assert sorted(item["metadata"]["namespace"] for item in roles) == sorted(
+            f"{TENANTS.get(name, name)}{end}" for name in reader.REPORTED
+        )
         assert [item["rules"] for item in roles] == [
             [{"apiGroups": [""], "resources": ["pods"], "verbs": ["list"]}]
         ] * len(reader.REPORTED)

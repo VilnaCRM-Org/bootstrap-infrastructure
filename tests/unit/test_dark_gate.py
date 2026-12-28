@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 
 import _dark_gate as dg  # noqa: E402
+from test_canary_gate import FILES  # noqa: E402
 
 # The keys of the chart of user-service.
 VALUES = """
@@ -105,6 +106,22 @@ def test_prod_needs_both_analyses_and_test_the_smoke_after_the_sync() -> None:
 def test_a_broken_file_is_a_gap() -> None:
     files = {"values.yaml": "a: [", "values-test.yaml": ""}
     assert dg.dark_gap(files, "test") == "a file of the chart is not valid YAML"
+
+
+def test_a_library_chart_needs_the_load_as_well_as_the_gate_of_the_website() -> None:
+    def found(prod: str, env: str = "prod") -> str:
+        load = "vilna-service: {analysis: {enabled: true}, syntheticLoad: %s}"
+        files = {name: load % "{enabled: true}" for name in FILES if "-" in name}
+        return dg.library_gap({**FILES, **files, "values-prod.yaml": load % prod}, env)
+
+    assert found("{enabled: true}") == ""
+    for off in ("{enabled: false}", '{enabled: "true"}', "null"):
+        assert "the synthetic load is off in prod" in found(off)
+        assert found(off, "test") == ""
+    # What stops the website stops it too, a broken file included.
+    off = {**FILES, "values-prod.yaml": "{}"}
+    assert dg.library_gap(off, "prod") == "the canary analysis is off in prod"
+    assert "not valid YAML" in dg.library_gap({**FILES, "values.yaml": "a: ["}, "test")
 
 
 # The availability record

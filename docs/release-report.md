@@ -1,7 +1,7 @@
 # Release report
 
 `platform/addons/release-report` tells the release automation which image a service runs, when no public page of the
-service can say it. user-service is the first one. The owner decided this way for a service behind the gateway
+service can say it. user-service is the first one, api-gateway-service the second. The owner decided this way for a service behind the gateway
 ([Backend launch](backend-launch.md#owner-decisions)): by the digest of its image and a smoke test.
 
 **It is on in test and prod.** Without the report of test, `promote.yml` promotes nothing.
@@ -26,6 +26,10 @@ canary decides ([gates](service-release.md#a-service-without-a-public-page)).
 
 When anything is unclear, the file is removed and the address answers 404. The log of the container `reporter` says why.
 
+**The gateway has two names.** Its repository, image and report are called `api-gateway-service`. Its tenant is `api-gateway`,
+so its Application is `api-gateway-<env>` and its namespace `api-gateway[-test]`. `tenants` in the values of the add-on maps
+the one to the other, and a unit test compares it with `REPOSITORIES` in `scripts/release_pr.py`.
+
 ## Who can read it
 
 Everybody. The digests of our images are public in the registry anyway, and the report holds no message, no name of a pod
@@ -40,7 +44,7 @@ and no number of pods. It tells an attacker only when a release arrives, as `/ve
 | Route | One exact path for each service on the host of the website. Everything else of the host stays with the website. The policy `vilna-tenancy-routes` refuses a route of a service below `/platform/`, so none can claim the path |
 
 **While the route is off, the website answers this path,** and a broken website could forge a report. So the workflows
-trust a report only when the values on `main` switch on the add-on and its route in the edge (`check_route` in
+trust a report only when the values on `main` switch on the add-on, name the service and give its route in the edge (`check_route` in
 `scripts/_release_report.py`). One gap is left: the values are on, and the cluster does not have the route yet. So start no
 promotion before the check from outside in step 4.
 
@@ -87,4 +91,8 @@ Off again: undo step 3, then step 2. While it is off, nothing is promoted, and a
 
 Add it to `REPORTED` in `scripts/_release_report.py`, to `services` of the add-on, to `ADDON_EXTRA_NAMESPACES`, the project,
 `platform/rbac/release-report.yaml` and the binding `release-report-reader` in the admission policies, and to the two
-workflows. Its chart must have the keys that `scripts/_dark_gate.py` reads.
+workflows. If its tenant has another name than its repository, add it to `tenants` too. `releaseReport.applications` of the
+add-on argocd names the Application. `GAPS` in `scripts/_dark_gate.py` says which gate reads its chart.
+
+A change of the add-on restarts the reporter, and for some seconds there is no report. One look in that moment starts the soak
+of every service in the report again. So merge it while none of them soaks.

@@ -1,6 +1,6 @@
 name: Promote
 
-run-name: Promote ${{ inputs.service || ((github.event.schedule == '10,25,40,55 * * * *' || github.event.workflow_run.display_title == 'Release PR crm') && 'crm') || ((github.event.schedule == '13,28,43,58 * * * *' || github.event.workflow_run.display_title == 'Release PR user-service') && 'user-service') || 'website' }}
+run-name: Promote ${{ inputs.service || ((github.event.schedule == '10,25,40,55 * * * *' || github.event.workflow_run.display_title == 'Release PR crm') && 'crm') || ((github.event.schedule == '13,28,43,58 * * * *' || github.event.workflow_run.display_title == 'Release PR user-service') && 'user-service') || (github.event.workflow_run.display_title == 'Release PR api-gateway-service' && 'api-gateway-service') || 'website' }}
 
 # S8.4, S8.5, S8.7, S8.8 (issues 460, 461, 463, 464). Observes the test site from outside,
 # keeps how long it served each release, and decides whether the release that `main`
@@ -8,10 +8,11 @@ run-name: Promote ${{ inputs.service || ((github.event.schedule == '10,25,40,55 
 # service, which Argo CD of the prod cluster follows. One run serves exactly one service:
 # the first cron is the website, the second one the crm, the third one user-service, a
 # manual start names it, and the end of a run of `release-pr.yml` serves the service in the title
-# of that run. The job `watch` gives every
+# of that run. api-gateway-service has no cron yet. The job `watch` gives every
 # deployment a verdict, and `settle` acts on it. Without a verdict nothing is promoted.
 # See docs/service-release.md. Off until PROMOTION_AUTOMATION_ENABLED (CRM_PROMOTION_AUTOMATION_ENABLED for the crm,
-# USER_SERVICE_PROMOTION_AUTOMATION_ENABLED for user-service, never another one) is `true`. With any other text it stops promotions only: prod is
+# USER_SERVICE_PROMOTION_AUTOMATION_ENABLED for user-service,
+# API_GATEWAY_PROMOTION_AUTOMATION_ENABLED for api-gateway-service, never another one) is `true`. With any other text it stops promotions only: prod is
 # still watched.
 
 on:
@@ -37,13 +38,14 @@ on:
           - website
           - crm
           - user-service
+          - api-gateway-service
 
 permissions: {}
 
 env:
   # One of the services of scripts/_release_report.py: the choice input, else the cron that
   # or the title of the release run that started the run, else the website.
-  SERVICE: ${{ inputs.service || ((github.event.schedule == '10,25,40,55 * * * *' || github.event.workflow_run.display_title == 'Release PR crm') && 'crm') || ((github.event.schedule == '13,28,43,58 * * * *' || github.event.workflow_run.display_title == 'Release PR user-service') && 'user-service') || 'website' }}
+  SERVICE: ${{ inputs.service || ((github.event.schedule == '10,25,40,55 * * * *' || github.event.workflow_run.display_title == 'Release PR crm') && 'crm') || ((github.event.schedule == '13,28,43,58 * * * *' || github.event.workflow_run.display_title == 'Release PR user-service') && 'user-service') || (github.event.workflow_run.display_title == 'Release PR api-gateway-service' && 'api-gateway-service') || 'website' }}
 
 defaults:
   run:
@@ -66,14 +68,14 @@ jobs:
   select:
     name: Check the release of main
     needs: dispatch-guard
-    if: (vars[(inputs.service || ((github.event.schedule == '10,25,40,55 * * * *' || github.event.workflow_run.display_title == 'Release PR crm') && 'crm') || ((github.event.schedule == '13,28,43,58 * * * *' || github.event.workflow_run.display_title == 'Release PR user-service') && 'user-service') || 'website') == 'crm' && 'CRM_PROMOTION_AUTOMATION_ENABLED' || (inputs.service || ((github.event.schedule == '10,25,40,55 * * * *' || github.event.workflow_run.display_title == 'Release PR crm') && 'crm') || ((github.event.schedule == '13,28,43,58 * * * *' || github.event.workflow_run.display_title == 'Release PR user-service') && 'user-service') || 'website') == 'user-service' && 'USER_SERVICE_PROMOTION_AUTOMATION_ENABLED' || 'PROMOTION_AUTOMATION_ENABLED']) == 'true' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
+    if: (vars[(inputs.service || ((github.event.schedule == '10,25,40,55 * * * *' || github.event.workflow_run.display_title == 'Release PR crm') && 'crm') || ((github.event.schedule == '13,28,43,58 * * * *' || github.event.workflow_run.display_title == 'Release PR user-service') && 'user-service') || (github.event.workflow_run.display_title == 'Release PR api-gateway-service' && 'api-gateway-service') || 'website') == 'crm' && 'CRM_PROMOTION_AUTOMATION_ENABLED' || (inputs.service || ((github.event.schedule == '10,25,40,55 * * * *' || github.event.workflow_run.display_title == 'Release PR crm') && 'crm') || ((github.event.schedule == '13,28,43,58 * * * *' || github.event.workflow_run.display_title == 'Release PR user-service') && 'user-service') || (github.event.workflow_run.display_title == 'Release PR api-gateway-service' && 'api-gateway-service') || 'website') == 'user-service' && 'USER_SERVICE_PROMOTION_AUTOMATION_ENABLED' || (inputs.service || ((github.event.schedule == '10,25,40,55 * * * *' || github.event.workflow_run.display_title == 'Release PR crm') && 'crm') || ((github.event.schedule == '13,28,43,58 * * * *' || github.event.workflow_run.display_title == 'Release PR user-service') && 'user-service') || (github.event.workflow_run.display_title == 'Release PR api-gateway-service' && 'api-gateway-service') || 'website') == 'api-gateway-service' && 'API_GATEWAY_PROMOTION_AUTOMATION_ENABLED' || 'PROMOTION_AUTOMATION_ENABLED']) == 'true' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
     runs-on: ubuntu-24.04
     # While a release only has to soak, one run keeps looking (WAIT in scripts/promote.py):
     # GitHub starts most of the scheduled runs hours late or never.
     timeout-minutes: 240
     # A second run would read the state before the first one has stored it.
     concurrency:
-      group: promote-select${{ fromJSON('{"crm":"-crm","user-service":"-user-service","website":""}')[inputs.service || ((github.event.schedule == '10,25,40,55 * * * *' || github.event.workflow_run.display_title == 'Release PR crm') && 'crm') || ((github.event.schedule == '13,28,43,58 * * * *' || github.event.workflow_run.display_title == 'Release PR user-service') && 'user-service') || 'website'] }}
+      group: promote-select${{ fromJSON('{"api-gateway-service":"-api-gateway-service","crm":"-crm","user-service":"-user-service","website":""}')[inputs.service || ((github.event.schedule == '10,25,40,55 * * * *' || github.event.workflow_run.display_title == 'Release PR crm') && 'crm') || ((github.event.schedule == '13,28,43,58 * * * *' || github.event.workflow_run.display_title == 'Release PR user-service') && 'user-service') || (github.event.workflow_run.display_title == 'Release PR api-gateway-service' && 'api-gateway-service') || 'website'] }}
       cancel-in-progress: false
     permissions:
       # Reads the stored observations of earlier runs.
@@ -172,13 +174,13 @@ jobs:
     needs:
       - dispatch-guard
       - select
-    if: (vars[(inputs.service || ((github.event.schedule == '10,25,40,55 * * * *' || github.event.workflow_run.display_title == 'Release PR crm') && 'crm') || ((github.event.schedule == '13,28,43,58 * * * *' || github.event.workflow_run.display_title == 'Release PR user-service') && 'user-service') || 'website') == 'crm' && 'CRM_PROMOTION_AUTOMATION_ENABLED' || (inputs.service || ((github.event.schedule == '10,25,40,55 * * * *' || github.event.workflow_run.display_title == 'Release PR crm') && 'crm') || ((github.event.schedule == '13,28,43,58 * * * *' || github.event.workflow_run.display_title == 'Release PR user-service') && 'user-service') || 'website') == 'user-service' && 'USER_SERVICE_PROMOTION_AUTOMATION_ENABLED' || 'PROMOTION_AUTOMATION_ENABLED']) == 'true' && needs.select.outputs.promote == 'true' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
+    if: (vars[(inputs.service || ((github.event.schedule == '10,25,40,55 * * * *' || github.event.workflow_run.display_title == 'Release PR crm') && 'crm') || ((github.event.schedule == '13,28,43,58 * * * *' || github.event.workflow_run.display_title == 'Release PR user-service') && 'user-service') || (github.event.workflow_run.display_title == 'Release PR api-gateway-service' && 'api-gateway-service') || 'website') == 'crm' && 'CRM_PROMOTION_AUTOMATION_ENABLED' || (inputs.service || ((github.event.schedule == '10,25,40,55 * * * *' || github.event.workflow_run.display_title == 'Release PR crm') && 'crm') || ((github.event.schedule == '13,28,43,58 * * * *' || github.event.workflow_run.display_title == 'Release PR user-service') && 'user-service') || (github.event.workflow_run.display_title == 'Release PR api-gateway-service' && 'api-gateway-service') || 'website') == 'user-service' && 'USER_SERVICE_PROMOTION_AUTOMATION_ENABLED' || (inputs.service || ((github.event.schedule == '10,25,40,55 * * * *' || github.event.workflow_run.display_title == 'Release PR crm') && 'crm') || ((github.event.schedule == '13,28,43,58 * * * *' || github.event.workflow_run.display_title == 'Release PR user-service') && 'user-service') || (github.event.workflow_run.display_title == 'Release PR api-gateway-service' && 'api-gateway-service') || 'website') == 'api-gateway-service' && 'API_GATEWAY_PROMOTION_AUTOMATION_ENABLED' || 'PROMOTION_AUTOMATION_ENABLED']) == 'true' && needs.select.outputs.promote == 'true' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     # Admits only main; holds the key of the release App.
     environment: release
     concurrency:
-      group: deploy-prod${{ fromJSON('{"crm":"-crm","user-service":"-user-service","website":""}')[inputs.service || ((github.event.schedule == '10,25,40,55 * * * *' || github.event.workflow_run.display_title == 'Release PR crm') && 'crm') || ((github.event.schedule == '13,28,43,58 * * * *' || github.event.workflow_run.display_title == 'Release PR user-service') && 'user-service') || 'website'] }}
+      group: deploy-prod${{ fromJSON('{"api-gateway-service":"-api-gateway-service","crm":"-crm","user-service":"-user-service","website":""}')[inputs.service || ((github.event.schedule == '10,25,40,55 * * * *' || github.event.workflow_run.display_title == 'Release PR crm') && 'crm') || ((github.event.schedule == '13,28,43,58 * * * *' || github.event.workflow_run.display_title == 'Release PR user-service') && 'user-service') || (github.event.workflow_run.display_title == 'Release PR api-gateway-service' && 'api-gateway-service') || 'website'] }}
       cancel-in-progress: false
     permissions:
       contents: read
@@ -222,12 +224,12 @@ jobs:
       - promote
     # Also when `promote` failed, was cancelled or did not run: the branch tells what is
     # deployed, not the jobs before. The switch stops promotions, never the watch.
-    if: always() && needs.dispatch-guard.result == 'success' && (vars[(inputs.service || ((github.event.schedule == '10,25,40,55 * * * *' || github.event.workflow_run.display_title == 'Release PR crm') && 'crm') || ((github.event.schedule == '13,28,43,58 * * * *' || github.event.workflow_run.display_title == 'Release PR user-service') && 'user-service') || 'website') == 'crm' && 'CRM_PROMOTION_AUTOMATION_ENABLED' || (inputs.service || ((github.event.schedule == '10,25,40,55 * * * *' || github.event.workflow_run.display_title == 'Release PR crm') && 'crm') || ((github.event.schedule == '13,28,43,58 * * * *' || github.event.workflow_run.display_title == 'Release PR user-service') && 'user-service') || 'website') == 'user-service' && 'USER_SERVICE_PROMOTION_AUTOMATION_ENABLED' || 'PROMOTION_AUTOMATION_ENABLED']) != '' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
+    if: always() && needs.dispatch-guard.result == 'success' && (vars[(inputs.service || ((github.event.schedule == '10,25,40,55 * * * *' || github.event.workflow_run.display_title == 'Release PR crm') && 'crm') || ((github.event.schedule == '13,28,43,58 * * * *' || github.event.workflow_run.display_title == 'Release PR user-service') && 'user-service') || (github.event.workflow_run.display_title == 'Release PR api-gateway-service' && 'api-gateway-service') || 'website') == 'crm' && 'CRM_PROMOTION_AUTOMATION_ENABLED' || (inputs.service || ((github.event.schedule == '10,25,40,55 * * * *' || github.event.workflow_run.display_title == 'Release PR crm') && 'crm') || ((github.event.schedule == '13,28,43,58 * * * *' || github.event.workflow_run.display_title == 'Release PR user-service') && 'user-service') || (github.event.workflow_run.display_title == 'Release PR api-gateway-service' && 'api-gateway-service') || 'website') == 'user-service' && 'USER_SERVICE_PROMOTION_AUTOMATION_ENABLED' || (inputs.service || ((github.event.schedule == '10,25,40,55 * * * *' || github.event.workflow_run.display_title == 'Release PR crm') && 'crm') || ((github.event.schedule == '13,28,43,58 * * * *' || github.event.workflow_run.display_title == 'Release PR user-service') && 'user-service') || (github.event.workflow_run.display_title == 'Release PR api-gateway-service' && 'api-gateway-service') || 'website') == 'api-gateway-service' && 'API_GATEWAY_PROMOTION_AUTOMATION_ENABLED' || 'PROMOTION_AUTOMATION_ENABLED']) != '' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
     runs-on: ubuntu-24.04
     timeout-minutes: 70
     # One watch at a time. A waiting one takes over when the first one ends.
     concurrency:
-      group: watch-prod${{ fromJSON('{"crm":"-crm","user-service":"-user-service","website":""}')[inputs.service || ((github.event.schedule == '10,25,40,55 * * * *' || github.event.workflow_run.display_title == 'Release PR crm') && 'crm') || ((github.event.schedule == '13,28,43,58 * * * *' || github.event.workflow_run.display_title == 'Release PR user-service') && 'user-service') || 'website'] }}
+      group: watch-prod${{ fromJSON('{"api-gateway-service":"-api-gateway-service","crm":"-crm","user-service":"-user-service","website":""}')[inputs.service || ((github.event.schedule == '10,25,40,55 * * * *' || github.event.workflow_run.display_title == 'Release PR crm') && 'crm') || ((github.event.schedule == '13,28,43,58 * * * *' || github.event.workflow_run.display_title == 'Release PR user-service') && 'user-service') || (github.event.workflow_run.display_title == 'Release PR api-gateway-service' && 'api-gateway-service') || 'website'] }}
       cancel-in-progress: false
     permissions:
       contents: read
