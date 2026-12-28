@@ -531,8 +531,18 @@ commit. Take `sealing-test.crt` or `sealing-prod.crt` out of the escrow file as 
    | `iam_owner` | `databases.gateway.encryptedPassword` | `gateway-login` | `iam-migrate-database` |
    | `iam_runtime` | `databases.gateway.runtime.encryptedPassword` | `gateway-runtime-login` | `iam-control-database` |
 
-   The runbook of the add-on `api-gateway-secrets` has the command, because it knows the form of
-   its Secrets. Use other passwords for prod than for test.
+   Run it once for `iam_owner` and once for `iam_runtime`. It makes the password itself and never shows it. The first
+   line belongs to this add-on, the second is `secrets.<Secret of the gateway>.encrypted` of `api-gateway-secrets`:
+
+   ```bash
+   (set -o pipefail; p=$(openssl rand -hex 32) || exit 1; for t in databases/gateway-login api-gateway-secrets/iam-migrate-database; do printf %s "$p" | kubeseal --raw --scope strict --namespace "${t%/*}" --name "${t#*/}" --cert sealing-test.crt --from-file=/dev/stdin; echo; done)
+   ```
+
+   ```bash
+   (set -o pipefail; p=$(openssl rand -hex 32) || exit 1; for t in databases/gateway-runtime-login api-gateway-secrets/iam-control-database; do printf %s "$p" | kubeseal --raw --scope strict --namespace "${t%/*}" --name "${t#*/}" --cert sealing-test.crt --from-file=/dev/stdin; echo; done)
+   ```
+
+   For prod run both again with `sealing-prod.crt`.
 6. Accept or reject the backup plugin in the spike record.
 
 ## Switch-on order

@@ -12,7 +12,7 @@ off, no values file of the edge turns on an access log, and the rest of this pag
 | Cache rules of the frontends | `contabo-clusters:edgeCdn` | Cloudflare | `enabled: false` |
 | Audit log of the API server | `contabo-clusters:apiAudit` | node, at its next reinstall | remove the key, reinstall |
 | Access log of the edge | `traefik.accessLog` of the edge add-on | Traefik | remove the values |
-| Log store and collector | `platform/addons/logs` | cluster | `enabled: false`, after [the gateway](#let-the-api-gateway-read) |
+| Log store and collector | `platform/addons/logs` | cluster | `enabled: false`, after [the gateway](#let-the-api-gateway-read). The StatefulSet `victoria-logs` stays until a person deletes it |
 | Reading the blocked requests from Cloudflare | `blocks.enabled` of that chart | cluster, one pod | `false` |
 | Way for `iam-control` of the API gateway to the log store, test only | `gateway.enabled` of that chart | network policy | `false`, see [below](#let-the-api-gateway-read) |
 | The same way in prod, through a proxy with a login | `proxy.enabled` of that chart | cluster, one pod | `false` |

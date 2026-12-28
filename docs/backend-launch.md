@@ -12,12 +12,12 @@ them still needs and from whom, and the order in which they are switched on in t
 - Names and ports of the stores are those of [#902](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/902) (Kafka, Valkey), [#904](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/904) (flags) and [#905](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/905) (databases). All
   are on `main`, 904 as a part of [#924](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/924), and off until their own switch-on.
 
-| Service | Covered here, switched off | Waits for |
+| Service | Covered here | Waits for |
 | --- | --- | --- |
 | user-service | Tenant, controller, Sealed Secrets, mail catcher, Schemathesis, metrics of its pods, release check | Databases, Kafka, Valkey, flags; merge of its pull request, its sealed values; first reviewed commit |
 | notification-service | Tenant, controller, Sealed Secrets, metrics of its pods, release check | Kafka with the right to read `notifications` and the topic of core-service, another place for its unread count, Valkey history; merge of its pull request, its sealed values; first reviewed commit |
 | core-service | Tenant with port 9090, controller, Sealed Secrets, metrics of its pods, release check | Databases with two logins, Valkey; public key of user-service, sealed values; first reviewed commit |
-| api-gateway | Tenant, controller, host `api`, load, recording rules, rights at the Kubernetes API, Jobs and monitoring in its project, a place for its secrets | Code for its [secrets](#decision-secrets-of-the-gateway) and its access log; databases, Kafka, Valkey, log store; first reviewed commit |
+| api-gateway | Tenant, controller, host `api`, load, recording rules, rights at the Kubernetes API, Jobs and monitoring in its project, a place for its secrets, two database logins, log store. [What is on](#the-gateway-in-test) | Its sealed values, its first image and the first reviewed commit |
 
 ## What the merge does
 
@@ -90,6 +90,7 @@ Switch it on in this order:
    kubeseal --raw --scope strict --cert sealing-test.crt --namespace api-gateway-secrets --name iam-valkey --from-file=/dev/stdin
    ```
 
+   The two passwords of the database have a [command of their own](databases.md#owner-steps), because each has two forms.
 4. In prod the same steps follow with `values-prod.yaml` and the certificate of prod.
 
 ## Rights at the Kubernetes API
