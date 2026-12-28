@@ -330,8 +330,8 @@ Never write a password into a statement: `ALTER ROLE … PASSWORD
 '…'` would be logged with it. Passwords change only through the sealed Secret; the operator
 hides its own statement.
 
-In test the [log store](edge-and-logs.md) keeps these lines for 48 hours, cut to fields of a known
-form. In prod they stay on the node until the store is on there.
+In test the [log store](edge-and-logs.md) keeps these lines for 48 hours, in prod for three days or until it holds
+8 GiB, whichever comes first, cut to fields of a known form.
 
 ## Alerts
 
