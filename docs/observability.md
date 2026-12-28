@@ -150,6 +150,7 @@ The owner accepted both, and that `ServerErrors` counts 5 minutes from 5 errors 
 | `TunnelOriginErrors` | More than 5 percent of the requests of the tunnel, and at least 10, do not reach the edge | critical |
 | `NodeMissing` | Fewer nodes than `nodes.count` report for 5 minutes | critical |
 | `NodeCpuSteal` | Other machines of the host take more than 10 percent of the CPU for 15 minutes | warning |
+| `NodeCpuStealBurst` | The same more than 30 percent over 2 minutes, for 1 minute. It can stall a store or a probe | warning |
 | `NodeMemoryLow`, `NodeDiskLow` | Less than 10 percent of the memory or 15 percent of the disk is free | critical |
 | `NodeDiskGrow` | A disk is more than 70 percent full for 6 hours. Free room, or plan to [grow](runbooks/grow-rule.md) | warning |
 | `NodeOomKill` | The kernel killed a process for memory in the last 15 minutes | warning |
@@ -168,6 +169,18 @@ way is Git and the [status page](status-page.md) of test:
 The first four need `argocd` in `targets`, and those of the tunnel need `cloudflared`. An alert
 from inside the cluster is silent when the cluster is dead. For the website, the workflow
 `Contabo Site Probe` looks from outside every 30 minutes and opens an issue.
+
+### Alerts of a backend service
+
+A backend service brings its own alerts. These two see a short stall, which those do not. They exist for each namespace in `workloads`.
+
+| Alert | Fires when | Severity |
+| --- | --- | --- |
+| `PodsLoseReadiness` | Pods failed their readiness and came back, twice or more in 15 minutes. Pods that a release takes away do not count | warning |
+| `RateLimitStoreFails` | user-service only: Valkey did not answer the rate limiter once in 10 minutes. The same metric aborts a canary | warning |
+
+vmagent reads every 30 seconds, so a shorter loss can stay unseen. When one fires, look at the same minute at `NodeCpuStealBurst`, the flush time of the
+disks (dashboard of the platform), the pods of Valkey and the log lines of the service.
 
 ### Alerts of the monitoring itself
 
@@ -239,9 +252,9 @@ in `contains`, so an error page with status 200 fails.
 
 ### Capacity
 
-`capacity.enabled` puts the [grow rule](runbooks/grow-rule.md) on live numbers (S38.11): the dashboard `Capacity`, `RequestsGrow`,
-and how long each disk takes to flush. A flush that takes long is what makes etcd slow; the fsync times of etcd itself are only
-on the node, where nothing may read them.
+`capacity.enabled` puts the [grow rule](runbooks/grow-rule.md) on live numbers (S38.11): the dashboard `Capacity` and `RequestsGrow`.
+How long each disk takes to flush is measured without it, on the dashboard of the platform. A flush that takes long is what makes
+etcd slow; the fsync times of etcd itself are only on the node, where nothing may read them.
 
 **It cannot be switched on today.** kube-state-metrics must list the pods of every namespace for it, which needs a ClusterRole,
 and the project `addon-observability` allows none on purpose. The specs of pods are not secret here, but the right goes further
@@ -255,7 +268,7 @@ other metric is silent for ever. `scripts/platform_observability.py lint`, a par
 `make test-platform-tenancy`, fails when a rule or a dashboard asks for a metric that nothing
 collects. Add the metric to the keep list of its ServiceMonitor. The parts of the monitoring
 have no keep list; a metric of theirs goes into `OWN_METRICS` of the script, after you have
-seen it on the `/metrics` page of the pinned version. The check cannot tell whether a name in a
+seen it on the `/metrics` page of the pinned version. A metric of a service, which its own chart collects, goes into `SERVICE_METRICS`. The check cannot tell whether a name in a
 keep list exists upstream.
 
 The same command fails when a service that Argo CD deploys to an environment (`deploy` of its
@@ -438,10 +451,11 @@ it is off, a canary of a quiet site pauses.
   in another namespace. A `namespace` label of the target becomes
   `exported_namespace`.
 - **Network.** The store has no authentication; its NetworkPolicy is the only access
-  control. It admits vmagent, vmalert, the dashboards and the Argo Rollouts controller, on port 8428. The
+  control. It admits vmagent, vmalert, the dashboards, `metrics-view` and the Argo Rollouts controller, on port 8428. The
   controller's own NetworkPolicy needs the matching egress rule. vmalert admits vmagent and
   the pods of `alert.readers` on port 8080, which are the status page in test and nobody in
-  prod. Its answers hold labels and expressions, no secret. The dashboards admit nobody and
+  prod, and `metrics-view`, the proxy through which the [cluster view](kube-access.md#metrics-in-the-view) reads the
+  store and the alerts. Its answers hold labels and expressions, no secret. The dashboards admit nobody and
   reach only the store. node-exporter admits only vmagent. Nothing is exposed
   outside the cluster. To query by hand, run `wget` inside the pod
   `vmsingle-metrics`.
@@ -479,8 +493,9 @@ allowed host, so a visitor could read every path of the store and also delete it
 | kube-state-metrics | 32 MiB | 96 MiB | 32 MiB | 96 MiB |
 | node-exporter, each node | 16 MiB | 64 MiB | 16 MiB | 64 MiB |
 | Perses | 96 MiB | 256 MiB | 96 MiB | 256 MiB |
+| metrics-view (vmauth) | 16 MiB | 64 MiB | 16 MiB | 64 MiB |
 | blackbox exporter, off | (16 MiB) | (64 MiB) | (16 MiB) | (64 MiB) |
-| Total | 592 MiB | 1664 MiB | 688 MiB | 1920 MiB |
+| Total | 608 MiB | 1728 MiB | 704 MiB | 1984 MiB |
 
 `scripts/platform_budget.py check`, a part of `make test-platform-tenancy`, adds up what all
 add-ons and the quotas of the tenants request (S4.9). It fails, and names the add-on, when one

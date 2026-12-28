@@ -101,6 +101,11 @@ spec:
             matchLabels:
               app.kubernetes.io/name: perses
         {{- end }}
+        {{- if .Values.view.enabled }}
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: metrics-view
+        {{- end }}
         {{- if .Values.alertmanager.issues.enabled }}
         - namespaceSelector:
             matchLabels:
@@ -135,6 +140,11 @@ spec:
         - podSelector:
             matchLabels:
               {{- include "observability.podLabels" "vmagent" | nindent 14 }}
+        {{- if .Values.view.enabled }}
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: metrics-view
+        {{- end }}
         {{- range .Values.alert.readers }}
         - namespaceSelector:
             matchLabels:

@@ -1,0 +1,150 @@
+{{- if and .Values.enabled .Values.view.enabled }}
+{{- if not (regexMatch "^10[.]43[.]0[.][0-9]{1,3}$" .Values.view.address) }}
+{{- fail "view.address must be a fixed Service address in 10.43.0.0/24, which Kubernetes never gives out by itself" }}
+{{- end }}
+{{- $config := .Files.Get "files/view.yaml" }}
+# The only way of the cluster view to the metrics (docs/kube-access.md, "Metrics in the view").
+# The store and vmalert have no login, and a NetworkPolicy knows no paths: on the port of the
+# store anybody could also write and delete. So vmauth passes on the addresses above, which
+# only read, and refuses every other one. It has no login either, because the readers of the
+# view share one account; the policy below admits the pod of the view alone.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: metrics-view
+data:
+  auth.yaml: |
+    {{- $config | nindent 4 }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: metrics-view
+automountServiceAccountToken: false
+---
+# A fixed address, because the view may not ask the DNS: a name lookup is a way out.
+apiVersion: v1
+kind: Service
+metadata:
+  name: metrics-view
+  labels:
+    app.kubernetes.io/name: metrics-view
+spec:
+  clusterIP: {{ .Values.view.address }}
+  selector:
+    app.kubernetes.io/name: metrics-view
+  ports:
+    - name: http
+      port: 8427
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: metrics-view
+  labels:
+    app.kubernetes.io/name: metrics-view
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: metrics-view
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: metrics-view
+      annotations:
+        vilna.io/config: {{ sha256sum $config }}
+    spec:
+      serviceAccountName: metrics-view
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: vmauth
+          {{- with .Values.view.image }}
+          image: {{ .repository }}:{{ .tag }}
+          {{- end }}
+          args:
+            - -auth.config=/etc/vmauth/auth.yaml
+            - -httpListenAddr=:8427
+            # Its own metrics, flags and profiles. Only the probe of the node gets there.
+            - -httpInternalListenAddr=:8081
+          ports:
+            - name: http
+              containerPort: 8427
+            - name: internal
+              containerPort: 8081
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: internal
+          resources:
+            {{- toYaml .Values.view.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: config
+              mountPath: /etc/vmauth
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: metrics-view
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: metrics-view
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: metrics-view
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: cluster-view
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: cluster-view
+      ports:
+        - protocol: TCP
+          port: 8427
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "observability.podLabels" "vmsingle" | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: 8428
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "observability.podLabels" "vmalert" | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: 8080
+{{- end }}
