@@ -52,9 +52,10 @@ KEPT = (
     "keep ids and times",
     "keep a decision of the gateway, which iam-control reads back",
 )
-CUT = (
-    "mask cut line: a value on the cut of the runtime",
-    "mask cut line: plain text on the cut",
+FORMS = (
+    "mask header list: names and values",
+    "mask header list: flat",
+    "mask header list: tuples",
     "mask key over several lines: the last line",
     "mask spaces: a name at the end",
     "mask spaces: a national phone number",
@@ -94,10 +95,11 @@ def test_every_kind_of_sensitive_data_has_its_records() -> None:
     names = [case["name"] for case in cases]
     assert len(names) == len(set(names))
     wanted = {f"mask {kind}: {form}" for kind in KINDS for form in ("json", "text")}
-    assert wanted | set(KEPT) | set(CUT) <= set(names)
+    assert wanted | set(KEPT) | set(FORMS) <= set(names)
     for case in cases:
-        # Each record enters where the collector reads and is judged where it leaves.
-        assert {item["insert_at"] for item in case["inputs"]} == {"container_parts"}
+        # A condition holds when one record passes, so there must be only one.
+        ((record),) = case["inputs"]
+        assert record["insert_at"] == "container_lines"
         ((output),) = case["outputs"]
         assert output["extract_from"] == "container_lines"
         ((condition),) = output["conditions"]
@@ -130,18 +132,14 @@ def test_nothing_goes_around_the_rules() -> None:
     for name, part in {**steps, **sinks}.items():
         for source in part["inputs"]:
             readers.setdefault(source, set()).add(name)
-    assert readers["containers"] == {"container_parts"}
-    assert readers["container_parts"] == {"container_whole"}
+    assert readers["containers"] == {"container_whole"}
     assert readers["container_whole"] == {"container_lines"}
-    # container_whole knows a line without its start by the place in the file, and it
-    # must see the rotated files first (tests/docker/logs/split_lines.py).
-    source = config["sources"]["containers"]
-    assert source["offset_key"] == "offset" and source["oldest_first"] is True
-    assert [path.endswith(".log.*") for path in source["include"]] == [True, False]
-    for name in ("container_parts", "container_lines"):
-        # A line that a rule cannot judge is dropped, not passed on.
-        assert steps[name]["drop_on_error"] is steps[name]["drop_on_abort"] is True
-        assert "reroute_dropped" not in steps[name]
+    # container_whole needs the place of a line (tests/docker/logs/split_lines.py).
+    assert config["sources"]["containers"]["offset_key"] == "offset"
+    # A line that a rule cannot judge is dropped, not passed on.
+    judge = steps["container_lines"]
+    assert judge["drop_on_error"] is judge["drop_on_abort"] is True
+    assert "reroute_dropped" not in judge
 
 
 def test_readers_get_only_lines_of_the_current_rules() -> None:
@@ -190,26 +188,34 @@ def _log_rights(document: Any) -> list[Any]:
     ]
 
 
+def _place(kind: str, name: str, namespace: str | None) -> tuple[str, str, str | None]:
+    return kind, name, namespace if kind == "Role" else None
+
+
+def _opened(documents: list[Any]) -> set[str]:
+    """The namespaces, or `*`, whose raw logs one file opens to the view."""
+    roles = {
+        _place(doc["kind"], doc["metadata"]["name"], doc["metadata"].get("namespace"))
+        for doc in documents
+        if _log_rights(doc)
+    }
+    bindings = [
+        (doc["metadata"].get("namespace"), doc["roleRef"])
+        for doc in documents
+        if "cluster-view" in {item["name"] for item in doc.get("subjects") or []}
+    ]
+    return {
+        home or "*"
+        for home, ref in bindings
+        if _place(ref["kind"], ref["name"], home) in roles
+    }
+
+
 def _open_logs() -> set[str]:
     """The namespaces, or `*`, whose raw logs the account of the view may read."""
-    found = set()
-    for path in sorted((ROOT / "platform/rbac").glob("*.yaml")):
-        for documents in load(path).values():
-            roles = {
-                (doc["kind"], doc["metadata"].get("namespace"), doc["metadata"]["name"])
-                for doc in documents
-                if _log_rights(doc)
-            }
-            for doc in documents:
-                subjects = {item["name"] for item in doc.get("subjects") or []}
-                if "cluster-view" not in subjects:
-                    continue
-                home = doc["metadata"].get("namespace")
-                ref = doc["roleRef"]
-                scope = home if ref["kind"] == "Role" else None
-                if (ref["kind"], scope, ref["name"]) in roles:
-                    found.add(home or "*")
-    return found
+    files = sorted((ROOT / "platform/rbac").glob("*.yaml"))
+    found = [_opened(docs) for path in files for docs in load(path).values()]
+    return set().union(*found)
 
 
 def test_raw_pod_logs_are_open_only_where_the_output_is_proven_clean() -> None:

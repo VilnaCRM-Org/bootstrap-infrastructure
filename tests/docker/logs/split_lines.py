@@ -42,13 +42,15 @@ SECONDS = 60
 Piece = tuple[str, str]
 
 
-def write(folder: Path, pod: str, name: str, *pieces: Piece) -> None:
+def write(
+    folder: Path, pod: str, name: str, *pieces: Piece, stream: str = "stdout"
+) -> None:
     """Add pieces to a log file of a pod, in the form of the container runtime."""
     target = folder / f"crm_{pod}_0a1b/app"
     target.mkdir(parents=True, exist_ok=True)
     stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     with (target / name).open("a", encoding="utf-8") as file:
-        file.writelines(f"{stamp} stdout {part} {text}\n" for part, text in pieces)
+        file.writelines(f"{stamp} {stream} {part} {text}\n" for part, text in pieces)
 
 
 def start(pod: str) -> Piece:
@@ -80,30 +82,41 @@ def messages() -> dict[str, list[str]]:
     return found
 
 
-def expect(pod: str, wanted: list[str]) -> list[str]:
-    """Wait until a pod has all its messages; return what is wrong with them."""
+def expect(pod: str, *wanted: str) -> list[str]:
+    """Wait until a pod has all its messages; return what is wrong with them.
+
+    The collector may read an old and a new file in any order, so the order is free.
+    """
     deadline = time.monotonic() + SECONDS
     found: list[str] = []
     while time.monotonic() < deadline and len(found) < len(wanted):
         time.sleep(1)
         found = messages().get(pod, [])
-    return [] if found == wanted else [f"{pod}: {found}, not {wanted}"]
+    return [] if sorted(found) == sorted(wanted) else [f"{pod}: {found}, not {wanted}"]
+
+
+def rotate(pods: Path, pod: str) -> None:
+    """What the kubelet does with a file of 10 MiB: a new name, then a new file."""
+    folder = pods / f"crm_{pod}_0a1b/app"
+    (folder / LOG).rename(folder / ROTATED)
+    write(pods, pod, LOG, rest(pod), ("F", AFTER))
 
 
 def prepare(pods: Path) -> None:
     """The files that stand there before the collector starts."""
     pieces = [("P", FIRST), *[("P", "MARK" * 4096)] * 70, rest("long")]
     write(pods, "long", LOG, start("long"), *pieces, ("F", AFTER))
-    for pod in ("late", "moved", "restart"):
+    for pod in ("late", "moved", "restart", "both"):
         write(pods, pod, LOG, start(pod), ("P", FIRST))
-    write(pods, "whole", LOG, start("whole"))
-    # Not read yet: the old file ends inside a line, and the new one goes on with it.
-    # The old one is larger than one turn of the reader, and both hold a cut line.
+    write(pods, "whole", LOG, start("whole"), ("F", AFTER))
+    write(pods, "streams", LOG, start("streams"), ("F", AFTER))
+    write(pods, "streams", LOG, ("F", "MARK"), ("F", AFTER), stream="stderr")
+    # Two files of one container, read in turns: the old one ends inside a line, and
+    # the new one goes on with it. Both are larger than one turn of the reader.
     noise = [("F", NOISE)] * 200
     write(pods, "backlog", ROTATED, start("backlog"), *noise, ("P", FIRST))
-    time.sleep(1.1)
-    lines = [rest("backlog"), ("P", FIRST), rest("backlog"), ("F", AFTER)]
-    write(pods, "backlog", LOG, *lines)
+    lines = [("P", FIRST), rest("backlog"), *noise, ("F", AFTER)]
+    write(pods, "backlog", LOG, rest("backlog"), *lines)
 
 
 def run(folder: Path, image: str) -> None:
@@ -118,38 +131,34 @@ def run(folder: Path, image: str) -> None:
 
 def grow(pods: Path) -> list[str]:
     """The lines go on while the collector reads."""
-    found = expect("long", [start("long")[1], TOO_LONG, AFTER])
-    wanted = [start("backlog")[1], *[NOISE] * 200, TOO_LONG, TOO_LONG, AFTER]
-    found += expect("backlog", wanted)
-    for pod in ("late", "moved", "restart"):
-        found += expect(pod, [start(pod)[1], TOO_LONG])
-    found += expect("whole", [start("whole")[1]])
+    found = expect("long", NO_START, TOO_LONG, AFTER)
+    found += expect("streams", NO_START, AFTER, NO_START, AFTER)
+    old, new = [NO_START, TOO_LONG], [NO_START, TOO_LONG, AFTER]
+    found += expect("backlog", *old, *new, *[NOISE] * 400)
+    for pod in ("late", "moved", "restart", "both"):
+        found += expect(pod, NO_START, TOO_LONG)
+    found += expect("whole", NO_START, AFTER)
     write(pods, "late", LOG, ("P", "MARK"), rest("late"), ("F", AFTER))
-    # The runtime starts a new file between two pieces.
-    folder = pods / "crm_moved_0a1b/app"
-    (folder / LOG).rename(folder / ROTATED)
-    write(pods, "moved", LOG, rest("moved"), ("F", AFTER))
-    # Here the old file ended with a whole line. The first one of the new file could
-    # still be the end of a line whose start comes later, so it is lost too.
-    folder = pods / "crm_whole_0a1b/app"
-    (folder / LOG).rename(folder / ROTATED)
-    write(pods, "whole", LOG, rest("whole"), ("F", AFTER))
-    for pod in ("late", "moved"):
-        found += expect(pod, [start(pod)[1], TOO_LONG, AFTER])
-    return found + expect("whole", [start("whole")[1], NO_START, AFTER])
+    # The new file starts inside a line. How the old one ended does not matter, because
+    # it may not have been read to its end.
+    rotate(pods, "moved")
+    rotate(pods, "whole")
+    found += expect("late", NO_START, TOO_LONG, AFTER)
+    found += expect("moved", NO_START, TOO_LONG, NO_START, AFTER)
+    return found + expect("whole", NO_START, AFTER, NO_START, AFTER)
 
 
 def restart(pods: Path) -> list[str]:
     """The collector comes back inside a line, and knows nothing of its start."""
-    # Vector writes down every second how far it has read.
-    time.sleep(3)
+    # Vector writes down how far it has read, at the latest after ten seconds.
+    time.sleep(11)
     docker("stop", "--time", "5", NAME)
     write(pods, "restart", LOG, rest("restart"), ("F", AFTER))
-    write(pods, "new", LOG, start("new"), ("F", AFTER))
+    # The old file was read to its end before the stop, so nothing tells how it ended.
+    rotate(pods, "both")
     docker("start", NAME)
-    found = expect("restart", [start("restart")[1], TOO_LONG, NO_START, AFTER])
-    # A file that is read from its first byte loses nothing.
-    return found + expect("new", [start("new")[1], AFTER])
+    found = expect("restart", NO_START, TOO_LONG, NO_START, AFTER)
+    return found + expect("both", NO_START, TOO_LONG, NO_START, AFTER)
 
 
 def clean(folder: Path) -> None:

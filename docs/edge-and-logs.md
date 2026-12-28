@@ -230,9 +230,9 @@ the key.
   `tests/unit/test_log_masking.py` fails when a kind loses its record or when something goes around the rules.
 - The container runtime cuts a line above 16 KiB into pieces. Such a line is not judged by halves and not joined: `[withheld: too long]` with the pod
   and the time stands in its place (`make test-platform-logs-split`). A program that needs a long error text in the store shortens it to less than 16 KiB.
-- `[withheld: no start]` stands for the first line of `stdout` and of `stderr` after a restart of the collector, and after the runtime started a new file (every 10 MiB):
-  it could be the end of a line that nobody saw. The first file of a new container loses nothing. One case is left: the collector restarts, and in that same moment
-  the runtime starts a new file between two pieces of a line.
+- `[withheld: no start]` stands for the first line that is read of `stdout` and of `stderr` in every file: in a new container, after a restart of the collector, and
+  after the runtime started a new file (every 10 MiB). It could be the end of a line that nobody saw. So a program or a Job must not put its only message
+  into its first line. The same holds for the lines of the archive: the first event after a restart of the collector is lost there.
 - A name, a number in groups or a pass phrase without quotes is cut up to the next key, a quote, one of `; | & }` before a space, or the end of the line. So the
   text behind it can be missing.
 - `mask` is the version of these rules. After a new rule raise it in `files/collect.yaml` and `files/reader.yaml`: lines from before stay in the store until they
@@ -282,7 +282,7 @@ only a marker with the pod and the time is stored:
 - In these namespaces a program prints only JSON with escaped texts. A program that prints a text
   of a client raw lets that client write an audit line of its own.
 - A value that a client chooses is shortened to 200 characters before it is logged.
-- An audit line stays below 8 KiB. A line above 16 KiB does **not** reach the archive, nor does the first line after a restart of the collector.
+- An audit line stays below 8 KiB. A line above 16 KiB does **not** reach the archive, nor does the first line of a file.
 
 ## Memory and disk
 

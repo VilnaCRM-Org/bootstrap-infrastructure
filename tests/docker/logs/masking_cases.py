@@ -26,7 +26,8 @@ BEARER = " ".join(("Bearer", "MARK" * 3))
 GITHUB = "_".join(("ghp", "MARK" * 3))
 ARGON = "$".join(("", "argon2id", "v=19", "m=65536,t=2,p=1", "MARK", "MARK"))
 BCRYPT = "$".join(("", "2y", "12", "MARK" * 3))
-WITHHELD = "[withheld: too long]"
+FAILED = "query failed"
+KEY_MARK = "[key]"
 MASKS = ("secret", "hash", "token", "phone", "mail", "key")
 
 # Kind, the fields of the JSON record, the plain text, what must go, what must stay.
@@ -160,6 +161,36 @@ LINES: tuple[Line, ...] = (
         ["MARK"],
         ["sent", "Authorization"],
     ),
+    (
+        "mask header list: flat",
+        json.dumps(
+            {
+                "rawHeaders": [
+                    "Host",
+                    "x.test",
+                    "Authorization",
+                    "MARK a",
+                    "session-id",
+                ]
+                + ["MARK", "x_api_key", "MARK", "Cookie", "MARK", "x-csrf-token-v2"]
+                + ["MARK", "Accept", "text/plain"]
+            }
+        ),
+        ["MARK"],
+        ["Host", "x.test", "Accept", "text/plain"],
+    ),
+    (
+        "mask header list: tuples",
+        """[("host", "x.test"), ("cookie", "MARK"), ('set-cookie', 'MARK')] done""",
+        ["MARK"],
+        ["host", "x.test", "done"],
+    ),
+    (
+        "mask header list: a text without its end",
+        '["host","x.test","authorization","MARK',
+        ["MARK"],
+        ["x.test"],
+    ),
     # Values with spaces and without quotes.
     (
         "mask spaces: a name at the end",
@@ -202,13 +233,13 @@ LINES: tuple[Line, ...] = (
         "mask word: a password with a sign that ends other values",
         "query failed password=MA|RK passphrase: RK;MA&RK}MA two, pwd=MA,RK=MA code=7",
         ["MA", "RK", "two"],
-        ["query failed", "code=7"],
+        [FAILED, "code=7"],
     ),
     (
         "mask word: a password with a backslash",
         "query failed password=MA\\nRK",
         ["MA", "RK"],
-        ["query failed"],
+        [FAILED],
     ),
     (
         "mask word: a password with an escape in a JSON text",
@@ -216,18 +247,18 @@ LINES: tuple[Line, ...] = (
         ["MA", "RK"],
         ["failed", "note"],
     ),
-    ("mask key over several lines: the first line", BEGIN, [PEM], ["[key]"]),
+    ("mask key over several lines: the first line", BEGIN, [PEM], [KEY_MARK]),
     (
         "mask key over several lines: the middle line",
         "MIGHAgEAMBMGByqGSM49AgEG" + "MARK" * 10,
         ["MARK", "MIGH"],
-        ["[key]"],
+        [KEY_MARK],
     ),
     (
         "mask key over several lines: the last line",
         "    " + "MARK" * 4 + "MA==",
         ["MARK"],
-        ["[key]"],
+        [KEY_MARK],
     ),
     (
         "mask stack trace: a line keeps its place and loses the address",
@@ -247,6 +278,41 @@ LINES: tuple[Line, ...] = (
         [".2.3", ".1.2 ", ".3.4", ".0.1 ", ".5.4", ".9.8"],
         ["110.1.x.x", "100.10.x.x", "11.10.x.x", "128.0.x.x", "172.16.x.x"],
     ),
+)
+# Each way to write a value that a rule once let through, or could.
+WAYS = (
+    '{"rawHeaders":["Host","x","Authorization","Bearer MARKMARKMARK"]}',
+    '["x-session-id","MARK","api_key","MARK"]',
+    '{"a":["my_token_v2","MARK"],"b":1}',
+    '["password","MARK","secret","MARK","x"]',
+    "['authorization','MARK']",
+    '[\\"cookie\\",\\"MARK\\"]',
+    "password=x,MARK",
+    "password=x;MARK y",
+    "password=x&MARK",
+    "password=x}MARK",
+    'password="x MARK" y',
+    "password='x MARK' y",
+    "password: x MARK",
+    "pwd=x\\nMARK",
+    'password=\\"MARK',
+    "password=[MARK MARK",
+    "password={MARK",
+    '{"password":["MARK","MARK"]}',
+    '{"password":{"a":"MARK"}}',
+    "passwd=>MARK",
+    "password_hash=MARK",
+    "x.password = MARK",
+    "password=MARK,token=MARK",
+    "token=x|MARK",
+    "secret=x\\nMARK",
+    "cookie: MARK; MARK=MARK",
+    "Cookie=MARK",
+    "authorization=Basic MARKMARKMARK",
+    "session_id=MARK sessid=MARK",
+    "signature=MARK&x=1",
+    "ALTER USER x PASSWORD 'MARK'",
+    "PASSWORD $$MARK$$",
 )
 # What an incident needs. No rule may touch these.
 KEPT = {
@@ -295,28 +361,24 @@ def quoted(text: str) -> str:
     return f"s'{text}'"
 
 
-def case(name: str, pieces: Sequence[str], pod: str, checks: Iterable[str]) -> Any:
-    """One test: pieces in the form of the container runtime, and the checks."""
-    inputs = [
-        {
-            "insert_at": "container_parts",
-            "type": "log",
-            "log_fields": {
-                "file": f"/var/log/pods/{pod}/0.log",
-                "offset": place,
-                "message": f"2026-12-28T10:00:00Z stdout {piece}",
-            },
-        }
-        for place, piece in enumerate(pieces)
-    ]
+def case(name: str, text: str, pod: str, checks: Iterable[str]) -> Any:
+    """One test: a line in the form of the container runtime, and the checks."""
+    record = {
+        "insert_at": "container_lines",
+        "type": "log",
+        "log_fields": {
+            "file": f"/var/log/pods/{pod}/0.log",
+            "message": f"2026-12-28T10:00:00Z stdout F {text}",
+        },
+    }
     condition = {"type": "vrl", "source": "\n".join([*checks, "true"])}
     output = {"extract_from": "container_lines", "conditions": [condition]}
-    return {"name": name, "inputs": inputs, "outputs": [output]}
+    return {"name": name, "inputs": [record], "outputs": [output]}
 
 
 def judged(
     name: str,
-    pieces: Sequence[str],
+    line: str,
     gone: Iterable[str],
     stay: Iterable[str],
     pod: str = USER_POD,
@@ -325,41 +387,26 @@ def judged(
     checks = ["text = encode_json(.)", 'assert_eq!(.mask, "1")']
     checks += [f"assert!(!contains(text, {quoted(part)}), text)" for part in gone]
     checks += [f"assert!(contains(text, {quoted(part)}), text)" for part in stay]
-    return case(name, pieces, pod, checks)
+    return case(name, line, pod, checks)
 
 
 def cases() -> list[Any]:
     """Every case, in the order of this file."""
     found = []
     for kind, fields, plain, gone, stay in KINDS:
-        record = {"level": "error", "trace_id": TRACE, "message": "query failed"}
+        record = {"level": "error", "trace_id": TRACE, "message": FAILED}
         text = json.dumps({**record, **fields}, separators=(",", ":"))
-        always = ["query failed", TRACE]
-        found.append(judged(f"mask {kind}: json", [f"F {text}"], gone, always))
+        always = [FAILED, TRACE]
+        found.append(judged(f"mask {kind}: json", text, gone, always))
         text = f"query failed trace_id={TRACE} {plain}"
-        found.append(
-            judged(f"mask {kind}: text", [f"F {text}"], gone, [*always, *stay])
-        )
-    found += [
-        judged(name, [f"F {line}"], gone, stay) for name, line, gone, stay in LINES
-    ]
-    found += [
-        judged(
-            f"mask cut line: {name}",
-            [f"P {first}", "P MARK", f"F {last}"],
-            ["MARK", "query", last],
-            [WITHHELD],
-        )
-        for name, first, last in (
-            ("a value on the cut of the runtime", '{"password":"MARK', 'RK","n":7}'),
-            ("plain text on the cut", f"query failed {JWT[:30]}", f"{JWT[30:]} done"),
-        )
-    ]
-    line = "F WARN client=203.0.113.9 user=jane@example.test token=MARK timeout"
+        found.append(judged(f"mask {kind}: text", text, gone, [*always, *stay]))
+    found += [judged(name, line, gone, stay) for name, line, gone, stay in LINES]
+    found += [judged(f"mask way: {line}", line, ["MARK"], []) for line in WAYS]
+    line = "WARN client=203.0.113.9 user=jane@example.test token=MARK timeout"
     found += [
         judged(
             f"mask in {pod.split('_')[0]}",
-            [line],
+            line,
             ["113.9", "jane", "MARK"],
             ["WARN client=203.0.x.x", "timeout"],
             pod,
@@ -368,7 +415,7 @@ def cases() -> list[Any]:
     ]
     masks = [f"[{mask}]" for mask in MASKS]
     found += [
-        judged(f"keep {name}", [f"F {line}"], [*masks, "x.x"], [line])
+        judged(f"keep {name}", line, [*masks, "x.x"], [line])
         for name, line in KEPT.items()
     ]
     sent = json.dumps(DECISION, separators=(",", ":"))
@@ -376,7 +423,7 @@ def cases() -> list[Any]:
     checks = ["text = string!(.message)", f"assert_eq!(text, {quoted(wanted)})"]
     checks.append(f"assert!(contains(text, {quoted('203.0.x.x')}), text)")
     name = "keep a decision of the gateway, which iam-control reads back"
-    found.append(case(name, [f"F {sent}"], PODS[5], checks))
+    found.append(case(name, sent, PODS[5], checks))
     return found
 
 
