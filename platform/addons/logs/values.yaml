@@ -3,6 +3,10 @@
 enabled: false
 
 store:
+  # It holds data, so a mistake in Git never deletes it (GR002), nor the policies that
+  # guard it: the store has no login.
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
   # FR-50: 3d in prod, 2d in test.
   retention: 2d
   storage: 2Gi

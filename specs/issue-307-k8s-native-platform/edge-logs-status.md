@@ -10,8 +10,8 @@ and in the pre-apply guard. Memory is per node; M is measured, E is an estimate.
 
 | Story | Criterion | State | What is there, what is missing | Memory per node |
 | --- | --- | --- | --- | --- |
-| S9.3 logs | line with trace id searchable | prepared | add-on `platform/addons/logs`, on in the values of test, tested in a local k3s. To turn it on, the add-on `namespaces` first needs a reviewed exception for the Pod Security level (proposal 9). System logs are not collected (proposal 10) | store 10 to 28 MiB, 156 in a burst (M), one node only |
-| | from the text of the story: the store takes the push of the API gateway | partly | the owner decided against the push. Network rule `gateway.enabled` for the reading of `iam-control` in test, off; a query of its form worked with the store (M). Needs changes in api-gateway-service (`docs/edge-and-logs.md`, "Let the API gateway read") | not measured under its load |
+| S9.3 logs | line with trace id searchable | prepared | add-on `platform/addons/logs`, on in test and off in prod, tested in a local k3s. The owner approved the Pod Security level on 2026-12-28 (proposal 9). Not seen on the cluster of test yet. System logs are not collected (proposal 10) | store 10 to 28 MiB, 156 in a burst (M), one node only |
+| | from the text of the story: the store takes the push of the API gateway | partly | the owner decided against the push. Network rule `gateway.enabled` for the reading of `iam-control`, on in test and refused in prod; a query of its form worked with the store (M). Needs changes in api-gateway-service (`docs/edge-and-logs.md`, "Let the API gateway read") | not measured under its load |
 | | Vector down: pods go on, alert | prepared | pod kept running, lines caught up, also from a rotated file; alert rule tested, but no alert reaches a person yet (`docs/observability.md`) | Vector 60 MiB, 171 in a burst (M), every node |
 | S36.7 WAF | probe gets 403 and a log line | partly | the free managed rules of Cloudflare are on (S36.9); own probe rule prepared; the line comes with S36.10 | 0 |
 | | sign-up and sign-in not blocked | partly | a set of addresses of visitors, sign-in and sign-up passes the own rule in a unit test, and the rule never reads a body; the run of the e2e suite needs the backend | 0 |
@@ -96,11 +96,11 @@ existing token gets a new right. The names of the rights are those of the dashbo
    passwords into a locked bucket. It keeps the content only of changes to RBAC, network
    policies, admission rules, Argo CD projects and namespaces; other changes have who, what and
    when. Reads by nodes and service accounts, leases, events and token reviews have no line.
-9. **S9.3: an own namespace `logs` with the Pod Security level `privileged`.** The architecture
+9. **S9.3: an own namespace `logs` with the Pod Security level `privileged`.** Approved by the owner on 2026-12-28. The architecture
    puts the logs into `observability`, which would then lose its level. The collector reads
    directories of the node, and every lower level refuses that. The pod runs as root without a
    capability and without a token for the API. The add-on `namespaces` can set the level since
-   pull request 903; PT014 needs a reviewed exception for `logs` only.
+   pull request 903; PT014 has a reviewed exception for `logs` only.
 10. **S9.3: no system logs for now.** The architecture names the logs of k3s and of the node. They
    are in journald, which needs a further directory of the node, and nothing has asked for them.
    The audit log covers who changed what.
