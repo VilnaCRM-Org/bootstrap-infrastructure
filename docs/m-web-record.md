@@ -16,7 +16,7 @@ These are the only steps that a person must do.
 | H4 | Name servers of `vilnacrm.com` and `vilnacrmtest.com` | Owner (Kravalg) | The registrar is outside the pipeline | Done. On 2026-12-23 both zones answer from Cloudflare with a DS record. The day of the move is to be recorded by the owner |
 | H5 | Approval of each apply | Owner (Kravalg) | An apply can order paid servers | Each run lists it, for example [run 50949019224](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/runs/50949019224) for prod |
 | H6 | Account of the mail relay | Maintainer | Account creation | Open. Nothing in M-WEB sends mail |
-| H7 | Two custodians and their keys | Custodians | Key custody | Open. The table in [cluster secrets](cluster-secrets.md) waits for names and dates |
+| H7 | The custodian and the key | Kravalg | Key custody | The owner alone ([decision of 2026-12-27](../specs/issue-307-k8s-native-platform/owner-decisions.md#one-custodian)). Open: the table in [cluster secrets](cluster-secrets.md) waits for the places of the copies and the dates |
 | H8 | Permissions of the organization GitHub App | Organization owner | Consent of an owner | The secrets `VILNACRM_APP_ID` and `VILNACRM_APP_PRIVATE_KEY` date from 2026-12-20 and 2026-12-22. The consent date is to be recorded by the owner |
 
 Without the state credentials nothing changes: `/pulumi ... up` and `Contabo State Backup`
@@ -118,7 +118,7 @@ twelve issues are open on 2026-12-23.
 | S26.4 | #626 | Envoy Gateway matrix | to be recorded by the owner | to be recorded by the owner |
 | S28.5 | #637 | E28 spike record | to be recorded by the owner | to be recorded by the owner |
 | S30.5 | #650 | Platform memory measurement | to be recorded by the owner | to be recorded by the owner |
-| S31.5 | #656 | E31 decision record | to be recorded by the owner | to be recorded by the owner |
+| S31.5 | #656 | E31 decision record | Barman ([decision](../specs/issue-307-k8s-native-platform/owner-decisions.md#backups-of-the-databases)) | Kravalg, 2026-12-27 |
 | S39.1 | #761 | Register of old ids and AWS sweep | to be recorded by the owner | to be recorded by the owner |
 | S39.5 | #765 | Mail relay and outbound port check, with the commands in [Mail relay](mail-relay.md#record) | to be recorded by the owner | to be recorded by the owner |
 

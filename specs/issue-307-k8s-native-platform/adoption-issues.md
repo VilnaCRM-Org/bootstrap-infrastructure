@@ -22,8 +22,7 @@ a date for it. The label is `enhancement`. Write the number into the table.
 | 7   | `core-service`          | not opened                                                            |
 | 8   | `notification-service`  | not opened. Only its owning session writes it, after S17.1 (#558)     |
 
-**Gate (T37.22.4) waits.** The gate script of S0.8 (#376) does not exist, so nothing lists a missing bundle yet. When it is built, the P2 gate reads the
-table above and names each repository without a recorded adoption.
+**Gate (T37.22.4).** `scripts/phase_gate.py phase P2` names each repository without a recorded adoption. The links stand in `phase-gates.json`.
 
 ## Comment for the tracker (#312)
 
@@ -66,7 +65,6 @@ Title: `Adopt the owner principles: verification on GitHub, shadow canary, exper
 > - [ ] Under the cookie `vilna_synthetic=qa-agent`: no analytics request, and Sentry events tagged `synthetic: qa-agent`. Contract and check:
 >   "The cookie for pages" in `docs/qa-hooks.md`
 > - [ ] The bucketing cookie `vilna_ab_bucket`
-> - [ ] Only if the owner keeps S37.14: A/B of whole versions, keyed on that cookie
 >
 > Speed, the expectation for every frontend:
 >
@@ -83,7 +81,6 @@ Title: `Adopt the owner principles: verification on GitHub, shadow canary, exper
 > Every point of the issue of `website`, which is copied here, and:
 >
 > - [ ] The visual suite is part of the declared suites
-> - [ ] Only if the owner keeps S37.14: A/B of whole versions, keyed on `vilna_ab_bucket`
 > - [ ] A/B by flag inside the app, through OpenFeature
 
 Copy the list of `website` into the issue, so that it can be ticked there.

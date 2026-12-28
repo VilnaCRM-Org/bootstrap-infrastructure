@@ -122,7 +122,7 @@ of a service.
 
 ## Secrets
 
-The pods wait for these. `kafka-admin` comes as a SealedSecret from `sealed.admin`, and
+The pods wait for these. `kafka-admin` comes as a SealedSecret from `sealed.admin`, `kafka-exporter` from `sealed.exporter`, and
 `kafka-tls` from [cert-manager](#how-the-certificate-gets-there). Every password has only
 letters and digits.
 
@@ -130,6 +130,7 @@ letters and digits.
 | --- | --- | --- |
 | `kafka-admin` | `password` | 24 to 128 characters. For the user `admin`, which only the Jobs use. At the first start of a new cluster it is an argument of `kafka-storage.sh`, so root on the node could see it then |
 | `kafka-tls` | `tls.crt`, `tls.key`, `ca.crt` | Subject exactly `CN=kafka`; valid for server and client; the names below |
+| `kafka-exporter` | `password` | 24 to 128 characters. For the user `kafka-exporter`, which only reads names, offsets and replicas. Only the exporter and the CronJob that [creates its user](#switch-the-metrics-on) read it, never a broker |
 | `kafka-user-<service>` | One key per user | The SealedSecret of the service chart, `kafka.sealedUsers.platform` |
 
 Names in the certificate, here for prod (test: `kafka-test`):
@@ -147,7 +148,8 @@ the egress class `kafka` then has the ConfigMap `kafka-ca` with the key `ca.crt`
 
 ### Renew them
 
-The brokers read both Secrets only when they start.
+The brokers read `kafka-tls` and `kafka-admin` only when they start. Argo CD never deletes the SealedSecrets
+`kafka-admin` and `kafka-exporter`, also when a value is emptied by mistake.
 
 - **Certificate:** after every renewal, restart the brokers one at a time
   (`kubectl rollout restart -n kafka statefulset/kafka`, in test `-n kafka-test`). Without it they use the old
@@ -157,6 +159,8 @@ The brokers read both Secrets only when they start.
   password. A person first sets the new one with `kafka-configs.sh --alter --entity-type users
   --entity-name admin --add-config-file <file>`, as `provision.sh` does for a service, and
   then changes the Secret.
+- **Password of `kafka-exporter`:** change `sealed.exporter`. The CronJob `kafka-exporter-user` sets it within 10 minutes.
+  Then restart the Deployment `kafka-exporter`, which reads it only at its start. An empty value changes nothing.
 - **Password of a service:** change both SealedSecrets in one release. The next sync sets it,
   and the pods of the service need a restart.
 
@@ -202,10 +206,10 @@ step 4. The alerts of step 6 are checked by hand. The databases go on
 | 2 | `platform/addons/sealed-secrets`: `enabled: true` ([Platform tree](platform-tree.md#switch-on-order)). **Done in test and prod** | The Application is Healthy |
 | 3 | `platform/addons/cert-manager`: `enabled: true`. **Done in test and prod**. The pinned v1.21.4 has the fix of CVE-2026-97054. It requests 168 MB in test and 268 MB in prod; its share in `scripts/platform_budget.py` is 270 MB | The Certificates `private-ca`, `kafka-tls` and `valkey-tls` are Ready |
 | 4 | `platform/tenancy/values.yaml`: the certificate of the CA (command 1) as `authorities.kafka.test` and `authorities.valkey.test`, and the recorded renders of the tenants | The namespaces of the services have `kafka-ca` and `valkey-ca` |
-| 5 | `platform/addons/kafka`: `sealed.admin` (command 2) and `enabled: true` | `kafka-0` is ready, after 10 minutes at the latest |
+| 5 | `platform/addons/kafka`: `sealed.admin` (command 2) and `enabled: true`. The [metrics](#switch-the-metrics-on) can come later | `kafka-0` is ready, after 10 minutes at the latest |
 | 6 | `messaging` of [observability](observability.md#kafka-and-valkey) with Kafka, and its rights in `platform/rbac/observability.yaml` | No alert fires |
 | 7 | The same as 5 and 6 for [Valkey](valkey.md#turn-it-on) | |
-| 8 | For each service: `kafka: true` in its tenant, then `uv run python scripts/platform_tenancy.py projects --write`, which writes its two projects and their kustomization. With `deploy.test: true` it gets the second Application | The Job `provision-<service>` ends with `changes:` |
+| 8 | For each service: `kafka: true` in its tenant, then `uv run python scripts/platform_tenancy.py projects --write`, which writes its two projects and their kustomization. With `deploy.test: true` it gets the second Application | The Job `provision-<service>` ends with `changes:`. Then the target of the metrics in [observability](observability.md#kafka-and-valkey), when the exporter is on: before the first topic its alert would fire |
 
 Each step also needs the new digest in `platform/versions.yaml` and changes the tests that say "is
 off". These are the `tests/` of the add-on, in steps 1 and 7 also
@@ -285,27 +289,56 @@ committed. Commands 2 to 4 show no password.
 
 ## Alerts
 
-The rules are in the add-on observability and need no exporter: they use the state of the
-pods. `MessagingUnavailable` fires when fewer pods are ready than a write needs,
+The rules are in the add-on observability. Three use the state of the pods: `MessagingUnavailable` fires when fewer pods are ready than a write needs,
 `MessagingPodNotReady` when one is missing for longer than a restart takes, and
 `MessagingPodRestarts` when one keeps restarting.
 
-**Not covered yet:** under-replicated partitions, consumer lag and the free space of the
-volumes. Kafka shows the first two only through JMX. Add an exporter before the first real data in prod.
+`KafkaUnderReplicatedPartitions` fires when a partition has too few replicas in sync for 10
+minutes. A broker can be ready and still not follow, so the pods alone do not show it. The
+Deployment `kafka-exporter` asks the brokers every 30 seconds as a user of its own. The CronJob
+`kafka-exporter-user` gives that user `Describe` on all topics and groups and nothing else, so
+it sees every name but no message.
+
+`/metrics` has no login; the NetworkPolicy admits only vmagent.
+
+**Not covered yet:** consumer lag, which is measured (`kafka_consumergroup_lag_sum`) but has no
+alert, because each group needs a limit of its own, and the free space of the volumes.
+
+### Switch the metrics on
+
+They are off in test and prod and must be on before the first real data in prod. **No broker restarts**, so this
+works while Kafka runs. Test first.
+
+1. The owner seals a new password, here for test. For prod: `kafka` instead of `kafka-test`, and `sealing-prod.crt`:
+
+   ```bash
+   (p=$(openssl rand -hex 24) || exit 1; printf %s "$p" | kubeseal --raw --scope strict --namespace kafka-test --name kafka-exporter --cert sealing-test.crt --from-file=/dev/stdin)
+   ```
+
+2. One pull request: the output as `sealed.exporter` and `exporter.enabled: true` in the values of the environment, and the target
+   of the metrics in [observability](observability.md#kafka-and-valkey) when the first topic exists.
+3. Every 10 minutes the CronJob `kafka-exporter-user` looks whether the user can log in and has its rights, and adds what is
+   missing. The log of its last run must end with `changes: 0`, that of the first with `changes: 3`. Until then the exporter keeps restarting and
+   the add-on is not Healthy; nothing else depends on it.
+
+**To take the access away**, for example after a leak: set `exporter.enabled: false` and wait for the sync, which removes the
+CronJob. Check with `kubectl get jobs` that none of its Jobs still runs. Then delete the password with
+`kafka-configs.sh --alter --entity-type users --entity-name kafka-exporter --delete-config SCRAM-SHA-512` and both rights with
+`kafka-acls.sh --remove`, as for a user of a service. The SealedSecret and its Secret stay on purpose; a person deletes them.
 
 ## Memory
 
 | | Requests | Limits |
 | --- | --- | --- |
-| Kafka and Valkey in prod, 3 nodes | 3.55 GiB | 4.94 GiB |
-| Kafka and Valkey in test, 1 node | 1.25 GiB | 1.75 GiB |
+| Kafka and Valkey in prod, 3 nodes | 3.58 GiB | 5.00 GiB |
+| Kafka and Valkey in test, 1 node | 1.28 GiB | 1.81 GiB |
 
 It fits. The plan for test and prod together is 21.4 GB in steady use: the 17.5 GB of the
 architecture, with 7.0 GB instead of 3.1 GB for the nodes themselves. Only those 7.0 GB were
 measured (2026-12); the rest are estimates, and they already contain Kafka and Valkey. A
 cautious estimate, with the whole limits of both add-ons **on top of** the plan:
 
-- prod: 21.4 + 5.3 GB, about 27 GB of 72 GB, or of 48 GB while one node is down;
+- prod: 21.4 + 5.4 GB, about 27 GB of 72 GB, or of 48 GB while one node is down;
 - test: 3.0 GB for the platform, 3.8 GB for data, services and extras, 2.35 GB for the node and
   1.9 GB for the limits, about 11 GB of 24 GB.
 

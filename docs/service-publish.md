@@ -533,8 +533,8 @@ every command from the root of that checkout unless it says otherwise.
 
 **Rules for the key.** The private key and its password go only to the GitHub
 environments `library-chart-publish` and `publish` and to the escrow copies held by
-the custodians (two custodians, each with one offline copy and the password through a
-separate channel: see the [custody record](cluster-secrets.md#custody-record)).
+the custodian (two offline copies in two places, and the password apart from both:
+see the [custody record](cluster-secrets.md#custody-record)).
 They never go into git, a chat, an e-mail, a ticket or an AI agent, and never into
 a command-line argument (arguments are visible in the process list and the shell
 history). Secrets are set from a file or from a prompt. Only the `.pub` file is
@@ -623,24 +623,24 @@ gh secret list --env library-chart-publish --repo VilnaCRM-Org/bootstrap-infrast
 gh secret list --repo VilnaCRM-Org/bootstrap-infrastructure | grep -c COSIGN   # must print 0
 ```
 
-### 5. Hand the escrow copies to the custodians
+### 5. Store the escrow copies
 
 Do this before step 8: the secrets cannot be read back from GitHub. Copy the
-encrypted key to one offline medium per custodian and give each custodian the
-password through a separate channel, as in the
+encrypted key to two offline media, keep them in two different places, and keep the
+password apart from both, as in the
 [custody record](cluster-secrets.md#custody-record). The `.key` file is encrypted;
 the password is the secret.
 
 ```bash
-cp "$KEYDIR/vilnacrm-publish.key" /path/to/custodian-a-medium/
-cp "$KEYDIR/vilnacrm-publish.key" /path/to/custodian-b-medium/
+cp "$KEYDIR/vilnacrm-publish.key" /path/to/medium-1/
+cp "$KEYDIR/vilnacrm-publish.key" /path/to/medium-2/
 ```
 
-Check: the three checksums are identical, and each custodian confirms the
-password works (`cosign public-key --key <their copy>` prints the same public key).
+Check: the three checksums are identical, and the password
+opens each copy (`cosign public-key --key <copy>` prints the same public key).
 
 ```bash
-sha256sum "$KEYDIR/vilnacrm-publish.key" /path/to/custodian-a-medium/vilnacrm-publish.key /path/to/custodian-b-medium/vilnacrm-publish.key
+sha256sum "$KEYDIR/vilnacrm-publish.key" /path/to/medium-1/vilnacrm-publish.key /path/to/medium-2/vilnacrm-publish.key
 ```
 
 ### 6. Open the PR with the public key

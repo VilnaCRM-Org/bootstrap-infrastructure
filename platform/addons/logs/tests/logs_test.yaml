@@ -65,7 +65,15 @@ tests:
       - equal: {path: "spec.template.spec.volumes[3].hostPath.path", value: /var/lib/vector-logs}
       - equal: {path: "spec.template.spec.containers[0].volumeMounts[1]", value: {name: pods, mountPath: /var/log/pods, readOnly: true}}
       - equal: {path: "spec.template.spec.containers[0].volumeMounts[2]", value: {name: audit, mountPath: /var/log/kubernetes/audit, readOnly: true}}
-      - lengthEqual: {path: "spec.template.spec.containers[0].env", count: 1}
+      - lengthEqual: {path: "spec.template.spec.containers[0].env", count: 2}
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: VECTOR_THREADS, value: "2"}}
+      - equal: {path: "spec.template.spec.containers[0].resources.limits.memory", value: 256Mi}
+  - it: the store does not use the memory of a thread for each CPU of the node
+    template: templates/store.yaml
+    documentSelector: {path: kind, value: StatefulSet}
+    asserts:
+      - equal: {path: "spec.template.spec.containers[0].env", value: [{name: GOMAXPROCS, value: "2"}, {name: GOMEMLIMIT, value: 140MiB}]}
+      - equal: {path: "spec.template.spec.containers[0].resources.limits.memory", value: 256Mi}
   # The namespace is privileged for the collector, so Pod Security stops none of these.
   - it: only the collector has directories of the node, and nothing has more rights over it
     templates: [templates/collector.yaml, templates/store.yaml, templates/gateway-proxy.yaml, templates/edge-blocks.yaml]

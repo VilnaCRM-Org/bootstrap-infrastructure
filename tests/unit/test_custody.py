@@ -1,4 +1,4 @@
-"""Tests for the copies of the two custodians (S1.14, S39.6 and S39.9)."""
+"""Tests for the copies of the custodians (S1.14, S39.6 and S39.9)."""
 
 from __future__ import annotations
 
@@ -92,17 +92,26 @@ class Tools:
 
 
 def test_the_committed_file_names_nobody_yet() -> None:
-    """Until the owner names two persons, every command that encrypts stops."""
-    with pytest.raises(custody.CustodyError, match="needs two custodians"):
+    """Until the owner writes a key, every command that encrypts stops."""
+    with pytest.raises(custody.CustodyError, match="names no custodian"):
         custody.custodians(ROOT / "pulumi/clusters/custodians.json")
 
 
-def test_two_different_persons_are_required(tmp_path: Path) -> None:
+def test_one_custodian_is_enough_and_nobody_counts_twice(tmp_path: Path) -> None:
     """One key twice, one name twice and a wrong key are refused."""
     path = tmp_path / "people.json"
-    for people in ((("a", ONE), ("b", ONE)), (("a", ONE), ("a", TWO)), (("a", ONE),)):
+    write_people(path, ("a", ONE))
+    (only,) = custody.custodians(path)
+    data = custody.sealed({"a": "b"}, [only])
+    assert custody.open_copy(data, ONE) == {"a": "b"}
+    with pytest.raises(custody.CustodyError, match="does not open"):
+        custody.open_copy(data, TWO)
+    for people, field in (
+        ((("a", ONE), ("b", ONE)), "recipient"),
+        ((("a", ONE), ("a", TWO)), "name"),
+    ):
         write_people(path, *people)
-        with pytest.raises(custody.CustodyError, match="needs two"):
+        with pytest.raises(custody.CustodyError, match=f"the same {field} twice"):
             custody.custodians(path)
     write_people(path, ("a", ONE), ("b", TWO))
     path.write_text(path.read_text("utf-8").replace("age1", "bad1"), "utf-8")

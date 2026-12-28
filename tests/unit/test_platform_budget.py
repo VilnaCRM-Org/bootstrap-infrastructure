@@ -61,16 +61,26 @@ def test_a_cronjob_counts_with_its_pods(more: Any, pods: int) -> None:
 
 
 @pytest.mark.skipif(shutil.which("helm") is None, reason="helm is not installed")
-@pytest.mark.parametrize("name", ["kafka", "valkey"])
-def test_the_stores_of_test_fit_their_share_when_they_go_on(name: str) -> None:
+@pytest.mark.parametrize(
+    ("name", "env", "more"),
+    [
+        ("kafka", "test", "enabled=true"),
+        ("valkey", "test", "enabled=true"),
+        ("kafka", "test", "exporter.enabled=true"),
+        ("kafka", "prod", "exporter.enabled=true"),
+    ],
+)
+def test_the_stores_fit_their_share_when_all_is_on(
+    name: str, env: str, more: str
+) -> None:
     """They are off, so the check of the committed values does not see them."""
     chart = ROOT / "platform/addons" / name
-    argv = ["helm", "template", name, str(chart), "--set", "enabled=true"]
-    argv += ["-f", str(chart / "values-test.yaml")]
+    argv = ["helm", "template", name, str(chart), "--set", f"enabled=true,{more}"]
+    argv += ["-f", str(chart / f"values-{env}.yaml")]
     text = subprocess.run(argv, capture_output=True, text=True, check=True)  # nosec
     docs = [doc for doc in yaml.safe_load_all(text.stdout) if doc]
     assert "CronJob" in [doc["kind"] for doc in docs]
-    demand = pb.addon_demand(name, docs, nodes=1)
+    demand = pb.addon_demand(name, docs, nodes=1 if env == "test" else 3)
     assert 0 < demand.memory <= pb.SHARES[name] * 1e6
 
 

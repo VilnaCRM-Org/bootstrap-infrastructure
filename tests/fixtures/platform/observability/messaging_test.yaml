@@ -1,4 +1,5 @@
-# vmalert-tool tests of platform/addons/observability/templates/messaging.yaml with
+# vmalert-tool tests of platform/addons/observability/templates/messaging.yaml and
+# kafka.yaml with
 # messaging-values.yaml: three brokers that need two, and a cache of two that needs one.
 rule_files:
   - rules.yaml
@@ -71,3 +72,44 @@ tests:
           - exp_labels: {severity: warning, namespace: valkey, workload: valkey}
             exp_annotations:
               summary: A pod of valkey/valkey restarted more than 3 times in an hour.
+
+  - name: partitions without all replicas are reported after 10 minutes and clear again (S29.7)
+    interval: 1m
+    input_series:
+      - series: kafka_topic_partitions{namespace="observability",job="kafka-exporter",topic="user.events.v1"}
+        values: 3x60
+      # A restart of 5 minutes, then a broker that stays away until minute 40.
+      - series: kafka_topic_partition_under_replicated_partition{namespace="observability",job="kafka-exporter",topic="user.events.v1",partition="0"}
+        values: 0x4 1x4 0x9 1x19 0x20
+      - series: kafka_topic_partition_under_replicated_partition{namespace="observability",job="kafka-exporter",topic="user.events.v1",partition="1"}
+        values: 0x4 1x4 0x9 1x19 0x20
+      # A service that writes the same name counts for nothing.
+      - series: kafka_topic_partition_under_replicated_partition{namespace="website",job="kafka-exporter",topic="x",partition="0"}
+        values: 1x60
+    alert_rule_test:
+      - {eval_time: 12m, groupname: kafka, alertname: KafkaUnderReplicatedPartitions, exp_alerts: []}
+      - {eval_time: 28m, groupname: kafka, alertname: KafkaUnderReplicatedPartitions, exp_alerts: []}
+      - eval_time: 35m
+        groupname: kafka
+        alertname: KafkaUnderReplicatedPartitions
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: 2 partitions of Kafka have too few replicas in sync for 10 minutes. One more loss may stop the writes.
+      - {eval_time: 45m, groupname: kafka, alertname: KafkaUnderReplicatedPartitions, exp_alerts: []}
+      - {eval_time: 45m, groupname: kafka, alertname: MetricsSourceMissing, exp_alerts: []}
+
+  - name: an exporter that names no topic is reported
+    interval: 1m
+    input_series:
+      - series: kafka_brokers{namespace="observability",job="kafka-exporter"}
+        values: 3x60
+    alert_rule_test:
+      - {eval_time: 10m, groupname: kafka, alertname: MetricsSourceMissing, exp_alerts: []}
+      - eval_time: 20m
+        groupname: kafka
+        alertname: MetricsSourceMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, job: kafka-exporter, namespace: observability}
+            exp_annotations:
+              summary: No topic of Kafka is measured, so nobody is told about missing replicas.

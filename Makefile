@@ -169,7 +169,7 @@ VECTOR_IMAGE = ghcr.io/vectordotdev/vector:0.63.0-distroless-static@sha256:44d58
 PLATFORM_LOGS = platform/addons/logs
 FLAG_EVENTS = charts/flag-events
 
-.PHONY: test-platform-logs test-flag-events
+.PHONY: test-platform-logs test-platform-logs-start test-flag-events
 .PHONY: test-platform-tree test-platform-tenancy test-platform-cluster
 test-platform-tree: ## Check the platform tree offline (PT001-PT014, PT017), size the database connections and run its unit tests at 100% coverage.
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_tree.py check
@@ -189,6 +189,13 @@ test-platform-logs: ## Run the pipeline and the alerts of the add-on logs in Vec
 	docker run --rm --network none -v "$(CURDIR)/$(PLATFORM_LOGS):/logs:ro" $(VMALERT_TOOL_IMAGE) \
 		unittest --files='/logs/tests/alerts*.yaml'
 
+test-platform-logs-start: ## Start the add-on logs on three made-up nodes full of old logs, with the memory limits of the chart: no kill and no lost line.
+	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_versions.py install-tools \
+		--pins platform/versions.yaml --dest $(PLATFORM_TENANCY_TOOLS) --only helm
+	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./tests/docker/logs/first_start.py \
+		--helm $(PLATFORM_TENANCY_TOOLS)/bin/helm --rendered $(OBSERVABILITY_RULES)/logs-first-start.json
+	python3 ./tests/docker/logs/first_start.py --rendered $(OBSERVABILITY_RULES)/logs-first-start.json
+
 test-flag-events: ## Run the pipeline and the alerts of the prepared chart flag-events in Vector and vmalert-tool, without a network.
 	docker run --rm --network none \
 		-v "$(CURDIR)/$(FLAG_EVENTS):/chart:ro" -v "$(CURDIR)/$(FLAG_EVENTS)/tests/login:/etc/kafka-login:ro" \
@@ -198,6 +205,7 @@ test-flag-events: ## Run the pipeline and the alerts of the prepared chart flag-
 
 test-platform-tenancy: ## Render and check the tenancy chart and catalog (TN001-TN017) with the pinned helm, on the repository and the fixture catalog, and the Argo CD render priority (PT013) and the Prometheus operator CRDs (PT016); unit-test every add-on chart that has a tests directory with helm-unittest, and the observability and flags rules with vmalert-tool; test the proxy of the uptime page in its image; check that every metric of the alerts and dashboards is collected and that the requests fit the memory budget; check the enabled edge render (ED001-ED012).
 	$(MAKE) test-platform-logs
+	$(MAKE) test-platform-logs-start
 	$(MAKE) test-flag-events
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_versions.py install-tools \
 		--pins platform/versions.yaml --dest $(PLATFORM_TENANCY_TOOLS) --only helm,helm-unittest

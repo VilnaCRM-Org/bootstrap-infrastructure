@@ -291,7 +291,7 @@ the plugin. k3s runs one CoreDNS pod. Give prod a second one before `cluster.ena
 
 ## Backups and point-in-time restore
 
-The Barman Cloud plugin archives every WAL segment, at least one per minute while something
+The Barman Cloud plugin (open source, and [the owner's choice](../specs/issue-307-k8s-native-platform/owner-decisions.md#backups-of-the-databases)) archives every WAL segment, at least one per minute while something
 is written, and takes a base backup every day at 01:15 UTC and right after the start. It
 needs no elevated right: it works in the namespace `databases` only.
 
@@ -492,8 +492,8 @@ commit. Take `sealing-test.crt` or `sealing-prod.crt` out of the escrow file as 
    (set -o pipefail; openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -in "$ESCROW_DIR/backup-sse-key-test.enc" | kubeseal --raw --scope strict --namespace databases --name backup-s3 --cert sealing-test.crt --from-file=/dev/stdin)
    ```
 
-   Both custodians get a copy of the file, for prod before any data moves there. For test the file of
-   the owner is enough to start. Use an own key for prod (`-prod`).
+   Keep two offline copies of the file in two places, for prod before any data moves there. For test
+   one copy is enough to start. Use an own key for prod (`-prod`).
 3. Make the two certificate pairs by which the operator and the plugin know each other. They
    are valid for 10 years and protect nothing outside the namespace:
 
