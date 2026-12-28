@@ -89,7 +89,7 @@ a canary, its load Job, and the two minutes in which two hourly Jobs overlap.
 | Load, 2 pods of the CronJob and 1 of the canary | 150m | 192Mi | 384Mi | 3 | 3 |
 | Finished Jobs that are kept | 0 | 0 | 0 | 0 | 2 |
 | Together | 200m | 320Mi | 640Mi | 5 | 5 |
-| Quota | 500m | 512Mi | 1Gi | 10 | 10 |
+| Quota | 500m | 512Mi | 1Gi | 10 | 20 |
 
 The five pods request 320Mi of ephemeral storage and have limits of 1280Mi, of 1Gi and 2Gi. A
 service with other values must do this sum again: two pods of the website may become four pods with
@@ -119,13 +119,31 @@ unchanged; S4.9 rechecks them against the node budget.
 | `configmaps` | `count/configmaps` | 20 | 40 |
 | `secrets` | `count/secrets` | 20 | 40 |
 | `services` | `count/services` | 10 | 10 |
-| `jobs` | `count/jobs.batch` | 10 | 20 |
+| `jobs` | `count/jobs.batch` | 20 | 20 |
 | `defaultEphemeral` | LimitRange default request | 64Mi | 64Mi |
 | `defaultEphemeralLimit` | LimitRange default limit | 256Mi | 256Mi |
 | `maxEphemeral` | LimitRange maximum | 1Gi | 2Gi |
 
 The LimitRange default fills `limits.ephemeral-storage` for containers that set
 none, so the quota can track it.
+
+#### Jobs in a namespace
+
+`count/jobs.batch` also counts finished Jobs, which use no CPU and no memory. When a hook Job
+has [a new name with each release](vilna-service-chart.md#names-of-the-hook-jobs), the Jobs of
+failed releases stay beside each other until their `ttlSecondsAfterFinished` is over. The
+fullest namespace is `user-service-test`. Its chart has its own hook Jobs, and once they get new
+names too, it needs:
+
+| | Jobs, at most |
+| --- | --- |
+| The reaper CronJob: 1 that runs, 1 that succeeded and 3 that failed | 5 |
+| Each failed release that is kept for an hour: the migration, the registration of the OAuth client and three gate Jobs | 5 |
+| The next release | 5 |
+
+With 10, one release that fails in its last gate is enough to refuse a Job of the next one, and
+then the reaper cannot start either. With 20, two failed releases in one hour leave room for
+exactly the third.
 
 ## Scheduling priority (S38.5)
 

@@ -273,7 +273,7 @@ routeRegister:
       memory: 128Mi
 # Topics, users and ACLs in Kafka (S7.6, docs/kafka.md). A second Application installs the
 # same chart in the namespace `kafka` or `kafka-test`, and only there the library renders
-# the Job `provision-<name>`. Nothing else of the service is rendered there.
+# the Job `provision-<name>-<hash>`. Nothing else of the service is rendered there.
 kafka:
   enabled: false
   # The image of the add-on platform/addons/kafka: the policy vilna-kafka-tenant admits

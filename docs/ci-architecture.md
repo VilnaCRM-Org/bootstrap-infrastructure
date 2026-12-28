@@ -272,7 +272,7 @@ on the same head SHA. To get the full run, mark the PR ready for review.
 
 `nightly-clusters.yml` ("Nightly Clusters") runs at 00:50 UTC (04:50 in Tbilisi) on
 `main` (issue #951): the Argo CD e2e, the client bundle and the install, all on
-`kind`, and the four scenarios of the [local cluster](local-cluster.md) on k3d. Its `Nightly gate` job lets a scheduled run go on only when `main`
+`kind`, and the five scenarios of the [local cluster](local-cluster.md) on k3d. Its `Nightly gate` job lets a scheduled run go on only when `main`
 changed since the last green scheduled run of this workflow; a failed API call lets
 it go on. A run by hand (`gh workflow run nightly-clusters.yml`) always goes on, and
 is limited to the [dispatch allowlist](dispatch-guards.md). These faults are
