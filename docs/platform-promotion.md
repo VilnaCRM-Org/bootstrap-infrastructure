@@ -2,7 +2,7 @@
 
 **Off.** Argo CD of test and Argo CD of prod both follow `main` of this repository. A merged
 change of `platform/` reaches both at once. This page describes another model (S4.6, S8.10,
-FR-28), which the owner can choose. Nothing calls `scripts/platform_promotion.py` today.
+FR-28), which the owner did not choose for now. Nothing calls `scripts/platform_promotion.py` today.
 
 ## The model
 
@@ -47,7 +47,7 @@ python scripts/platform_promotion.py render
 
 ## Before it can be switched on
 
-1. The owner decides. **Recommended: not now.** With two services and one maintainer, a second
+1. The owner agrees. **Decided on 2026-12-27: not now.** With two services and one maintainer, a second
    branch means a second step for each security fix of the platform. Look again before the first
    service with data runs in prod.
 2. `deploy/prod` exists, and rulesets let only the release App move it, always forward, as in the services.

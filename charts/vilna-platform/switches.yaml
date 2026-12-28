@@ -94,8 +94,20 @@ switches:
   network-policy: {default: always on, choices: {}}
   cloud-credentials: {default: none, choices: {}}
   autoscaler: {default: none, choices: {}}
-  backup-s3: {default: none, choices: {}, pending: "S2.5 and S2.6 (databases)"}
-  messaging: {default: none, choices: {}, pending: "S7.10 (Kafka is not in the bundle)"}
+  # Only the databases write backups. They stay out: their operator needs a ClusterRole that
+  # changes webhooks, and their backup sidecar contains Barman, which is under the GPL.
+  backup-s3: {default: none, choices: {}, pending: "S2.5 and S2.6 (the owner decides on the databases)"}
+  messaging:
+    default: "off"
+    choices:
+      kafka:
+        component: kafka
+        # The passwords of the services arrive in `kafka` as SealedSecrets.
+        with:
+          sealed-secrets:
+            sealed-secrets: {additionalNamespaces: [cert-manager, observability, kafka]}
+        # One broker. Three need `replicas: 3` and three nodes.
+        values: {replicas: 1}
   flags-retriever:
     default: configmap
     choices:
