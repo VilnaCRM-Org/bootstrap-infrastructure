@@ -3,7 +3,7 @@ name: Backup Copy
 # Issue 696 (S36.14). Copies the etcd snapshots of prod into the locked bucket
 # `backups-copy-locked`, and fails when a snapshot is older than an hour and has no
 # copy. k3s writes them at 0, 6, 12 and 18 o'clock UTC, so the job runs twice after
-# each. The databases are copied in the cluster (charts/backup-copy), because their
+# each. The databases are copied in the cluster (add-on backup-copy), because their
 # objects need a key that GitHub does not have. Runbook: docs/backup-copy.md.
 #
 # Off until the repository variable BACKUP_COPY_ENABLED is `true`. The environment

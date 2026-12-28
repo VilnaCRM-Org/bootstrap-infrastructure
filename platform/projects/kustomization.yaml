@@ -32,6 +32,9 @@ resources:
   - addon-uptime-page.yaml
   - addon-logs.yaml
   - addon-cluster-view.yaml
+  - addon-backup-copy.yaml
+  - addon-cluster-dns.yaml
+  - addon-restore-drill.yaml
   - platform-tenancy.yaml
   - api-gateway.yaml
   - api-gateway-test.yaml

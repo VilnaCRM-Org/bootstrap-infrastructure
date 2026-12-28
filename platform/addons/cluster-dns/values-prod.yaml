@@ -1,0 +1,2 @@
+# Two of the three servers have a CoreDNS pod.
+enabled: true

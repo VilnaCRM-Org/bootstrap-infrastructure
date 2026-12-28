@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import inspect
 import sys
 from datetime import timedelta
 from pathlib import Path
@@ -15,10 +16,15 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "scripts"), str(ROOT / "tests/unit")]
 
 import backup_copy as bc  # noqa: E402
+import contabo_preapply_guard as guard  # noqa: E402
 import r2_objects as r2  # noqa: E402
 from r2_fakes import ACCOUNT, START, FakeR2  # noqa: E402
 
+ADDON = ROOT / "platform/addons/backup-copy"
+ETCD_COPY, PG_COPY = bc.LOCKED["backups-etcd"], bc.LOCKED["backups-pg"]
 SSE = base64.b64encode(b"k" * 32).decode()
+BUCKETS = (*bc.LOCKED, ETCD_COPY, PG_COPY, "scratch-restore")
+LOCK = ["lock", "--bucket", "backups-etcd"]
 WORKFLOW = ROOT / ".github/workflows/backup-copy.yml"
 
 
@@ -26,8 +32,8 @@ WORKFLOW = ROOT / ".github/workflows/backup-copy.yml"
 def fixture_fake(monkeypatch: pytest.MonkeyPatch) -> FakeR2:
     """Give the script fake buckets, a fixed time and every key pair."""
     fake = FakeR2()
-    fake.buckets = {name: {} for name in (*bc.SOURCES, bc.LOCKED, "scratch-restore")}
-    fake.locked = {bc.LOCKED}
+    fake.buckets = {name: {} for name in BUCKETS}
+    fake.locked = {ETCD_COPY, PG_COPY}
     monkeypatch.setattr(r2, "default_opener", lambda: fake)
     monkeypatch.setattr(r2, "utc_now", lambda: fake.now)
     monkeypatch.setenv("R2_ACCOUNT_ID", ACCOUNT)
@@ -46,12 +52,12 @@ def test_the_copy_keeps_every_version(
     copy = ["copy", "--bucket", "backups-etcd"]
     assert bc.main(copy) == 0
     assert "1 objects of backups-etcd without a copy" in capsys.readouterr().out
-    assert fake.buckets[bc.LOCKED] == {}
+    assert fake.buckets[ETCD_COPY] == {}
     assert bc.main([*copy, "--go"]) == bc.main([*copy, "--go"]) == 0
-    assert len(fake.buckets[bc.LOCKED]) == 1
+    assert len(fake.buckets[ETCD_COPY]) == 1
     fake.put("backups-etcd", "main/a", b"two")
     assert bc.main([*copy, "--go"]) == 0
-    names = sorted(fake.buckets[bc.LOCKED])
+    names = sorted(fake.buckets[ETCD_COPY])
     assert len(names) == 2
     assert all(name.startswith("backups-etcd/main/a@") for name in names)
 
@@ -72,7 +78,7 @@ def test_one_bad_object_does_not_stop_the_others(
     fake.body = lambda: SimpleNamespace(read=broken_read, close=lambda: None)  # type: ignore[assignment,return-value]
     assert bc.main(["copy", "--bucket", "backups-etcd", "--go"]) == 1
     assert "error: main/a: GET on backups-etcd" in capsys.readouterr().err
-    assert len(fake.buckets[bc.LOCKED]) == 1
+    assert len(fake.buckets[ETCD_COPY]) == 1
 
 
 def test_the_check_fails_after_an_hour(
@@ -110,9 +116,9 @@ def test_restore_writes_the_state_of_a_time(
 ) -> None:
     """Only the locked copy is used, with the first names and our key."""
     monkeypatch.setenv("BACKUP_SSE_KEY", SSE)
-    fake.put(bc.LOCKED, "backups-pg/pg/backup.info@1", b"old", START)
-    fake.put(bc.LOCKED, "backups-pg/pg/backup.info@2", b"new", START + timedelta(1))
-    fake.put(bc.LOCKED, "backups-pg/no-version", b"x", START)
+    fake.put(PG_COPY, "backups-pg/pg/backup.info@1", b"old", START)
+    fake.put(PG_COPY, "backups-pg/pg/backup.info@2", b"new", START + timedelta(1))
+    fake.put(PG_COPY, "backups-pg/no-version", b"x", START)
     command = ["restore", "--bucket", "backups-pg", "--to-bucket", "scratch-restore"]
     command += ["--before", "2026-12-25T12:00:00Z"]
     assert bc.main(command) == 0
@@ -142,14 +148,14 @@ def test_restore_needs_a_copy_and_a_time_with_a_zone(
 
 def test_fetch_writes_a_new_private_folder(fake: FakeR2, tmp_path: Path) -> None:
     """The copy outside Cloudflare; a name cannot lead out of the folder."""
-    fake.put(bc.LOCKED, "backups-etcd/main/a@1", b"a")
+    fake.put(ETCD_COPY, "backups-etcd/main/a@1", b"a")
     command = ["fetch", "--bucket", "backups-etcd", "--go", "--to"]
     assert bc.main([*command, str(tmp_path / "out")]) == 0
     assert (tmp_path / "out/main/a").read_bytes() == b"a"
     assert (tmp_path / "out").stat().st_mode & 0o777 == 0o700
     for name in ("../a", "/a"):
-        fake.buckets[bc.LOCKED] = {}
-        fake.put(bc.LOCKED, f"backups-etcd/{name}@1", b"a")
+        fake.buckets[ETCD_COPY] = {}
+        fake.put(ETCD_COPY, f"backups-etcd/{name}@1", b"a")
         assert bc.main([*command, str(tmp_path / "bad")]) == 1
     assert not (tmp_path / "bad").exists()
 
@@ -158,14 +164,14 @@ def test_the_lock_is_proved_by_a_refused_delete(
     fake: FakeR2, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """S36.13: a delete that works is a failure of the drill."""
-    assert bc.main(["lock"]) == 0
+    assert bc.main(LOCK) == 0
     assert "would prove" in capsys.readouterr().out
-    assert fake.buckets[bc.LOCKED] == {}
-    assert bc.main(["lock", "--go"]) == 0
+    assert fake.buckets[ETCD_COPY] == {}
+    assert bc.main([*LOCK, "--go"]) == 0
     assert "refused, as it must be" in capsys.readouterr().out
     fake.locked = set()
     fake.now += timedelta(seconds=1)
-    assert bc.main(["lock", "--go"]) == 1
+    assert bc.main([*LOCK, "--go"]) == 1
     assert "has no lock" in capsys.readouterr().err
     # An error that is not a refusal proves nothing.
     for number, answer in enumerate((503, TimeoutError()), start=2):
@@ -173,8 +179,8 @@ def test_the_lock_is_proved_by_a_refused_delete(
         fake.fail = lambda method, bucket, key, a=answer: (  # type: ignore[misc]
             a if method == "DELETE" else None
         )
-        fake.locked = {bc.LOCKED}
-        assert bc.main(["lock", "--go"]) == 1
+        fake.locked = {ETCD_COPY}
+        assert bc.main([*LOCK, "--go"]) == 1
         assert "proved" not in capsys.readouterr().out
 
 
@@ -206,17 +212,129 @@ def test_a_too_large_object_is_refused_before_its_download(
     fake.put("backups-pg", "wal", b"one")
     assert bc.main(["copy", "--bucket", "backups-pg", "--go"]) == 1
     assert "multipart upload" in capsys.readouterr().err
-    assert len(fake.buckets[bc.LOCKED]) == 1
+    assert len(fake.buckets[PG_COPY]) == 1
     assert not any(r.full_url.endswith("backups-pg/base") for r in fake.requests)
 
 
-def test_the_chart_holds_the_scripts_and_no_reader_of_etcd() -> None:
-    """The three files are links, so the cluster runs what the tests run."""
-    chart = ROOT / "charts/backup-copy"
+DONE = b"begin_wal=1\nstatus=DONE\n"
+PRUNE = ["copy", "--bucket", "backups-pg", "--prune", "--go"]
+
+
+def _base(fake: FakeR2, day: str, *names: str, info: bytes = DONE) -> None:
+    """Put the files of one base backup into the bucket of the databases."""
+    for name in names or ("backup.info", "data.tar"):
+        fake.put("backups-pg", f"pg-19/base/{day}/{name}", info, fake.now)
+
+
+def test_prune_deletes_only_what_is_old_and_gone(
+    fake: FakeR2, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A copy goes 35 days after it was made, and only when its object is gone."""
+    fake.put("backups-pg", "gone", b"1")
+    fake.put("backups-pg", "stays", b"2")
+    fake.now = START + timedelta(days=1)
+    _base(fake, "1")
+    assert bc.main(PRUNE) == 0
+    del fake.buckets["backups-pg"]["gone"]
+    fake.now += bc.KEEP
+    _base(fake, "2")
+    assert bc.main(PRUNE) == 0
+    assert len(fake.buckets[PG_COPY]) == 6
+    fake.now += timedelta(seconds=1)
+    assert bc.main(PRUNE[:-1]) == 0
+    assert "1 old copies of backups-pg, 0 not deleted" in capsys.readouterr().out
+    assert len(fake.buckets[PG_COPY]) == 6
+    # The lock of the bucket has the last word.
+    assert bc.main(PRUNE) == 1
+    assert "error: backups-pg/gone@" in capsys.readouterr().err
+    fake.locked = set()
+    assert bc.main([*PRUNE[:3], "--go"]) == 0
+    assert len(fake.buckets[PG_COPY]) == 6
+    assert bc.main(PRUNE) == 0
+    assert len(fake.buckets[PG_COPY]) == 5
+    assert not any("/gone@" in name for name in fake.buckets[PG_COPY])
+
+
+@pytest.mark.parametrize("names", [(), ("backup.info",), ("data.tar",)])
+def test_no_copy_goes_while_the_base_backups_stand_still(
+    fake: FakeR2, capsys: pytest.CaptureFixture[str], names: tuple[str, ...]
+) -> None:
+    """Only the WAL files go on, so the old copy of the base is the last one."""
+    fake.locked = set()
+    _base(fake, "1")
+    assert bc.main(PRUNE) == 0
+    fake.buckets["backups-pg"].clear()
+    fake.now = START + timedelta(days=40)
+    fake.put("backups-pg", "pg-19/wals/1", b"9")
+    if names:
+        _base(fake, "2", *names)
+    else:
+        # Complete, and one second too old.
+        fake.now -= bc.BASE_AGE
+        _base(fake, "2")
+        fake.now += bc.BASE_AGE
+    assert bc.main(PRUNE) == 1
+    assert "no new base backup, so no copy may go" in capsys.readouterr().err
+    kept = [name for name in fake.buckets[PG_COPY] if "/base/1/" in name]
+    assert len(kept) == 2
+
+
+def test_a_failed_base_backup_does_not_count(
+    fake: FakeR2, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Barman also writes ``backup.info`` when it starts and when it fails."""
+    _base(fake, "1", info=b"status=FAILED\nerror=status=DONE\n")
+    assert bc.main(PRUNE) == 1
+    assert "no new base backup" in capsys.readouterr().err
+
+
+def test_nothing_is_pruned_after_a_failed_copy_or_from_an_empty_source(
+    fake: FakeR2,
+) -> None:
+    """Whoever empties the bucket of the backups must not empty the copy with it."""
+    fake.put(PG_COPY, "backups-pg/old@1", b"1")
+    fake.locked = set()
+    fake.now = START + timedelta(days=99)
+    assert bc.main(PRUNE) == 1
+    _base(fake, "1")
+    fake.fail = lambda method, bucket, key: 500 if key.endswith("data.tar") else None
+    assert bc.main(PRUNE) == 1
+    assert "backups-pg/old@1" in fake.buckets[PG_COPY]
+
+
+def test_the_locked_buckets_exist_and_the_databases_have_their_own() -> None:
+    """The pod that copies the databases must not read the snapshots of etcd."""
+    assert PG_COPY != ETCD_COPY
+    locks = guard.R2_BUCKET_LOCKS
+    for name in (ETCD_COPY, PG_COPY):
+        assert name in guard.R2_MAIN_BUCKETS
+        assert locks[name]["maxAgeSeconds"] < bc.KEEP.total_seconds()
+
+
+def test_the_addon_holds_the_scripts_and_no_reader_of_etcd() -> None:
+    """The cluster runs what the tests run; a pinned chart may hold no links.
+
+    Its pod gets finished key pairs, so the exchange of a Cloudflare token stays out.
+    """
+    exchange = inspect.getsource(r2.pair_of_token) + "\n\n"
+    call = """    token = environ.get("CLOUDFLARE_API_TOKEN")
+    if token and not any(pair):
+        pair = r2.pair_of_token(account, token)
+"""
+    cut = {
+        "backup_copy.py": (call,),
+        "r2_objects.py": (exchange, "import json\n", f'API = "{r2.API}"\n'),
+    }
     for name in ("backup_copy.py", "r2_objects.py", "_sigv4.py"):
-        assert (chart / "files" / name).resolve() == ROOT / "scripts" / name
-    values = yaml.safe_load((chart / "values.yaml").read_text("utf-8"))["backupCopy"]
-    assert values["enabled"] is False
+        script = (ROOT / "scripts" / name).read_text("utf-8")
+        for part in cut.get(name, ()):
+            assert script.count(part) == 1
+            script = script.replace(part, "")
+        copied = (ADDON / "files" / name).read_text("utf-8")
+        assert copied == script, f"copy {name} again"
+    chart = (ADDON / "templates/backup-copy.yaml").read_text("utf-8")
+    assert "CLOUDFLARE_API_TOKEN" not in chart
+    values = yaml.safe_load((ADDON / "values.yaml").read_text("utf-8"))["backupCopy"]
     assert set(values["buckets"]) == {"backups-pg"}
 
 

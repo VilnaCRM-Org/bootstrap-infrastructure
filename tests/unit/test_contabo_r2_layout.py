@@ -20,6 +20,7 @@ def test_a1_main_layout(stack: str) -> None:
         "backups-pg",
         "log-archive",
         "backups-copy-locked",
+        "backups-pg-locked",
         "pulumi-state-backup",
         "key-escrow",
     ]

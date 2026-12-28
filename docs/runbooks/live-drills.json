@@ -26,7 +26,7 @@
         "S39.6"
       ],
       "where": "R2",
-      "needs": "an R2 token with Object Read & Write for the bucket `backups-copy-locked` only; its key pair in `COPY_ACCESS_KEY_ID` and `COPY_SECRET_ACCESS_KEY`, and `R2_ACCOUNT_ID`",
+      "needs": "an R2 token with Object Read & Write for one locked bucket only, `backups-copy-locked` (etcd) or `backups-pg-locked` (databases); its key pair in `COPY_ACCESS_KEY_ID` and `COPY_SECRET_ACCESS_KEY`, and `R2_ACCOUNT_ID`",
       "downtime": "none",
       "back": "nothing to undo: one empty object stays until its lock ends after 30 days",
       "stop": [
@@ -34,12 +34,12 @@
       ],
       "steps": [
         {
-          "do": "See what it would do.",
-          "run": "uv run python scripts/backup_copy.py lock"
+          "do": "See what it would do. `{bucket}` is the bucket of the backups, `backups-etcd` or `backups-pg`. The script takes its locked bucket.",
+          "run": "uv run python scripts/backup_copy.py lock --bucket {bucket}"
         },
         {
           "do": "Write one empty object, then try to overwrite and to delete it. Both must be refused, and the reason must name the lock and not a missing right of the token.",
-          "run": "uv run python scripts/backup_copy.py lock --go"
+          "run": "uv run python scripts/backup_copy.py lock --bucket {bucket} --go"
         },
         {
           "do": "Revoke the token in the Cloudflare dashboard, unless the backup copy uses it."

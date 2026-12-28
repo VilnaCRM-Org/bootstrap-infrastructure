@@ -1,0 +1,89 @@
+{{- if .Values.enabled }}
+{{- $names := list }}
+{{- range $kind, $entry := .Values.restoreDrill.drills }}{{ $names = append $names (printf "pg-drill-%s" $kind) }}{{ end }}
+{{- $postgres := include "restore-drill.image" .Values.cluster.image }}
+{{- $major := regexFind "^[0-9]+" .Values.cluster.image.tag }}
+{{- $spec := (include "restore-drill.cluster" (dict "root" $ "kind" "any" "image" $postgres "major" $major) | fromYaml).spec }}
+# RBAC cannot limit what a new Cluster says, and a Cluster can mount any Secret of its
+# namespace. So the account of the drill may create only the scratch cluster of the
+# ConfigMap `restore-drill`, plus what the operator fills in. An unknown field is refused:
+# after an upgrade of the operator the drill then fails, and the list needs the new default.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: vilna-restore-drill
+  labels:
+    {{- include "restore-drill.labels" . | nindent 4 }}
+  annotations:
+    {{- toYaml .Values.policyAnnotations | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [postgresql.cnpg.io]
+        apiVersions: ["*"]
+        operations: [CREATE, UPDATE]
+        resources: [clusters]
+  matchConditions:
+    - name: the-account-of-the-drill
+      expression: request.userInfo.username == 'system:serviceaccount:{{ .Values.namespace }}:restore-drill'
+  validations:
+    - message: the drill may create only its own scratch clusters, without annotations
+      expression: >-
+        object.metadata.name in {{ toJson $names }} && !has(object.metadata.annotations)
+    - message: the scratch cluster has a field that the drill does not use
+      expression: >-
+        object.spec.all(key, key in ["affinity", "bootstrap", "enablePDB", "enableSuperuserAccess",
+        "externalClusters", "failoverDelay", "imageName", "immediateShutdownTimeout", "instances",
+        "logLevel", "maxSyncReplicas", "minSyncReplicas", "monitoring", "postgresGID", "postgresUID",
+        "postgresql", "primaryUpdateMethod", "primaryUpdateStrategy", "priorityClassName", "probes",
+        "replicationSlots", "resources", "smartShutdownTimeout", "startDelay", "stopDelay", "storage",
+        "switchoverDelay"]) &&
+        object.spec.affinity.all(key, key == "podAntiAffinityType") &&
+        object.spec.monitoring.all(key, key in ["customQueriesConfigMap", "disableDefaultQueries",
+        "enablePodMonitor"]) &&
+        object.spec.postgresql.all(key, key in ["parameters", "pg_hba", "syncReplicaElectionConstraint"])
+    - message: the scratch cluster must be the one of the ConfigMap restore-drill
+      expression: >-
+        object.spec.instances == 1 && !object.spec.enableSuperuserAccess &&
+        object.spec.imageName == {{ toJson $spec.imageName }} &&
+        object.spec.postgresql.pg_hba == {{ toJson $spec.postgresql.pg_hba }} &&
+        object.spec.priorityClassName == {{ toJson $spec.priorityClassName }} &&
+        object.spec.resources == {{ toJson $spec.resources }} &&
+        {{- range $name, $value := $spec.postgresql.parameters }}
+        object.spec.postgresql.parameters[{{ toJson $name }}] == {{ toJson $value }} &&
+        {{- end }}
+        object.spec.postgresql.parameters.all(key, key in {{ toJson (keys $spec.postgresql.parameters | sortAlpha) }} ||
+        key in ["archive_mode", "archive_timeout", "dynamic_shared_memory_type", "full_page_writes",
+        "log_destination", "log_directory", "log_filename", "log_rotation_age", "log_rotation_size",
+        "log_truncate_on_rotation", "logging_collector", "max_parallel_workers",
+        "max_replication_slots", "max_worker_processes", "shared_memory_type",
+        "shared_preload_libraries", "ssl_max_protocol_version", "ssl_min_protocol_version",
+        "wal_keep_size", "wal_level", "wal_log_hints", "wal_receiver_timeout", "wal_sender_timeout"]) &&
+        object.spec.storage.storageClass == {{ toJson $spec.storage.storageClass }} &&
+        object.spec.storage.size == {{ toJson $spec.storage.size }} &&
+        object.spec.storage.all(key, key in ["resizeInUseVolumes", "size", "storageClass"])
+    - message: the scratch cluster may only read the backups of pg
+      expression: >-
+        object.spec.bootstrap.all(key, key == "recovery") &&
+        object.spec.bootstrap.recovery.all(key, key in ["database", "owner", "recoveryTarget", "source"]) &&
+        object.spec.externalClusters.size() == 1 &&
+        object.spec.externalClusters[0].all(key, key in ["name", "plugin"]) &&
+        object.spec.externalClusters[0].plugin.name == "barman-cloud.cloudnative-pg.io" &&
+        (!has(object.spec.externalClusters[0].plugin.isWALArchiver) ||
+        !object.spec.externalClusters[0].plugin.isWALArchiver) &&
+        object.spec.externalClusters[0].plugin.parameters ==
+        {{ toJson (index $spec.externalClusters 0).plugin.parameters }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: vilna-restore-drill
+  labels:
+    {{- include "restore-drill.labels" . | nindent 4 }}
+  annotations:
+    {{- toYaml .Values.policyAnnotations | nindent 4 }}
+spec:
+  policyName: vilna-restore-drill
+  validationActions: [Deny]
+{{- end }}
