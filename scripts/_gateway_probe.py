@@ -109,7 +109,7 @@ def results(opener: Opener, host: str, login: str = "") -> list[tuple[str, str |
         text, answered = _ask(opener, host, check, login)
         found.append((check.name, text))
         if not answered:
-            # One time limit for each check in a row would hold up the checks of the other hosts.
+            # A time limit for every check would hold up the other hosts.
             break
     return found
 
