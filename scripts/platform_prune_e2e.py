@@ -32,7 +32,7 @@ import platform_tree as pt
 APP = "prune-drill"
 FOLDER = "drill"
 ENV = "prod"
-# No environment has the cluster `pg` yet, so its values are those of the chart tests.
+# The values of the chart tests, because the drill cannot unseal the ones of prod.
 DATABASES = "databases"
 DATABASES_ON = (
     "platform/addons/databases/tests/on.yaml",

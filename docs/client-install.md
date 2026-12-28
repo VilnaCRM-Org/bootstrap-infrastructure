@@ -177,25 +177,27 @@ Do this before you install the component `kafka`, that is after `flags` in the o
 
 For three brokers set `kafka.replicas: 3` before the first start. You need three nodes.
 
-A service brings its own part: a Job `provision-<service>` creates its topics and its user in Kafka.
+A service brings its own part: a Job `provision-<service>-<hash>` creates its topics and its user in Kafka.
 It exists only in a second release of the service chart, `<service>-kafka` in the namespace `kafka` with the
 same values; the release in the namespace of the service does not contain it.
 **It accepts only the services, users and topics that the bundle lists**: the ConfigMap `kafka-grants` shows
 them. For any other name the Job stops before it changes anything. No value adds one, and the next update
 overwrites a change of the ConfigMap. So ask us for a bundle with your service in it before you install it.
 The Job changes nothing in Kafka when nothing is new. Its password is the
-Secret `kafka-user-<service>` in the namespace `kafka`. Argo CD runs the Job before each release. **Helm
-runs it only once**, because the Job itself does not change when a topic does. So delete it before each
-`helm upgrade` of that second release:
+Secret `kafka-user-<service>` in the namespace `kafka`. Argo CD runs the Job in each release. **Helm
+runs it again only when its name is new or the Job is gone.** The name changes with the values and the version
+of the service chart, but not with the grants of the bundle, and before library chart 0.14.0 it never changes
+(`provision-<service>`). So delete the Job before each `helm upgrade` of that second release. Its label finds it
+under every name:
 
 ```bash
-kubectl -n kafka delete job provision-<service> --ignore-not-found
+kubectl -n kafka delete job -l app.kubernetes.io/name=<service>
 ```
 
 Then wait until the new one has ended:
 
 ```bash
-kubectl -n kafka wait --for=condition=Complete --timeout=300s job/provision-<service>
+kubectl -n kafka wait --for=condition=Complete --timeout=300s job -l app.kubernetes.io/name=<service>
 ```
 
 The Job can succeed while the service still cannot reach Kafka, because NetworkPolicy lets in only marked
@@ -310,8 +312,8 @@ kubectl -n <namespace> get secret <name> -o jsonpath='{.metadata.resourceVersion
   never reaches the service. Then, with Helm:
 
   1. Update the release `<service>-kafka` and wait for the Secret `kafka-user-<service>` in `kafka`.
-  2. Delete the Job `provision-<service>`, update the same release once more and wait for the new Job. Only
-     this Job surely reads the new password and sets it in Kafka.
+  2. Delete the Job of the service, update the same release once more and wait for the new Job, with the
+     commands of [Kafka](#kafka). Only this Job surely reads the new password and sets it in Kafka.
   3. Update the release of the service, wait for the Secret `kafka-user-<service>` in its namespace and
      restart its pods.
 

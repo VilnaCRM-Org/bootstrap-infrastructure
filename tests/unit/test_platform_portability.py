@@ -24,7 +24,7 @@ def result(code: int = 0, out: str = "", err: str = "") -> SimpleNamespace:
 JOB = """
 apiVersion: batch/v1
 kind: Job
-metadata: {name: provision-user-service, namespace: kafka}
+metadata: {name: provision-user-service-0a1b2c3d4e, namespace: kafka}
 ---
 apiVersion: bitnami.com/v1alpha1
 kind: SealedSecret
@@ -200,7 +200,10 @@ def test_a_second_provision_changes_nothing(
     world = World()
     pp.provisions(cluster(world), ROOT)
     assert "made 7 changes, its second run none" in capsys.readouterr().out
-    assert len([call for call in world.calls if "delete" in call]) == 2
+    # The library chart gives the Job its name, with a hash.
+    job = "job/provision-user-service-0a1b2c3d4e"
+    for verb in ("delete", "wait", "logs"):
+        assert len([call for call in world.calls if {verb, job} <= {*call}]) == 2
 
 
 @pytest.mark.parametrize(

@@ -410,7 +410,9 @@ def _provision_objects(cluster: Cluster, root: Path) -> list[dict[str, Any]]:
 def provisions(cluster: Cluster, root: Path) -> None:
     """Raise unless ``kafka-provision`` works and its second run changes nothing."""
     objects = _provision_objects(cluster, root)
-    job = f"job/provision-{PRODUCER}"
+    # Its name ends in a hash of the declaration, so both runs have the same one.
+    (name,) = [doc["metadata"]["name"] for doc in objects if doc["kind"] == "Job"]
+    job = f"job/{name}"
     space = (cluster.kubectl, "-n", BROKER)
     counts = []
     for _ in range(2):
