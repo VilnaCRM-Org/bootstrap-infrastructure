@@ -5,12 +5,13 @@ failed Job fails the sync, so the release report never calls that release health
 cannot go to prod.
 
 A chart that does not use `vilna-service.all` includes `vilna-service.gatewaycheck` itself,
-after `vilna-service.validate`.
+after `vilna-service.validate`. Without that its `enabled` does nothing.
 */}}
 {{- define "vilna-service.gatewaycheck" -}}
 {{- $v := .v -}}
 {{- $check := $v.gatewayCheck -}}
-{{- if $check.enabled -}}
+{{- /* The second release of a chart, in the namespace of Kafka, has only the topics. */ -}}
+{{- if and $check.enabled (not (include "vilna-service.inkafka" .)) -}}
 {{- $part := merge (dict "name" (printf "%s-gateway-check" $v.name) "part" "gateway-check" "egress" (dict "classes" (list "gateway-check" "mail"))) . -}}
 {{- $script := (index .root.Subcharts "vilna-service").Files.Get "files/gateway-check.js" -}}
 {{- $spec := include "vilna-service.gatewaycheckspec" (merge (dict "script" $script) $part) -}}
@@ -47,7 +48,7 @@ metadata:
 {{- $check := $v.gatewayCheck -}}
 {{- $image := $v.syntheticLoad.image -}}
 spec:
-  # One attempt: a check that passes on the second try hides a flaky release.
+  # One attempt in each sync. Argo CD tries a failed sync again, up to 5 times.
   backoffLimit: 0
   activeDeadlineSeconds: 600
   ttlSecondsAfterFinished: 86400

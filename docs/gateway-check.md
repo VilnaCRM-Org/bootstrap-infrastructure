@@ -10,22 +10,32 @@ The script is `charts/vilna-service/files/gateway-check.js`, in the [library cha
 so both services run the same one. It talks to the gateway inside the cluster, with the name of the API in the `Host` header, so it
 needs no public name.
 
+A new user has no role in the gateway, and there is no basic role at the launch (owner decision of 2026-12-29). So the gateway passes on
+only the calls that user-service judges alone: the anonymous ones, among them GraphQL, and `POST /api/signout` and `POST` and `DELETE`
+`/api/users/{id}/avatar`. Every other REST route answers 403, and the check expects that. **When signed-in users get a role later, change
+the step `REST route without a role` in the same release.**
+
 ## Steps
 
 | Step | Must be |
 | --- | --- |
 | `health without a login`, `version without a login` | 204 and 200 |
 | `sign-up`, `confirmation mail`, `confirmation`, `sign-in` | Two new accounts with the token from the [mail catcher](backend-launch.md#the-mail-catcher): 201, a mail within 60 seconds, 200, 200 with a token |
-| `own account` | 200 with the own id, within 60 seconds. This needs the role for signed-in users |
-| `other account` | 403 of user-service, not of the gateway |
-| `no login on a closed route` | 401 |
+| `own account`, `other account` | The same question over `POST /api/graphql`, as the CRM asks it: the own id, and 403 of user-service for the other account |
+| `photo of the own account`, `photo of the other account` | `DELETE /api/users/{id}/avatar` 204 for the own one; `DELETE` and `POST` 403 of user-service for the other. The check never stores a photo |
+| `REST route without a role` | `GET /api/users/{id}` for the own account: 403 of the gateway |
+| `sign-out`, `old token after the sign-out` | `POST /api/signout` 204; after it the same token gets 401 over GraphQL and for the photo |
+| `no login on a closed route`, `no login on a route without a role` | 401 |
 | `path outside the list`, `method outside the list` | 404 for `/healthz`, which user-service would answer with 200, and 404 or 405 for `DELETE /version.json` |
-| `injection in a sign-in`, `injection in a path`, `path traversal` | 400, 401, 403, 404 or 422 within 10 seconds, without a token or a text of the database |
+| `injection in a sign-in`, `injection in a path`, `path traversal`, `injection in GraphQL` | 400, 401, 403, 404 or 422, and over GraphQL no account; within 10 seconds, without a token or a text of the database |
 | `preflight of the app`, `preflight of a foreign origin` | Accepted for the origin of the app; 403 without `Access-Control-Allow-Origin` for another |
 | `request limit` | Sign-ins with a wrong password from one address: first 401, at last 429 |
 | `request limit spares others` | At the same moment another address gets 401 and not 429, and `/api/health` 204 |
-| `accounts removed` | Both accounts are deleted, also after a failed step. An account that was never confirmed goes with the reaper of user-service |
+| `accounts removed` | Both accounts are deleted over GraphQL, also after a failed step. When that fails, the step fails |
 
+- **Accounts that stay:** at most two for each attempt, and only when the removal fails or the pod is killed. An account that was never
+  confirmed goes with the reaper of user-service. A confirmed one stays in test; it has no role and nobody knows its password. To find
+  such accounts, look for `gateway-check-` below `example.test` in the database of test.
 - **What it prints:** only the names of the steps and, for a failed one, a status or a fixed word. The log of k6 is off, because its
   warnings hold whole addresses. The accounts have random names below `example.test`, which cannot receive mail.
 - **Client addresses:** each run takes new addresses from the range for documentation, `2001:db8::/32`, and sends them as
@@ -40,7 +50,8 @@ needs no public name.
 
 In this order, each step with a pull request and the approval of its repository:
 
-1. user-service registers its routes in the gateway of test, and signed-in users get their basic role. Before that, `own account` fails.
+1. user-service registers its routes in the gateway of test, with the three calls above open to users without a role. Before that, the steps
+   for the photo and the sign-out fail.
 2. In `platform/tenancy/tenants/`, add `gateway-check` to `egress` of user-service, and `gateway-check` and `mail` to `egress` of
    api-gateway.
 3. Each service chart moves to library chart 0.15.0 and sets this in `values-test.yaml` only:
@@ -53,10 +64,14 @@ In this order, each step with a pull request and the approval of its repository:
        origin: https://app.vilnacrmtest.com
    ```
 
-   A chart that does not use `vilna-service.all`, as the one of user-service, also includes `vilna-service.gatewaycheck` in a template.
+   Neither chart uses `vilna-service.all`, so each also includes `vilna-service.gatewaycheck` in a template, for the gateway with the
+   values of `iam-gateway`. **Without the include, `enabled: true` does nothing,** so look at the rendered Job in the pull request.
 
-To switch it off, set `enabled: false`. A failed release is repaired as [any other](service-release.md): the Job stays for a day, and its
-log names the step.
+To switch it off, set `enabled: false`. A failed release is repaired as [any other](service-release.md). The last failed Job stays for a day,
+and its log names the step.
+
+**A failed check runs again.** Argo CD tries a failed sync up to five more times, and one attempt that passes makes the release `healthy`.
+So a fault that comes and goes can get through, as with every other Job after a sync. Each attempt replaces the Job and the log of the one before.
 
 **Both releases depend on both services.** While the gateway or user-service is broken in test, no release of the other one gets
 through. A release that repairs one of them works, because the check runs after it.
@@ -68,7 +83,7 @@ The conditions are in [Must Coraza be on](../specs/issue-356-api-gateway-launch/
 | Condition | Proven by | Not proven here |
 | --- | --- | --- |
 | 1. The WAF of Cloudflare is active on the zone of prod | Nothing here. The check never leaves the cluster | `make edge-tls-probe HOST=vilnacrm.com WAF=1`, from outside |
-| 2. A path outside the list is refused, and an injection probe is refused | `path outside the list`, `method outside the list`, `injection in a sign-in`, `injection in a path`, `path traversal` | - |
+| 2. A path outside the list is refused, and an injection probe is refused | `path outside the list`, `method outside the list`, `injection in a sign-in`, `injection in a path`, `path traversal`, `injection in GraphQL` | - |
 | 3a. A member saw the own address in the log of the gateway | Nothing here. The check sends made-up addresses | [Prove the client address](edge.md#prove-the-client-address-of-the-gateway), by a member with a login |
 | 3b. One address reached its limit | `request limit`, `request limit spares others`, for the limit of user-service | The limit of the gateway itself |
 | 3c. The way back was tried: the route is taken away and the host answers 404 | Nothing here. The check never changes the gateway | By hand in test |

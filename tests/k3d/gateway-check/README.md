@@ -15,28 +15,31 @@ What stands for the real thing:
 
 - The routes are the reviewed file of the gateway, `deploy/routes/test/user-service.json`. `prove.py` writes them as an administrator, because
   user-service does not register them yet.
-- `prove.py` gives each new user a role for user-service, because the basic role for signed-in users does not exist yet.
+- `prove.py` opens `POST /api/signout` and `POST` and `DELETE /api/users/{id}/avatar` to users without a role, as the owner decided. The
+  released route file did not have that yet.
 - Both services trust the addresses of Docker instead of those of the pods.
 
-## Result on 2026-12-28
+## Result on 2026-12-29
 
 | Case | What is wrong in it | Result |
 | --- | --- | --- |
 | `good` | Nothing | Every step passes, no account is left |
-| `no-role` | New users get no role | `own account`, `other account` and `accounts removed` fail. The gateway also refuses to delete, so the two accounts stay |
+| `role-for-all` | The three calls need a role, as in the released route file | Both steps for the photo, `sign-out` and `old token after the sign-out` fail |
+| `open-rest` | `GET /api/users/{id}` is open at the gateway | `REST route without a role` fails |
 | `open-path` | `/healthz` is on the list | `path outside the list` fails with 200 |
 | `wide-cors` | A foreign origin is allowed | `preflight of a foreign origin` fails |
 | `no-limit` | user-service allows 1,000 sign-ins in a minute | `request limit` fails |
 | `lost-address` | user-service does not believe the gateway, so all clients share one address | `request limit spares others` fails |
 
-In every case `prove.py` also looked for tokens, mail addresses, client addresses and ids of accounts in the output. There were none.
+In every case no account was left. `prove.py` looked for tokens, mail addresses, client addresses and ids of accounts in the output. There were none.
 
-**In a cluster,** on the same day and by hand: k3s v1.34.13 with the rendered tenancy of both services, the class `gateway-check` in their
-`egress`, and the admission policies of test in the mode `Deny`. The Services of the gateway and of the mail catcher led to the stack above.
+**In a cluster,** on 2026-12-28 and by hand, with the steps before the change for users without a role: k3s v1.34.13 with the rendered
+tenancy of both services, the class `gateway-check` in their `egress`, and the admission policies of test in the mode `Deny`. The Services
+of the gateway and of the mail catcher led to the stack above.
 
 | Job | Result |
 | --- | --- |
-| In `user-service-test` and in `api-gateway-test` | Admitted, every step passes, about 60 seconds |
+| In `user-service-test` and in `api-gateway-test` | Admitted, every step of that version passes, about 60 seconds |
 | Without the class in the tenant, as the tenants are today | Fails after 67 seconds: `health without a login (0)` |
 | Without the rule `ingress-gateway-check` of the gateway | Fails after 68 seconds in the same way |
 

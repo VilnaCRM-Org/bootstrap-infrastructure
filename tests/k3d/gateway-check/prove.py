@@ -15,13 +15,10 @@ import os
 import re
 import subprocess  # nosec B404
 import sys
-import threading
 import time
 import urllib.error
 import urllib.request
 import uuid
-from collections.abc import Iterator
-from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -36,6 +33,12 @@ ADMIN = "00000000-0000-4000-8000-000000000001"
 ORIGIN = "https://app.vilnacrmtest.com"
 FOREIGN = "https://foreign.example"
 SERVICE = "user-service"
+# The gateway asks no role for these; user-service checks token, session and owner.
+WITHOUT_ROLE = {
+    ("POST", "/api/signout"),
+    ("POST", "/api/users/{id}/avatar"),
+    ("DELETE", "/api/users/{id}/avatar"),
+}
 # The case, and how user-service starts in it.
 SETTINGS = {
     "no-limit": {"SIGNIN_IP_RATE_LIMIT_MAX_REQUESTS": "1000"},
@@ -47,7 +50,14 @@ PRIVATE = re.compile(r"eyJ|@example|2001:db8|token=|[0-9a-f]{8}-[0-9a-f]{4}-")
 # The case, and the steps that fail in it. No name: every step passes.
 CASES: dict[str, tuple[str, ...]] = {
     "good": (),
-    "no-role": ("own account", "other account", "accounts removed"),
+    # The routes before the owner opened three calls to users without a role.
+    "role-for-all": (
+        "photo of the own account",
+        "photo of the other account",
+        "sign-out",
+        "old token after the sign-out",
+    ),
+    "open-rest": ("REST route without a role",),
     "open-path": ("path outside the list",),
     "wide-cors": ("preflight of a foreign origin",),
     "no-limit": ("request limit",),
@@ -199,7 +209,7 @@ class Stack:
 
 
 class Policy:
-    """What an administrator and the route registration do in the real cluster."""
+    """What the route registration does in the real cluster."""
 
     def __init__(self, stack: Stack) -> None:
         self.stack = stack
@@ -230,10 +240,6 @@ class Policy:
             "POST", "/api/openapi-specs", {"service": SERVICE, "document": document}
         )
         stack.control("POST", f"/api/openapi-specs/{made['id']}/permissions", {})
-        role, etag = stack.control("POST", "/api/roles", {"name": "signed-in"})
-        self.role = role["id"]
-        keys = {"keys": [f"rest:{SERVICE}:*"]}
-        stack.control("PUT", f"/api/roles/{self.role}/permissions", keys, etag)
 
     def write(self, routes: list[dict[str, Any]]) -> None:
         """Replace the routes of the host."""
@@ -241,31 +247,6 @@ class Policy:
         _, etag = self.stack.control("GET", path)
         self.stack.control("PUT", path, {"routes": routes}, etag)
         time.sleep(3)
-
-    @contextmanager
-    def roles(self) -> Iterator[None]:
-        """Give each new user the role for signed-in users, as the platform will."""
-        stop = threading.Event()
-        known: set[str] = set()
-
-        def assign() -> None:
-            while not stop.wait(0.5):
-                for user in set(self.stack.query("select id from users")) - known:
-                    known.add(user)
-                    grant = {
-                        "subject": {"kind": "user", "id": user},
-                        "roleId": self.role,
-                        "scope": {"kind": "global"},
-                    }
-                    self.stack.control("POST", "/api/user-roles", grant)
-
-        worker = threading.Thread(target=assign, daemon=True)
-        worker.start()
-        try:
-            yield
-        finally:
-            stop.set()
-            worker.join()
 
 
 def check(host: str) -> tuple[int, str]:
@@ -301,10 +282,9 @@ def judge(case: str, code: int, output: str, left: list[str]) -> bool:
     expected = CASES[case]
     right = tuple(failed) == expected and (code == 0) == (not expected)
     clean = not PRIVATE.search(output)
-    kept = "accounts removed" in expected or not left
     print(f"== {case}: exit code {code}, {len(left)} accounts left")
     print(output.strip())
-    good = right and clean and kept
+    good = right and clean and not left
     print(f"== {case}: {'as expected' if good else 'NOT AS EXPECTED'}")
     return good
 
@@ -315,6 +295,12 @@ def prove(stack: Stack, cases: list[str]) -> bool:
     results = []
     for case in cases:
         routes = json.loads(json.dumps(policy.routes))
+        for route in routes:
+            operations = {(m, route["pathPattern"]) for m in route["methods"]}
+            if case != "role-for-all" and operations <= WITHOUT_ROLE:
+                route["anonymous"] = True
+            if case == "open-rest" and ("GET", "/api/users/{id}") in operations:
+                route["anonymous"] = True
         if case == "open-path":
             health = next(r for r in routes if r["pathPattern"] == "/api/health")
             routes.append({**health, "pathPattern": "/healthz"})
@@ -324,11 +310,7 @@ def prove(stack: Stack, cases: list[str]) -> bool:
         policy.write(routes)
         stack.restart(SETTINGS.get(case, {}))
         stack.query("delete from users")
-        if case == "no-role":
-            code, output = check(policy.host)
-        else:
-            with policy.roles():
-                code, output = check(policy.host)
+        code, output = check(policy.host)
         left = stack.query("select id from users")
         results.append(judge(case, code, output, left))
     return all(results)

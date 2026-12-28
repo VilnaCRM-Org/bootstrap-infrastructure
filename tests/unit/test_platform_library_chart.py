@@ -1621,6 +1621,33 @@ def test_priority_class_renders_or_is_rejected_by_real_helm(
         assert "at '/priorityClassName'" in out.stderr
 
 
+@pytest.mark.skipif(shutil.which("helm") is None, reason="helm is not installed")
+@pytest.mark.parametrize(
+    ("namespace", "kinds"),
+    [("user-service-test", ["ConfigMap", "Job"]), ("kafka-test", [])],
+)
+def test_the_gateway_check_alone_stays_out_of_the_namespace_of_kafka(
+    tmp_path: Path, namespace: str, kinds: list[str]
+) -> None:
+    consumer = tmp_path / "consumer"
+    shutil.copytree(ROOT / "tests/charts/vilna-service-consumer", consumer)
+    shutil.copytree(LIBRARY, consumer / "charts/vilna-service")
+    # As a chart that does not use vilna-service.all.
+    context = 'dict "root" . "v" (index .Values "vilna-service")'
+    call = f'{{{{ include "vilna-service.gatewaycheck" ({context}) }}}}\n'
+    (consumer / "templates/all.yaml").write_text(call, encoding="utf-8")
+    check = {"enabled": True, "host": "api.example", "origin": "https://app.example"}
+    values = consumer / "values/valid/minimal.yaml"
+    argv = [str(shutil.which("helm")), "template", "x", str(consumer), "-n", namespace]
+    argv += ["-f", str(values)]
+    argv += ["--set-json", f"vilna-service.gatewayCheck={json.dumps(check)}"]
+    out = subprocess.run(  # nosec B603
+        argv, capture_output=True, text=True, check=True
+    )
+    rendered = [doc["kind"] for doc in yaml.safe_load_all(out.stdout) if doc]
+    assert sorted(rendered) == kinds
+
+
 LATEST_DEPLOYMENT = (
     "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: x\n"
     "spec:\n  template:\n    spec:\n      containers:\n"

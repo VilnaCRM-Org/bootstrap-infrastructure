@@ -68,6 +68,24 @@ function member(answer, name) {
   }
 }
 
+// The app reads and deletes accounts over GraphQL, because the gateway asks no role there.
+function graphql(query, variables, account, address) {
+  return send('POST', '/api/graphql', { query, variables }, (account && account.login) || {}, address);
+}
+
+function iri(id) {
+  return `/api/users/${id}`;
+}
+
+function readAccount(id, account) {
+  return graphql('query($id: ID!) { user(id: $id) { id } }', { id: iri(id) }, account);
+}
+
+// GraphQL answers 200 and has the status of a refusal in the error.
+function refusal(answer) {
+  return answer.status === 200 ? member(answer, 'errors.0.extensions.status') : answer.status;
+}
+
 // The refusals of the gateway have a type below /problems/, those of user-service have not.
 function byGateway(answer) {
   return String(member(answer, 'type') || '').startsWith('/problems/');
@@ -171,25 +189,67 @@ function publicRoutes() {
   return true;
 }
 
+// A new user has no role. So the gateway passes on only the calls that user-service judges
+// alone: GraphQL, the photo and the sign-out.
 function accounts(first, second) {
   if (!open(first) || !open(second)) {
     return;
   }
-  // The role of a new user can come a moment after the account.
-  let own = send('GET', `/api/users/${first.id}`, null, first.login);
-  until(() => {
-    own = own.status === 200 ? own : send('GET', `/api/users/${first.id}`, null, first.login);
-    return own.status === 200;
+  const own = readAccount(first.id, first);
+  judge('own account', member(own, 'data.user.id') === iri(first.id), refusal(own) || own.status);
+  const other = readAccount(second.id, first);
+  judge('other account', refusal(other) === 403 && !byGateway(other), refusal(other) || other.status);
+
+  const photo = send('DELETE', `${iri(first.id)}/avatar`, null, first.login);
+  judge('photo of the own account', photo.status === 204, photo.status);
+  const foreign = [
+    send('DELETE', `${iri(second.id)}/avatar`, null, first.login),
+    upload(`${iri(second.id)}/avatar`, first.login),
+  ];
+  judge(
+    'photo of the other account',
+    foreign.every((answer) => answer.status === 403 && !byGateway(answer)),
+    foreign.map((answer) => (byGateway(answer) ? 'by the gateway' : answer.status)).join(', '),
+  );
+  const rest = send('GET', iri(first.id), null, first.login);
+  judge('REST route without a role', rest.status === 403 && byGateway(rest), rest.status);
+  signOut(second);
+}
+
+// Never stores a photo: it goes only to an account that must refuse it.
+function upload(path, login) {
+  return http.post(`${gateway}${path}`, { avatar: http.file('no photo', 'photo.png', 'image/png') }, {
+    headers: { Host: host, Accept: 'application/json', 'CF-Connecting-IP': mainAddress, ...login },
+    redirects: 0,
+    timeout: '15s',
   });
-  judge('own account', own.status === 200 && member(own, 'id') === first.id, own.status);
-  const other = send('GET', `/api/users/${second.id}`, null, first.login);
-  // 404 would hide the account as well, but only 403 shows that the rule of the owner decided.
-  judge('other account', other.status === 403 && !byGateway(other), byGateway(other) ? 'by the gateway' : other.status);
+}
+
+function signOut(account) {
+  const done = send('POST', '/api/signout', {}, account.login);
+  judge('sign-out', done.status === 204, done.status);
+  const after = [
+    refusal(readAccount(account.id, account)),
+    send('DELETE', `${iri(account.id)}/avatar`, null, account.login).status,
+  ];
+  judge('old token after the sign-out', after.every((status) => status === 401), after.join(', '));
+  if (done.status === 204) {
+    // The removal signs in again.
+    account.login = undefined;
+  }
 }
 
 function closedPaths(account) {
-  const anonymous = send('GET', `/api/users/${account.id || 'x'}`, null);
+  const anonymous = send('GET', iri(account.id || 'x'), null);
   judge('no login on a closed route', anonymous.status === 401, anonymous.status);
+  // The gateway passes these on without a login, so user-service must refuse them.
+  const photo = send('DELETE', `${iri(account.id || 'x')}/avatar`, null);
+  const out = send('POST', '/api/signout', {});
+  judge(
+    'no login on a route without a role',
+    photo.status === 401 && out.status === 401,
+    `${photo.status}, ${out.status}`,
+  );
   // user-service answers 200 here, so a 404 comes from the gateway.
   const outside = send('GET', '/healthz', null);
   judge('path outside the list', outside.status === 404, outside.status);
@@ -197,8 +257,12 @@ function closedPaths(account) {
   judge('method outside the list', [404, 405].includes(method.status), method.status);
 }
 
+function leaks(answer) {
+  return /access_token|syntax error|sqlstate|postgres|root:/i.test(String(answer.body));
+}
+
 function refusedProbe(step, answer) {
-  const leak = /access_token|syntax error|sqlstate|postgres|root:/i.test(String(answer.body));
+  const leak = leaks(answer);
   const slow = answer.timings.duration > 10000;
   const refused = [400, 401, 403, 404, 422].includes(answer.status);
   judge(step, refused && !leak && !slow, leak ? 'leak' : slow ? 'slow' : answer.status);
@@ -208,9 +272,14 @@ function injections(account) {
   const login = account.login || {};
   const always = `' OR '1'='1' --`;
   refusedProbe('injection in a sign-in', send('POST', '/api/signin', { email: always, password: always }));
-  const slow = encodeURIComponent(`x' OR pg_sleep(20) IS NULL --`);
-  refusedProbe('injection in a path', send('GET', `/api/users/${slow}`, null, login));
-  refusedProbe('path traversal', send('GET', '/api/users/..%2f..%2fhealthz', null, login));
+  // These paths reach user-service, because the gateway asks no role for the photo.
+  const slow = `x' OR pg_sleep(20) IS NULL --`;
+  const path = `${iri(encodeURIComponent(slow))}/avatar`;
+  refusedProbe('injection in a path', send('DELETE', path, null, login));
+  refusedProbe('path traversal', send('DELETE', '/api/users/..%2f..%2fhealthz/avatar', null, login));
+  const query = readAccount(slow, account);
+  const harmless = query.status === 200 && !member(query, 'data.user') && query.timings.duration < 10000;
+  judge('injection in GraphQL', harmless && !leaks(query), query.status);
 }
 
 function preflights() {
@@ -238,9 +307,11 @@ function preflights() {
 function limit() {
   const crowded = newAddress();
   const answers = [];
-  while (answers.length < limitRequests && answers[answers.length - 1] !== 429) {
+  // Any answer but the expected 401 ends the loop, so that a hanging sign-in leaves time to
+  // remove the accounts.
+  do {
     answers.push(signIn(newAccount(), crowded).status);
-  }
+  } while (answers.length < limitRequests && answers[answers.length - 1] === 401);
   const last = answers[answers.length - 1];
   judge('request limit', answers[0] === 401 && last === 429, last === 429 ? answers[0] : last);
   const other = signIn(newAccount(), newAddress());
@@ -262,7 +333,13 @@ function remove(account) {
       return false;
     }
   }
-  return patient(() => send('DELETE', `/api/users/${account.id}`, null, account.login)).status === 204;
+  const mutation = 'mutation($id: ID!) { deleteUser(input: { id: $id }) { user { id } } }';
+  const answer = patient(() => graphql(mutation, { id: iri(account.id) }, account));
+  if (answer.status === 200 && !member(answer, 'errors') && member(answer, 'data.deleteUser')) {
+    return true;
+  }
+  // The answer to a removal can get lost; then the sign-in shows that the account is gone.
+  return signIn(account).status === 401;
 }
 
 export default function run() {
