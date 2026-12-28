@@ -51,7 +51,7 @@ The others name the digests and texts they need in their hand-over.
 | H1 | bootstrap: before the public host | Package 8 with the Slack receiver off, the checks from outside, and the login of `api` in test. Publishes nothing | The stack `rehearsal` is applied: `zt-app-api` exists |
 | 7 | bootstrap: package 7, a pull request of its own | The locked copy, a tried restore and the second CoreDNS pod | All Applications of prod are Healthy, and a restore was tried |
 | 8 | bootstrap: the receiver on, two small pull requests for each cluster | The sealed Slack address, then `receiver: slack` ([steps](../../docs/observability.md#slack)) | A test alert of prod arrived in Slack |
-| 8a | bootstrap: the exporters of Kafka and Valkey | That of Kafka is built in pull request 961, off. Nobody has built that of Valkey yet | Both are Healthy in prod, or the owner opens the name without them |
+| 8a | bootstrap: the exporters of Kafka and Valkey | Both are built and off, and wait for the sealed passwords ([Kafka](../../docs/kafka.md#switch-the-metrics-on), [Valkey](../../docs/valkey.md#switch-the-metrics-on)) | Both are Healthy in prod, or the owner opens the name without them |
 | H2 | bootstrap: `api` in test, behind the login | One host in the stack `rehearsal`. The gateway runs in test | The site probe is good, and conditions 1 to 3 of [Coraza](coraza.md#conditions) are met |
 | H3 | bootstrap: `api` in prod | One host in the stack `main`. After G, 7, 8, 8a and H2, after an administrator signed in in test over the reviewed list only, and after a baseline of the gateway (p95 and error ratio, with date and digest) is recorded | The client address is proven at once, and the site probe is good: **public** |
 

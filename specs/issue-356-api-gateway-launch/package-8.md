@@ -28,7 +28,7 @@ alertmanager:
     channel: "#platform-events"
 ```
 
-**`docs/backend-launch.md`**, "The host api", a last step: "Run the [checks of the gateway](cloudflare-access.md#api-gateway). They
+**`docs/backend-launch.md`**, "The host api", a last step: "Run the [checks of the gateway](../../docs/cloudflare-access.md#api-gateway). They
 need `/api/health` as an anonymous route and `/api/users` as a route with a login."
 
 The exception in `scripts/platform_tree.py` widens a check. The owner approved it on 2026-12-28.
