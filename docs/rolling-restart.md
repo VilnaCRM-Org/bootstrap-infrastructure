@@ -26,6 +26,8 @@ Know before the first run:
 - A Rollout restarts through its field `restartAt`, a Deployment through `kubectl rollout restart`.
   **The path for a Rollout has not run on a cluster yet**, only the one for a Deployment. Argo Rollouts
   replaces pods in its own way there, so read the first result with care.
+  It works for the gateway only: the other controllers of Argo Rollouts may not evict a pod
+  ([why](platform-tree.md)), so for them it needs that right first, in a review of its own.
 - The load goes through the edge, so limits of Cloudflare can answer with 429. They count as errors.
 - The person needs the right to create a namespace and to change the workload.
 

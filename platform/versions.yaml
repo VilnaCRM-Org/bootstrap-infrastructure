@@ -192,7 +192,7 @@ addons:
       path: platform/addons/namespaces
       upstream: false
       version: 0.1.0
-      digest: sha256:939a9ba290917d3585c33f2b3c24a7130b41d80deaa0f70709c58774029bcb52
+      digest: sha256:7659e88844e109dc29dc562756ddda0c909536ad2cd964af94c691eba29a174d
     # Own chart without images; released is the date of the pinned Kubernetes
     # 1.34.13, the only upstream it depends on.
     released: 2026-10-28
@@ -235,7 +235,7 @@ addons:
       path: platform/addons/cert-manager
       # renovate: datasource=helm registryUrl=https://charts.jetstack.io depName=cert-manager addon=cert-manager
       version: v1.21.4
-      digest: sha256:ac0769cd9aeaf2f6cfa6ba4b9692eff1f7eb6520f3e257ee9025b05fd6acf6a1
+      digest: sha256:9c1a430d2505ccf7aaed973a518586976259529688ecc7bd4f668d0f5c82d7f9
     released: 2026-12-17
     adopted: 2026-12-27
     images:
@@ -307,7 +307,7 @@ addons:
       path: platform/addons/databases
       # renovate: datasource=helm registryUrl=https://cloudnative-pg.github.io/charts depName=cloudnative-pg addon=databases
       version: 0.30.0
-      digest: sha256:4e94b7fdd0256e1ac7d217cbf1023716d3ab2b9ee0d9ff75f7374a8fcd0631e7
+      digest: sha256:4453efcd9419b4febdf038195c507b20d209fb8ef3e281d9099f5ba92748caff
     # CloudNativePG 1.31.0, the youngest part.
     released: 2026-12-10
     adopted: 2026-12-24
@@ -334,6 +334,11 @@ addons:
         # renovate: datasource=docker depName=ghcr.io/cloudnative-pg/plugin-barman-cloud-sidecar addon=databases
         tag: v0.16.0
         digest: sha256:c669259e20ed1e11fad821f735c396c19d929985aa05b9544b13ecc8b5a386d0
+      # The Job that copies the certificate, as in kafka and valkey.
+      - name: docker.io/library/python
+        # renovate: datasource=docker depName=docker.io/library/python addon=databases
+        tag: 3.14.10-alpine3.24
+        digest: sha256:5862d971d1f0ae26b258cefa4e893556b1d3aba81bd2ff30888704ad378bab67
   argo-rollouts:
     chart:
       name: argo-rollouts
@@ -381,7 +386,7 @@ addons:
       path: platform/addons/argo-rollouts-api-gateway
       # renovate: datasource=helm registryUrl=https://argoproj.github.io/argo-helm depName=argo-rollouts addon=argo-rollouts-api-gateway
       version: 2.43.12
-      digest: sha256:a06703199bbcba89e3ae8a9484a25714e9e1d13cb589f11c460532110d608fa4
+      digest: sha256:395c967c57ae431966372045e1964e17a1aa33dc5d618646b65659a2051d4ed0
     released: 2026-11-18
     adopted: 2026-12-23
     images:
@@ -469,7 +474,7 @@ addons:
       path: platform/addons/observability
       # renovate: datasource=helm registryUrl=https://victoriametrics.github.io/helm-charts depName=victoria-metrics-operator addon=observability
       version: 0.69.0
-      digest: sha256:ad59a0f1f51084c1813d303f263106effad8922f4ff25aa8ade1e49bb3572e3d
+      digest: sha256:fc1a1cfbb35100e9e969bf9f2af74fcedd75e39ba5501dc7527ed1d68804207f
     released: 2026-11-27
     adopted: 2026-12-22
     images:
@@ -656,7 +661,7 @@ addons:
       path: platform/addons/api-gateway-access
       upstream: false
       version: 0.1.0
-      digest: sha256:ec4110919025506de7ee5beaea0a625b6747d26c453aac9f4d6426f8700a5b5f
+      digest: sha256:97ac45731865e45a97b1294cd9d4191331327b8d7b6f89f9ce8822efac1ffb4c
     # Own chart without images; released is the date of the pinned Kubernetes
     # 1.34.13, the only upstream it depends on.
     released: 2026-10-28
@@ -669,7 +674,7 @@ addons:
       path: platform/addons/api-gateway-secrets
       upstream: false
       version: 0.1.0
-      digest: sha256:3abf468e43cf39ac2f9afee14cd08d510bfaaac225d1d5f765fb9816a5ad095b
+      digest: sha256:571c09cc89876e19a6bec024f2d18ff4b8fbb581e2a0d3f564aa75d9987ab1d1
     # Own chart without images; released is the date of the pinned Kubernetes
     # 1.34.13, the only upstream it depends on.
     released: 2026-10-28
