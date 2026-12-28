@@ -1,26 +1,21 @@
-"""Unit tests of the prepared log chart and of the prepared edge access log.
+"""Unit tests of the add-on logs and of the prepared edge access log.
 
-Both are off (docs/edge-and-logs.md). ``make test-platform-logs`` runs the pipeline and
-the alerts; here are the facts that more than one file states.
+The add-on is on in test only, and the access log is off (docs/edge-and-logs.md). ``make
+test-platform-logs`` runs the pipeline and the alerts; here are the facts that more than
+one file states.
 """
 
 from __future__ import annotations
 
 import re
-import shutil
-import sys
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qs, urlsplit
 
 import yaml
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
-
-import platform_tree as pt  # noqa: E402
-
 REPO = Path(__file__).resolve().parents[2]
-FIXTURES = REPO / "tests" / "fixtures" / "platform" / "logs"
-CHART = REPO / "charts" / "platform-logs"
+CHART = REPO / "platform" / "addons" / "logs"
 EDGE = REPO / "platform" / "addons" / "edge"
 
 
@@ -33,13 +28,43 @@ def _access_log() -> dict[str, Any]:
     return values["traefik"]["accessLog"]
 
 
-def test_no_cluster_has_the_log_chart() -> None:
-    """The ApplicationSet deploys every directory below platform/addons."""
-    assert not (REPO / "platform" / "addons" / "logs").exists()
-    assert _yaml(CHART / "values.yaml")["enabled"] is False
-    assert "logs" not in _yaml(REPO / "platform" / "versions.yaml")["addons"]
-    projects = {path.name for path in (REPO / "platform" / "projects").iterdir()}
-    assert "addon-logs.yaml" not in projects
+def test_only_test_has_the_log_store_and_opens_it_without_a_login() -> None:
+    switches = {}
+    for name in ("values", "values-local", "values-test", "values-prod"):
+        values = _yaml(CHART / f"{name}.yaml")
+        parts = (values, values.get("gateway", {}), values.get("proxy", {}))
+        switches[name] = [part.get("enabled", False) for part in parts]
+    assert switches == {
+        "values": [False, False, False],
+        "values-local": [False, False, False],
+        "values-test": [True, True, False],
+        "values-prod": [False, False, False],
+    }
+
+
+def test_the_proxy_answers_one_query_address_for_the_lines_of_the_gateway() -> None:
+    """A second user, address or a missing filter would show the lines of others."""
+    config = _yaml(CHART / "files" / "proxy.yaml")
+    assert set(config) == {"users"}
+    ((user),) = config["users"]
+    assert set(user) == {"username", "password", "url_map"}
+    assert user["password"] == "%{PROXY_PASSWORD}"
+    query, health = user["url_map"]
+    assert set(query) == set(health) == {"src_paths", "url_prefix"}
+    assert query["src_paths"] == ["/select/logsql/query"]
+    assert parse_qs(urlsplit(query["url_prefix"]).query) == {
+        "extra_stream_filters": ['{namespace="${NAMESPACE}",container="iam-gateway"}']
+    }
+    assert health == {
+        "src_paths": ["/health"],
+        "url_prefix": "http://victoria-logs:9428",
+    }
+
+
+def test_the_filter_of_the_proxy_names_labels_of_the_streams() -> None:
+    uri = _yaml(CHART / "files" / "collect.yaml")["sinks"]["store"]["uri"]
+    ((labels),) = parse_qs(urlsplit(uri).query)["_stream_fields"]
+    assert {"namespace", "container"} <= set(labels.split(","))
 
 
 def test_no_environment_writes_an_access_log() -> None:
@@ -49,41 +74,15 @@ def test_no_environment_writes_an_access_log() -> None:
 
 def test_images_are_pinned_and_tested_as_deployed() -> None:
     values = _yaml(CHART / "values.yaml")
-    images = [values["image"], values["store"]["image"]]
-    pinned = _yaml(FIXTURES / "pin.yaml")["logs"]["images"]
-    assert pinned == [
+    images = [values["image"], values["store"]["image"], values["proxy"]["image"]]
+    pins = _yaml(REPO / "platform" / "versions.yaml")["addons"]["logs"]["images"]
+    assert pins == [
         {"name": item["repository"], "tag": item["tag"], "digest": item["digest"]}
         for item in images
     ]
     vector = "{repository}:{tag}@{digest}".format(**images[0])
     makefile = (REPO / "Makefile").read_text(encoding="utf-8")
     assert f"VECTOR_IMAGE = {vector}\n" in makefile
-
-
-def test_the_switch_on_passes_the_rules_of_the_tree(tmp_path: Path) -> None:
-    """The steps of docs/edge-and-logs.md, on a copy of the tree."""
-    tree = tmp_path / "platform"
-    shutil.copytree(REPO / "platform", tree)
-    shutil.copytree(CHART, tree / "addons" / "logs")
-    shutil.copy(FIXTURES / "addon-logs.yaml", tree / "projects")
-    pins = _yaml(tree / "versions.yaml")
-    pins["addons"] |= _yaml(FIXTURES / "pin.yaml")
-    projects = _yaml(tree / "projects" / "kustomization.yaml")
-    projects["resources"].append("addon-logs.yaml")
-    namespaces = _yaml(tree / "addons" / "namespaces" / "values.yaml")
-    namespaces["namespaces"]["logs"] = {"enabled": False}
-    owner = _yaml(tree / "projects" / "addon-namespaces.yaml")
-    owner["spec"]["clusterResourceWhitelist"].append(
-        {"group": "", "kind": "Namespace", "name": "logs"}
-    )
-    for name, document in (
-        ("versions.yaml", pins),
-        ("projects/kustomization.yaml", projects),
-        ("projects/addon-namespaces.yaml", owner),
-        ("addons/namespaces/values.yaml", namespaces),
-    ):
-        (tree / name).write_text(yaml.safe_dump(document, sort_keys=False), "utf-8")
-    assert [item.render() for item in pt.run_check(tmp_path)] == []
 
 
 def test_the_collector_reads_only_fields_that_the_edge_writes() -> None:
@@ -120,14 +119,14 @@ def test_the_collector_takes_every_field_that_the_reader_of_the_blocks_prints() 
     printed = _yaml(CHART / "files" / "blocks.yaml")["transforms"]["answers"]["source"]
     fields = set(re.findall(r'^\s+"([a-z_]+)": ', printed, re.MULTILINE))
     program = _yaml(CHART / "files" / "collect.yaml")["transforms"]["container_lines"]
-    ((names),) = re.findall(r"for_each\((\[[^]]+\])\)", program["source"])
+    ((names),) = re.findall(r'for_each\((\["host"[^]]+\])\)', program["source"])
     assert fields == {"time", "status", "requests", *re.findall(r'"([a-z_]+)"', names)}
 
 
 def test_no_environment_turns_on_an_optional_part() -> None:
     for name in ("values", "values-local", "values-test", "values-prod"):
         values = _yaml(CHART / f"{name}.yaml")
-        for part in ("archive", "blocks", "gateway"):
+        for part in ("archive", "blocks"):
             assert values.get(part, {}).get("enabled", False) is False
 
 

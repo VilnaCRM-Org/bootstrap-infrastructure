@@ -1,5 +1,5 @@
-# Log store and collector of the cluster (docs/edge-and-logs.md). The chart is not below
-# platform/addons, so no cluster has it.
+# Log store and collector of the cluster (docs/edge-and-logs.md). The namespace `logs` with
+# the Pod Security level privileged comes first.
 enabled: false
 
 store:
@@ -45,9 +45,31 @@ archive:
   encryptedAccessKeyId: ""
   encryptedSecretAccessKey: ""
 
-# Lets iam-control of api-gateway-test read the store (docs/edge-and-logs.md, "Let the API gateway read").
+# Lets iam-control of api-gateway-test read the store without a login, and write to it too.
+# Only in test: PT017 refuses it in prod (docs/edge-and-logs.md, "Let the API gateway read").
 gateway:
   enabled: false
+
+# vmauth between iam-control and the store: a login that reads the lines of iam-gateway in
+# `namespace` and nothing else. For prod, instead of `gateway`.
+proxy:
+  enabled: false
+  # api-gateway in prod.
+  namespace: ""
+  secretName: victoria-logs-gateway-login
+  # What kubeseal prints for the key `password`, this name, the namespace logs and this
+  # cluster. Not secret.
+  encryptedPassword: ""
+  image:
+    repository: docker.io/victoriametrics/vmauth
+    tag: v1.157.0
+    digest: sha256:f2691155bd12c39153ec26439e5d1b145f3bedc326d6b4c72965b06220f1c092
+  resources:
+    requests:
+      cpu: 5m
+      memory: 16Mi
+    limits:
+      memory: 64Mi
 
 # Blocked requests of the zone, read from the analytics API of Cloudflare (S36.10).
 blocks:

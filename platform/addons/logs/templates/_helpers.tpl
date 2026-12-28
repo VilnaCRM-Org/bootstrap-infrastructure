@@ -8,6 +8,12 @@
 {{- if and .Values.archive.enabled (not (regexMatch "^https://[0-9a-f]{32}[.]r2[.]cloudflarestorage[.]com$" .Values.archive.endpoint)) -}}
 {{- fail "archive.endpoint must be https://<account id>.r2.cloudflarestorage.com" -}}
 {{- end -}}
+{{- if and .Values.gateway.enabled .Values.proxy.enabled -}}
+{{- fail "gateway.enabled opens the store without a login and must stay off next to the proxy" -}}
+{{- end -}}
+{{- if and .Values.proxy.enabled (not (has .Values.proxy.namespace (list "api-gateway" "api-gateway-test"))) -}}
+{{- fail "proxy.namespace must be api-gateway or api-gateway-test" -}}
+{{- end -}}
 {{- end -}}
 
 {{- define "logs.storeLabels" -}}
@@ -49,6 +55,16 @@ app.kubernetes.io/instance: logs
 {{/* The configuration of the pod edge-blocks with the zone. */}}
 {{- define "logs.blocksConfig" -}}
 {{- .Files.Get "files/blocks.yaml" | replace "${ZONE_ID}" .Values.blocks.zoneId -}}
+{{- end -}}
+
+{{- define "logs.proxyLabels" -}}
+app.kubernetes.io/name: victoria-logs-gateway
+app.kubernetes.io/instance: logs
+{{- end -}}
+
+{{/* The configuration of the proxy with the namespace whose lines it shows. */}}
+{{- define "logs.proxyConfig" -}}
+{{- .Files.Get "files/proxy.yaml" | replace "${NAMESPACE}" .Values.proxy.namespace -}}
 {{- end -}}
 
 {{- define "logs.dns" -}}

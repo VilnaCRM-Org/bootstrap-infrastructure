@@ -301,6 +301,7 @@ TEST_ONLY_SWITCHES = (
     ("argocd", ("argo-cd", "statusPageReader", "enabled")),
     ("cloudflared", ("statusPage", "enabled")),
     ("cloudflared", ("uptimePage", "enabled")),
+    ("logs", ("gateway", "enabled")),
     ("mail-test", ("enabled",)),
     ("namespaces", ("namespaces", "mail-test", "enabled")),
     ("namespaces", ("namespaces", "status-page", "enabled")),
