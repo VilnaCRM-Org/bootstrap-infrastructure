@@ -1,0 +1,238 @@
+{{- if and .Values.enabled .Values.exporter.enabled }}
+# Turns what Kafka says about its topics into metrics (S29.7, docs/kafka.md, "Alerts"). It
+# holds no data and may be missing: then the alert MetricsSourceMissing fires.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kafka-exporter
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "kafka.exporterSelector" . | nindent 4 }}
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "kafka.exporterSelector" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "kafka.exporterSelector" . | nindent 8 }}
+        app.kubernetes.io/managed-by: {{ .Release.Service }}
+    spec:
+      serviceAccountName: kafka-exporter
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      priorityClassName: vilna-platform
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: kafka-exporter
+          image: {{ include "kafka.pinned" .Values.exporter.image | quote }}
+          args:
+            {{- range $i := until (int .Values.replicas) }}
+            - --kafka.server=kafka-{{ $i }}.kafka-headless.{{ $.Values.namespace }}.svc.cluster.local:9093
+            {{- end }}
+            - --kafka.version=4.0.0
+            - --tls.enabled
+            - --tls.ca-file=/tls/ca.crt
+            - --sasl.enabled
+            - --sasl.mechanism=scram-sha512
+            - --sasl.username=kafka-exporter
+          env:
+            - name: SASL_USER_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.exporter }}
+                  key: password
+          ports:
+            - name: metrics
+              containerPort: 9308
+          # /healthz does not ask Kafka, so a lost broker never restarts this pod.
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: metrics
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: metrics
+            periodSeconds: 20
+            failureThreshold: 6
+          securityContext:
+            {{- include "kafka.securityContext" . | nindent 12 }}
+          resources:
+            {{- toYaml .Values.resources.exporter | nindent 12 }}
+          volumeMounts:
+            - name: tls
+              mountPath: /tls
+              readOnly: true
+      volumes:
+        # Only the certificate of the authority, never the private key of the brokers.
+        - name: tls
+          secret:
+            secretName: {{ .Values.secrets.tls }}
+            defaultMode: 0440
+            items:
+              - key: ca.crt
+                path: ca.crt
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: kafka-exporter
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "kafka.exporterSelector" . | nindent 4 }}
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "kafka.exporterSelector" . | nindent 4 }}
+  ports:
+    - name: metrics
+      port: 9308
+      targetPort: metrics
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: kafka-exporter
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "kafka.exporterSelector" . | nindent 4 }}
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "kafka.exporterSelector" . | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: observability
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: vmagent
+      ports:
+        - protocol: TCP
+          port: 9308
+  egress:
+    {{- include "kafka.dnsEgress" . | nindent 4 }}
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "kafka.selector" . | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: 9093
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: kafka-exporter-user
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "kafka.exporterUserSelector" . | nindent 4 }}
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+data:
+  exporter-user.sh: |
+    {{- .Files.Get "files/exporter-user.sh" | nindent 4 }}
+---
+# Creates the user in the running brokers, and sets a new password after its Secret changed.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: kafka-exporter-user
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "kafka.exporterUserSelector" . | nindent 4 }}
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+spec:
+  # Apart from the Jobs that start every 5 minutes, such as user-service-reap.
+  schedule: "8-59/10 * * * *"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 300
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 300
+      template:
+        metadata:
+          labels:
+            {{- include "kafka.exporterUserSelector" . | nindent 12 }}
+            app.kubernetes.io/managed-by: {{ .Release.Service }}
+        spec:
+          restartPolicy: Never
+          serviceAccountName: kafka-exporter
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          priorityClassName: vilna-batch
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            fsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: exporter-user
+              image: {{ include "kafka.image" . | quote }}
+              command: [/bin/bash, /exporter-user/app/exporter-user.sh]
+              env:
+                - name: BOOTSTRAP
+                  value: {{ printf "kafka.%s.svc:9093" .Values.namespace }}
+              securityContext:
+                {{- include "kafka.securityContext" . | nindent 16 }}
+              resources:
+                {{- toYaml .Values.resources.exporterUser | nindent 16 }}
+              volumeMounts:
+                - {name: app, mountPath: /exporter-user/app, readOnly: true}
+                - {name: admin, mountPath: /exporter-user/admin, readOnly: true}
+                - {name: user, mountPath: /exporter-user/user, readOnly: true}
+                - {name: tls, mountPath: /exporter-user/tls, readOnly: true}
+                - {name: tmp, mountPath: /tmp}
+          volumes:
+            - name: app
+              configMap: {name: kafka-exporter-user}
+            - name: admin
+              secret: {secretName: {{ .Values.secrets.admin }}, defaultMode: 0440}
+            - name: user
+              secret: {secretName: {{ .Values.secrets.exporter }}, defaultMode: 0440}
+            - name: tls
+              secret: {secretName: {{ .Values.secrets.tls }}, defaultMode: 0440, items: [{key: ca.crt, path: ca.crt}]}
+            # Passwords for a moment; never on the disk of the node.
+            - name: tmp
+              emptyDir: {medium: Memory, sizeLimit: 16Mi}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: kafka-exporter-user
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "kafka.exporterUserSelector" . | nindent 4 }}
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "kafka.exporterUserSelector" . | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  egress:
+    {{- include "kafka.dnsEgress" . | nindent 4 }}
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "kafka.selector" . | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: 9093
+{{- end }}

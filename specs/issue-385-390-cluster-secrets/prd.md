@@ -23,7 +23,7 @@
   MAC), to an owner-given directory outside any git work tree that is owned
   by the user and not group/world-writable. The file has mode 0600, is
   opened with `O_EXCL` (never overwritten), and is written and re-read
-  before any `gh secret set`. Two custodians hold copies offline.
+  before any `gh secret set`. The owner keeps two copies offline.
 - FR-6 Escrow verify. `make cluster-secrets-verify-escrow` decrypts each
   escrow bundle in memory, checks key against certificate and prints the
   fingerprint. A bundle that cannot be opened or mismatches is reported as

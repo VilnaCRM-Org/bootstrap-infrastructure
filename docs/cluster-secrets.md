@@ -148,23 +148,25 @@ Create exactly one app per environment, `vilnacrm-argocd-prod` and
 | H1 Contabo account and API credentials (organization secrets above) | Kravalg | 2026-12-17 |
 | H2 Cloudflare account and API token (R2) | Kravalg | 2026-12-17 |
 | H3 State backend passphrase and token per `docs/state-backend.md` | Kravalg | 2026-12-20 |
-| `generate` test and prod, escrow copies handed to custodians | Kravalg | to be recorded by the owner |
+| `generate` test and prod, escrow copies stored offline | Kravalg | to be recorded by the owner |
 | Argo CD GitHub App created and installed | Kravalg | to be recorded by the owner |
 | bootstrap project applied (etcd and R2 tokens written, `docs/r2-buckets.md`) | Kravalg | to be recorded by the owner |
 
 ## Custody record
 
-Two custodians each hold one offline copy of the escrow bundle and know the
-passphrase through a separate channel. Fill one row per sealing key. The owner
+The owner is the only custodian
+([decision and its risk](../specs/issue-307-k8s-native-platform/owner-decisions.md#one-custodian)):
+two offline copies of the escrow bundle in two different places, and the
+passphrase apart from both. Fill one row per sealing key. The owner
 compares the fingerprint printed by `verify-escrow` with the committed
 `sealingCertSha256` before signing.
 
-| Environment | Fingerprint (SHA-256 of the certificate DER) | Custodian A | Custodian B | Medium | Date | Owner |
+| Environment | Fingerprint (SHA-256 of the certificate DER) | Custodian | Place of copy 1 | Place of copy 2 | Date | Owner |
 | --- | --- | --- | --- | --- | --- | --- |
 | test | to be recorded by the owner | to be recorded | to be recorded | to be recorded | to be recorded by the owner | Kravalg |
 | prod | `4fcad2cbace24bd18f27ef9e1c6a0c69ae8615815833288c567d11719abecaeb` | Kravalg | none: the owner decided to stay the only custodian for now | encrypted file in the password manager of the owner; an offline copy is still to be made | 2026-12-27 | Kravalg |
 
-A third copy in R2 opens with the key of either custodian: [Custody](custody.md) (S39.9).
+A third copy in R2 opens with the key of the custodian: [Custody](custody.md) (S39.9).
 
 ## Rotation
 

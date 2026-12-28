@@ -18,7 +18,7 @@ A drop is a proposal to the owner only. The guides are [Shadow canary](../../doc
 | S37.11 events | Part, off | The chart `flag-events` is no add-on yet and waits for Kafka and the relay |
 | S37.12 analysis | Part, off | A signed image, Kafka, a namespace of its own, the method (OQ-ABSTATS) |
 | S37.13 kill | Part, off | The timed drill, the Slack secret, `alert-bridge` (S9.4) |
-| S37.14 version-level A/B | Not built, **proposed drop** | The decision of the owner |
+| S37.14 version-level A/B | Not built, dropped by the [owner](owner-decisions.md#dropped-stories) | |
 | S37.15 QA identities | Part | The Apps and the tokens. The exemption from the rate limit is [decision 15](edge-logs-status.md#proposals-for-the-owner) |
 | S37.16 own series | Part, off | The dashboard panel. The analysis of a canary leaves test traffic out |
 | S37.17 synthetic tenants | Waits for the backend | The contract is written. Nothing lists the untested services yet |

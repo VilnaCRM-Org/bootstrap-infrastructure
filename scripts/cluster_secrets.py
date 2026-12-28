@@ -175,7 +175,7 @@ def cmd_generate(ctx: Context, args: argparse.Namespace) -> int:
     done = store(gh, env, values, written, labels_of(chosen))
     print(f"Set in {env}: {', '.join(done)}")
     for path in written:
-        print(f"Escrow bundle (copy offline to two custodians): {path}")
+        print(f"Escrow bundle (keep two offline copies in two places): {path}")
     print("\n".join(_snippet(publics, digest)))
     return EXIT_OK
 

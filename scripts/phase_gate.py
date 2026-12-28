@@ -452,13 +452,20 @@ def _boxes(gate: Gate, items: Sequence[Mapping[str, Any]]) -> list[str]:
     return lines
 
 
+def _state_link(gate: Gate, name: str) -> str:
+    """Return the link of a story, and say so when the owner dropped it."""
+    return _link(gate, name) + (" (dropped)" if _lost(gate, name) else "")
+
+
 def _by_epic(gate: Gate, names: Sequence[str]) -> list[str]:
     """Return one line for the parity, the principle and the other stories."""
     lines = []
     for title, epics in (("Parity (E36)", ("E36",)), ("Principles (E37)", ("E37",))):
-        part = [_link(gate, name) for name in names if st.epic_of(name) in epics]
+        part = [_state_link(gate, name) for name in names if st.epic_of(name) in epics]
         lines.append(f"- [ ] {title}: {', '.join(part) or 'none in this phase'}")
-    rest = [_link(gate, name) for name in names if st.epic_of(name) not in PRINCIPLES]
+    rest = [
+        _state_link(gate, name) for name in names if st.epic_of(name) not in PRINCIPLES
+    ]
     return [*lines, f"- [ ] Other stories: {', '.join(rest) or 'none'}"]
 
 
