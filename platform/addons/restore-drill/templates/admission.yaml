@@ -53,6 +53,13 @@ spec:
         {{- range $name, $value := $spec.postgresql.parameters }}
         object.spec.postgresql.parameters[{{ toJson $name }}] == {{ toJson $value }} &&
         {{- end }}
+        object.spec.postgresql.parameters.all(key, key in {{ toJson (keys $spec.postgresql.parameters | sortAlpha) }} ||
+        key in ["archive_mode", "archive_timeout", "dynamic_shared_memory_type", "full_page_writes",
+        "log_destination", "log_directory", "log_filename", "log_rotation_age", "log_rotation_size",
+        "log_truncate_on_rotation", "logging_collector", "max_parallel_workers",
+        "max_replication_slots", "max_worker_processes", "shared_memory_type",
+        "shared_preload_libraries", "ssl_max_protocol_version", "ssl_min_protocol_version",
+        "wal_keep_size", "wal_level", "wal_log_hints", "wal_receiver_timeout", "wal_sender_timeout"]) &&
         object.spec.storage.storageClass == {{ toJson $spec.storage.storageClass }} &&
         object.spec.storage.size == {{ toJson $spec.storage.size }} &&
         object.spec.storage.all(key, key in ["resizeInUseVolumes", "size", "storageClass"])

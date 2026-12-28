@@ -133,14 +133,25 @@ SealedSecrets `valkey-acl` and `valkey-exporter`, so an emptied value also takes
 **New password:** seal a new one, merge it, and when the Secret has changed, restart the exporter:
 `kubectl rollout restart -n valkey deployment/valkey-exporter`. The next Job replaces the old password, which then no longer works.
 
-**To take the access away**, set `exporter.enabled: false`, take the target away, and wait for the sync. The user stays in the running
-servers until they restart. After a leak remove it at once, in test from `valkey-0` and `valkey-history-0`:
+**To take the access away**, for example after a leak. The order matters: while the CronJob is on, it adds the user again within
+10 minutes.
 
-```bash
-for p in valkey-0 valkey-1 valkey-history-0 valkey-history-1; do kubectl exec -n valkey "$p" -- sh -c 'REDISCLI_AUTH="$(cat /run/valkey/password)" valkey-cli --tls --cacert /etc/valkey/tls/ca.crt --user platform --no-auth-warning acl deluser exporter'; done
-```
+1. Set `exporter.enabled: false`, take the target away, and wait for the sync. This must show no CronJob and no Job (test: `-n valkey-test`):
 
-Each pod answers `1`. Then delete the SealedSecret `valkey-exporter` by hand.
+   ```bash
+   kubectl get cronjobs,jobs -n valkey -l app.kubernetes.io/name=exporter-user
+   ```
+
+2. The user stays in the running servers until they restart, so remove it. Each pod answers `1`. In test use `-n valkey-test`, and only `valkey-0` and `valkey-history-0`:
+
+   ```bash
+   for p in valkey-0 valkey-1 valkey-history-0 valkey-history-1; do kubectl exec -n valkey "$p" -- sh -c 'REDISCLI_AUTH="$(cat /run/valkey/password)" valkey-cli --tls --cacert /etc/valkey/tls/ca.crt --user platform --no-auth-warning acl deluser exporter'; done
+   ```
+
+3. Delete the SealedSecret `valkey-exporter` by hand. Until then the Application `valkey` stays OutOfSync, because Argo CD keeps this object,
+   and the alert `AppOutOfSync` can fire.
+
+To keep the metrics after a leak, seal a new password instead ("New password" above).
 
 Tried with the pinned images. On 2026-12-27 with the scripts of prod in containers: the user came without a restart, the second
 run changed nothing, a restarted pod got it back, its user was refused every read, write and administrative command that was tried, and the other

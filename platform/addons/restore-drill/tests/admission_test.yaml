@@ -29,4 +29,6 @@ tests:
       - matchRegex: {path: "spec.validations[2].expression", pattern: 'priorityClassName == "vilna-batch"'}
       - matchRegex: {path: "spec.validations[2].expression", pattern: 'resources == \{"limits":\{"memory":"1Gi"\},"requests":\{"cpu":"100m","memory":"512Mi"\}\}'}
       - matchRegex: {path: "spec.validations[2].expression", pattern: 'parameters\["shared_buffers"\] == "256MB"'}
+      - matchRegex: {path: "spec.validations[2].expression", pattern: 'parameters\.all\(key, key in \["autovacuum_max_workers",[^]]+"work_mem"\] \|\|'}
+      - notMatchRegex: {path: "spec.validations[2].expression", pattern: 'session_preload|local_preload|library_path|_command|log_statement'}
       - matchRegex: {path: "spec.validations[3].expression", pattern: '\{"barmanObjectName":"pg","serverName":"pg-19"\}'}
