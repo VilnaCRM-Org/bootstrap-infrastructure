@@ -285,7 +285,7 @@ Steps 1 and 2 stand alone. The release (step 5) waits for the open rows of the t
 3. The sealed values, by [option 1](#option-1-in-detail).
 4. When all Applications are Healthy, one merge: Sealed Secrets for `api-gateway-secrets`, the [metrics](#switch-on-the-metrics) with
    `scrapePorts: [9092, 8081]`, the metrics of the log store, `syntheticLoad: {test: true, prod: false}`, `kafka: true` and `deploy.test: true` in its
-   tenant. The edge gets the [host](#the-host-api) without the public name; the canary analysis needs it, because the load
+   tenant. The dashboards of prod get a new file too, so the pod `perses` of prod restarts; no canary needs it. The edge gets the [host](#the-host-api) without the public name; the canary analysis needs it, because the load
    enters there. The merge also creates the two empty namespaces of the gateway in prod, and the [status page](status-page.md)
    lists `api-gateway-test`. **It restarts the monitoring and Traefik of test**, so no canary of the website, the CRM or user-service may
    run there at the merge and for 20 minutes after it. The Applications `api-gateway-test` and `api-gateway-service-test-kafka` appear
