@@ -67,6 +67,8 @@ alertmanager:
   receiver: none
 dashboards:
   enabled: true
+view:
+  enabled: true
 # Off (docs/observability.md, "Probes"). The texts are those of the uptime page.
 probes:
   targets:

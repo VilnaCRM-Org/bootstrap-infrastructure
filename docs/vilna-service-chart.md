@@ -1254,9 +1254,10 @@ the chart refuses the one in `api-gateway`, which is the default, and elsewhere 
 `api-gateway-test` (VS62). The pods of the Job do not get `commonLabels`, because the admission
 policy admits only the labels of the chart.
 
-**Not usable on our clusters yet.** The client does not exist, and the admission policies
-refuse the Job until its image is listed. [Route registration](route-registration.md) has the
-contract of the client and the steps to switch it on. Argo Rollouts runs no steps for the
+**The client.** It is the command `route-register` in the image of `api-gateway-service`. The
+admission policies of test and prod admit the Job only with the image that `images.routes`
+lists. [Route registration](route-registration.md) has the contract of the client and the
+steps to switch it on for a service. Argo Rollouts runs no steps for the
 first version of a service, so register its first routes by hand or release a second one.
 
 A rollback runs the steps of the older version, with its older routes. With

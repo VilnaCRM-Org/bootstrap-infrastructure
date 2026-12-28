@@ -993,3 +993,85 @@ tests:
         groupname: nodes
         alertname: NodeDiskLow
         exp_alerts: []
+
+  - name: pods of a backend service that lose their readiness and get it back
+    interval: 1m
+    input_series:
+      # Two pods stall together for one minute.
+      - series: 'kube_pod_status_ready{job="kube-state-metrics",exported_namespace="user-service-test",pod="a",condition="true"}'
+        values: 1x20 0 1x60
+      - series: 'kube_pod_status_ready{job="kube-state-metrics",exported_namespace="user-service-test",pod="b",condition="true"}'
+        values: 1x20 0 1x60
+    alert_rule_test:
+      - {eval_time: 21m, groupname: workloads, alertname: PodsLoseReadiness, exp_alerts: []}
+      - eval_time: 23m
+        groupname: workloads
+        alertname: PodsLoseReadiness
+        exp_alerts:
+          - exp_labels: {severity: warning, workload: user-service-test}
+            exp_annotations: {summary: "Ready pods of user-service-test failed their readiness probe twice or more in 15 minutes and came back. Look for a stall of a store or of a node at that time."}
+      - {eval_time: 45m, groupname: workloads, alertname: PodsLoseReadiness, exp_alerts: []}
+
+  - name: a release that replaces the pods, and one short failure, are no stall
+    interval: 1m
+    input_series:
+      # The old pods end and never come back.
+      - series: 'kube_pod_status_ready{job="kube-state-metrics",exported_namespace="user-service-test",pod="old-a",condition="true"}'
+        values: 1x20 0x2 _x40
+      - series: 'kube_pod_status_ready{job="kube-state-metrics",exported_namespace="user-service-test",pod="old-b",condition="true"}'
+        values: 1x20 0x2 _x40
+      # A new pod starts unready.
+      - series: 'kube_pod_status_ready{job="kube-state-metrics",exported_namespace="user-service-test",pod="new-a",condition="true"}'
+        values: _x15 0x2 1x45
+      - series: 'kube_pod_status_ready{job="kube-state-metrics",exported_namespace="user-service-test",pod="new-b",condition="true"}'
+        values: _x15 0x2 1x10 0 1x33
+      - series: 'user_service_rate_limit_store_failures_total{namespace="user-service-test",pod="new-a"}'
+        values: _x15 0x47
+    alert_rule_test:
+      - {eval_time: 21m, groupname: workloads, alertname: PodsLoseReadiness, exp_alerts: []}
+      - {eval_time: 25m, groupname: workloads, alertname: PodsLoseReadiness, exp_alerts: []}
+      - {eval_time: 32m, groupname: workloads, alertname: PodsLoseReadiness, exp_alerts: []}
+      - {eval_time: 40m, groupname: workloads, alertname: RateLimitStoreFails, exp_alerts: []}
+
+  - name: Valkey does not answer the rate limiter of one pod, once
+    interval: 1m
+    input_series:
+      - series: 'user_service_rate_limit_store_failures_total{namespace="user-service-test",pod="a"}'
+        values: 3x30 4x40
+    alert_rule_test:
+      - {eval_time: 25m, groupname: workloads, alertname: RateLimitStoreFails, exp_alerts: []}
+      - eval_time: 32m
+        groupname: workloads
+        alertname: RateLimitStoreFails
+        exp_alerts: &limiter
+          - exp_labels: {severity: warning, workload: user-service-test}
+            exp_annotations: {summary: "Valkey did not answer the rate limiter of user-service-test, so requests other than /api/health got a 503. One such failure aborts a canary."}
+      - {eval_time: 50m, groupname: workloads, alertname: RateLimitStoreFails, exp_alerts: []}
+
+  - name: a new pod whose first value is a failure already
+    interval: 1m
+    input_series:
+      - series: 'user_service_rate_limit_store_failures_total{namespace="user-service-test",pod="old"}'
+        values: 0x40
+      - series: 'user_service_rate_limit_store_failures_total{namespace="user-service-test",pod="canary"}'
+        values: _x10 1x5 _x25
+    alert_rule_test:
+      - {eval_time: 13m, groupname: workloads, alertname: RateLimitStoreFails, exp_alerts: *limiter}
+
+  - name: other machines take the CPU for three minutes
+    interval: 1m
+    input_series:
+      - series: 'node_cpu_seconds_total{namespace="observability",node="n1",cpu="0",mode="steal"}'
+        values: 0x20 24+24x2 72x40
+      - series: 'node_cpu_seconds_total{namespace="observability",node="n2",cpu="0",mode="steal"}'
+        values: 0+3x60
+    alert_rule_test:
+      - {eval_time: 20m, groupname: nodes, alertname: NodeCpuStealBurst, exp_alerts: []}
+      - eval_time: 23m
+        groupname: nodes
+        alertname: NodeCpuStealBurst
+        exp_alerts:
+          - exp_labels: {severity: warning, node: n1}
+            exp_annotations: {summary: "Other machines on the host take more than 30 percent of the CPU of the node n1. Stores and probes there may stall."}
+      - {eval_time: 23m, groupname: nodes, alertname: NodeCpuSteal, exp_alerts: []}
+      - {eval_time: 30m, groupname: nodes, alertname: NodeCpuStealBurst, exp_alerts: []}

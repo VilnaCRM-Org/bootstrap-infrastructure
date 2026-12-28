@@ -313,9 +313,10 @@ tests:
               'api-gateway-service' : (request.namespace.endsWith('-test') ?
               request.namespace.substring(0, size(request.namespace) - 5) :
               request.namespace)) + '@sha256:'
-  - it: admits the own image by digest and the listed images
+  - it: admits the own image by digest and the listed images, and nothing for the route registration without an entry
     values: [../values-test.yaml]
     set:
+      images.routes.images: []
       images.load: ["docker.io/a/k6@sha256:1111111111111111111111111111111111111111111111111111111111111111"]
       images.services: ["docker.io/a/b@sha256:0000000000000000000000000000000000000000000000000000000000000000"]
     template: templates/images.yaml
@@ -328,6 +329,7 @@ tests:
             i in ['docker.io/a/k6@sha256:1111111111111111111111111111111111111111111111111111111111111111','docker.io/a/b@sha256:0000000000000000000000000000000000000000000000000000000000000000'] ||
             (i.startsWith(variables.own) &&
             i.substring(size(variables.own)).matches('^[0-9a-f]{64}$')))
+      - lengthEqual: {path: spec.validations, count: 3}
       # Of the listed images only those of the load may run with its label.
       - equal:
           path: spec.validations[1].expression
@@ -353,6 +355,41 @@ tests:
             (has(oldObject.metadata) && has(oldObject.metadata.labels) &&
             'vilna.io/egress-synthetic-load' in oldObject.metadata.labels &&
             oldObject.metadata.labels['vilna.io/egress-synthetic-load'] == 'true'))
+  - it: admits the client of the gateway only in a pod of the route registration that the Job controller starts
+    values: [../values-test.yaml]
+    set:
+      images.load: ["docker.io/a/k6@sha256:1111111111111111111111111111111111111111111111111111111111111111"]
+      images.services: []
+      images.routes.images: ["ghcr.io/a/gateway@sha256:2222222222222222222222222222222222222222222222222222222222222222"]
+    template: templates/images.yaml
+    documentIndex: 0
+    asserts:
+      - lengthEqual: {path: spec.validations, count: 4}
+      - equal:
+          path: spec.validations[0].expression
+          value: >-
+            variables.images.all(i, i in variables.before ||
+            i in ['docker.io/a/k6@sha256:1111111111111111111111111111111111111111111111111111111111111111'] ||
+            (i in ['ghcr.io/a/gateway@sha256:2222222222222222222222222222222222222222222222222222222222222222'] &&
+            (has(object.metadata) && has(object.metadata.labels) &&
+            'app.kubernetes.io/component' in object.metadata.labels &&
+            object.metadata.labels['app.kubernetes.io/component'] == 'route-register' &&
+            !('vilna.io/egress-synthetic-load' in object.metadata.labels)) &&
+            request.userInfo.username == 'system:serviceaccount:kube-system:job-controller') ||
+            (i.startsWith(variables.own) &&
+            i.substring(size(variables.own)).matches('^[0-9a-f]{64}$')))
+      # A debug container would start the client with other arguments.
+      - equal:
+          path: spec.validations[1].expression
+          value: >-
+            !(has(object.metadata) && has(object.metadata.labels) &&
+            'app.kubernetes.io/component' in object.metadata.labels &&
+            object.metadata.labels['app.kubernetes.io/component'] == 'route-register' &&
+            !('vilna.io/egress-synthetic-load' in object.metadata.labels)) ||
+            !has(object.spec.ephemeralContainers)
+      # The two rules of the load come after it and stay.
+      - matchRegex: {path: "spec.validations[2].expression", pattern: "egress-synthetic-load.*!has\\(object\\.spec\\.ephemeralContainers\\)"}
+      - matchRegex: {path: "spec.validations[3].expression", pattern: "egress-synthetic-load.*job-controller"}
   - it: admits only the listed images beside the holding page
     values: [../values-test.yaml]
     set:
@@ -385,8 +422,9 @@ tests:
     asserts:
       - failedTemplate: {errorPattern: "at '/images/services/0'"}
       - failedTemplate: {errorPattern: "at '/images/services/1'"}
-  - it: judges the Jobs of Argo Rollouts and of nobody else
+  - it: judges the Jobs of Argo Rollouts and of nobody else, the route registration too without an entry
     values: [../values-test.yaml]
+    set: {images.routes.images: []}
     template: templates/load-jobs.yaml
     documentIndex: 0
     asserts:
@@ -423,6 +461,23 @@ tests:
             (request.namespace.endsWith('-test') ?
             request.namespace.substring(0, size(request.namespace) - 5) :
             request.namespace)) + '-load'
+  - it: leaves exactly the route registration to its own policy
+    values: [../values-prod.yaml]
+    template: templates/load-jobs.yaml
+    documentIndex: 0
+    asserts:
+      - lengthEqual: {path: spec.matchConditions, count: 2}
+      - equal: {path: "spec.matchConditions[0].name", value: argo-rollouts-or-load}
+      - equal:
+          path: spec.matchConditions[1]
+          value:
+            name: not-route-register
+            # The opposite of the condition of vilna-tenancy-route-jobs, so no Job has neither policy.
+            expression: >-
+              !(has(object.spec.template.metadata) && has(object.spec.template.metadata.labels) &&
+              'app.kubernetes.io/component' in object.spec.template.metadata.labels &&
+              object.spec.template.metadata.labels['app.kubernetes.io/component'] == 'route-register' &&
+              !('vilna.io/egress-synthetic-load' in object.spec.template.metadata.labels))
   - it: takes the image of the load Job from the list of the load only
     values: [../values-local.yaml]
     set:
@@ -613,14 +668,15 @@ tests:
                 request.namespace.substring(0, size(request.namespace) - 5) :
                 request.namespace)) + '-smoke' &&
                 !('vilna.io/egress-synthetic-load' in object.spec.template.metadata.labels))
-  - it: leaves exactly the smoke Job to the other policy
+  - it: leaves exactly the smoke Job and the route registration to their own policies
     values: [../values-test.yaml]
     set: {images.smokeNamespaces: [website-test]}
     template: templates/load-jobs.yaml
     documentIndex: 0
     asserts:
-      - lengthEqual: {path: spec.matchConditions, count: 2}
+      - lengthEqual: {path: spec.matchConditions, count: 3}
       - equal: {path: "spec.matchConditions[1].name", value: not-the-smoke}
+      - equal: {path: "spec.matchConditions[2].name", value: not-route-register}
       - matchRegex: {path: "spec.matchConditions[1].expression", pattern: "^!\\(request\\.namespace in \\['website-test'\\]"}
   - it: denies a wrong smoke Job
     values: [../values-prod.yaml]
@@ -629,11 +685,58 @@ tests:
     documentIndex: 1
     asserts:
       - equal: {path: spec.validationActions, value: [Deny]}
-  - it: has no policy for the route registration in test
+  - it: has no policy for the route registration without an entry
     values: [../values-test.yaml]
+    set: {images.routes.images: []}
     template: templates/route-jobs.yaml
     asserts:
       - hasDocuments: {count: 0}
+  - it: admits in test one client of the gateway with one command
+    values: [../values-test.yaml]
+    template: templates/route-jobs.yaml
+    asserts:
+      - hasDocuments: {count: 2}
+      - equal:
+          path: spec.matchConditions[0].expression
+          value: >-
+            (has(object.spec.template.metadata) && has(object.spec.template.metadata.labels) &&
+            'app.kubernetes.io/component' in object.spec.template.metadata.labels &&
+            object.spec.template.metadata.labels['app.kubernetes.io/component'] == 'route-register' &&
+            !('vilna.io/egress-synthetic-load' in object.spec.template.metadata.labels))
+        documentIndex: 0
+      - matchRegex:
+          path: spec.validations[0].expression
+          pattern: "c\\.image in \\['ghcr[.]io/vilnacrm-org/api-gateway-service@sha256:bbd2f9466441471d5e0f754017eacb1f5644f449fca1ffc55a1861924af1a3d3'\\]"
+        documentIndex: 0
+      - matchRegex:
+          path: spec.validations[1].expression
+          pattern: "!has\\(c\\.args\\) && has\\(c\\.command\\) && c\\.command == \\['/app/service','route-register'\\] &&"
+        documentIndex: 0
+      - equal: {path: spec.validationActions, value: [Deny]}
+        documentIndex: 1
+  - it: admits in prod one client of the gateway with one command
+    values: [../values-prod.yaml]
+    template: templates/route-jobs.yaml
+    asserts:
+      - hasDocuments: {count: 2}
+      - equal:
+          path: spec.matchConditions[0].expression
+          value: >-
+            (has(object.spec.template.metadata) && has(object.spec.template.metadata.labels) &&
+            'app.kubernetes.io/component' in object.spec.template.metadata.labels &&
+            object.spec.template.metadata.labels['app.kubernetes.io/component'] == 'route-register' &&
+            !('vilna.io/egress-synthetic-load' in object.spec.template.metadata.labels))
+        documentIndex: 0
+      - matchRegex:
+          path: spec.validations[0].expression
+          pattern: "c\\.image in \\['ghcr[.]io/vilnacrm-org/api-gateway-service@sha256:bbd2f9466441471d5e0f754017eacb1f5644f449fca1ffc55a1861924af1a3d3'\\]"
+        documentIndex: 0
+      - matchRegex:
+          path: spec.validations[1].expression
+          pattern: "!has\\(c\\.args\\) && has\\(c\\.command\\) && c\\.command == \\['/app/service','route-register'\\] &&"
+        documentIndex: 0
+      - equal: {path: spec.validationActions, value: [Deny]}
+        documentIndex: 1
   - it: judges the route registration by its component label with the mode of the images
     values: [../values-local.yaml]
     template: templates/route-jobs.yaml
