@@ -307,7 +307,7 @@ addons:
       path: platform/addons/databases
       # renovate: datasource=helm registryUrl=https://cloudnative-pg.github.io/charts depName=cloudnative-pg addon=databases
       version: 0.30.0
-      digest: sha256:1b18967f66f1a138c0f4eec6c5855898e7232fef7def29fd342c3593fb1405b9
+      digest: sha256:c93e8a8f024b04861fbc6e80ae3335bceed5da3e202dbd09f9c64c546b22f35a
     # CloudNativePG 1.31.0, the youngest part.
     released: 2026-12-10
     adopted: 2026-12-24
@@ -386,7 +386,7 @@ addons:
       path: platform/addons/argo-rollouts-api-gateway
       # renovate: datasource=helm registryUrl=https://argoproj.github.io/argo-helm depName=argo-rollouts addon=argo-rollouts-api-gateway
       version: 2.43.12
-      digest: sha256:5b684ae42cbb38a8ee4a40d5f925d126f635b45bf3a96b3af493662cd4914669
+      digest: sha256:18d43e0b02a94d48c437fc600ba022ae2b2a60a63080b34da5cb68d484cb9f2d
     released: 2026-11-18
     adopted: 2026-12-23
     images:
