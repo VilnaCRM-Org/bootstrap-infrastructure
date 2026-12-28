@@ -277,7 +277,7 @@ tests:
     template: templates/verify.yaml
     documentSelector: {path: kind, value: CronJob}
     asserts:
-      - equal: {path: spec.schedule, value: '2-59/5 * * * *'}
+      - equal: {path: spec.schedule, value: '*/5 * * * *'}
       - equal: {path: spec.concurrencyPolicy, value: Forbid}
       - equal: {path: spec.jobTemplate.spec.template.spec.serviceAccountName, value: inconclusive-reaper}
       - equal: {path: spec.jobTemplate.spec.template.spec.securityContext.runAsNonRoot, value: true}
