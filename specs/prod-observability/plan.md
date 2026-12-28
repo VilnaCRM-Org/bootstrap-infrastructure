@@ -1,7 +1,7 @@
 # Prod can be examined after an incident
 
 Issue [#356](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/356). On 2026-12-28 prod had short stalls, and a canary of
-user-service was aborted because its metric `canary-valkey-failures` was not zero. Nobody could say why: prod keeps no logs, and
+user-service was aborted because its metric `canary-valkey-failures` was not zero. Nobody could say why: prod kept no logs then, and
 nothing shows its metrics.
 
 This plan is about parts A to D. Masking for every service, pod logs in the cluster view and the access of agents to the logs are
@@ -42,6 +42,8 @@ Everybody who may open the view, and every agent of theirs, can read all labels.
 | CloudNativePG | database, role, application and pod names | No |
 | Argo CD, Argo Rollouts | names, repository address, revision, status | No. The repositories are public |
 | kube-state-metrics, node-exporter | namespaces, pods, containers, nodes, devices | No |
+| api-gateway | outcome, reason, status class, zone, route template, hash of a configuration | No |
+| logs (Vector, VictoriaLogs), cloudflared | Not checked label by label | Open: read the label names in the view after the merge |
 | VictoriaMetrics, vmagent, vmalert | `flag` with the command line | Flags that hold a secret show as `secret` |
 
 ## C. What an incident left no trace of
@@ -92,8 +94,9 @@ None of them is in this pull request.
 
 After #994, whose log store and gateway must be Synced and healthy first.
 
-1. No canary may run at the merge and for 20 minutes after. vmagent and the operator may restart, so the metrics have a gap, and an analysis without data
-   pauses or aborts.
+1. No canary may run at the merge and for 20 minutes after, as a precaution: an analysis without data pauses or aborts. These pods restart, in both
+   clusters: `node-exporter` on every node (a short gap in the metrics of the nodes), Perses, and the cluster view. The view and the tools of the agents
+   are away for a moment, and the view loses the history of events that it holds in memory, so do not merge while somebody examines an incident.
 2. Then `observability` and `cluster-view` must be Synced at the merged commit, in both clusters. The proxy has to run before the view can use it; the view
    itself does not need it to start.
 3. Proof in both clusters: `query_prometheus` with `up` answers in the view.

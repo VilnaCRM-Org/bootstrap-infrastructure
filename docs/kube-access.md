@@ -84,7 +84,8 @@ The charts of the view and the tools `query_prometheus` and `discover_metrics` o
 cluster. The view does not reach the store: that has no login, and on its one port anybody could also write and delete. Between them
 stands `metrics-view`, a small vmauth in the add-on `observability`. It passes on
 `/api/v1/query`, `query_range`, `series`, `labels`, `label/<name>/values`, `metadata` and `rules`, and refuses every other address.
-`make test-platform-metrics-view` proves both with the real programs.
+`make test-platform-metrics-view` proves both with the real programs, except for `rules`: that address belongs to vmalert, which
+the test does not start.
 
 - Only the pod of the view reaches the proxy, and only the proxy is new in the network of the view. A reader can make the view send a
   GET to any Service that its network allows, so nothing else may be added there.
