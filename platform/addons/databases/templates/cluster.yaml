@@ -40,6 +40,9 @@ spec:
     podAntiAffinityType: {{ $cluster.antiAffinity }}
     topologyKey: kubernetes.io/hostname
   {{- if gt (int $cluster.instances) 1 }}
+  # A standby that is new already takes over before the old primary restarts. In the drill
+  # nobody could write for 6 seconds; with a restart in place, for 16 (docs/databases.md).
+  primaryUpdateMethod: switchover
   # Required above, and said once more for the audit: soft, so it never holds a pod back.
   topologySpreadConstraints:
     - maxSkew: 1

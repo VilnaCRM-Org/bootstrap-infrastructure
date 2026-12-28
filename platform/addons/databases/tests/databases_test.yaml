@@ -77,6 +77,7 @@ tests:
       - equal: {path: spec.affinity.podAntiAffinityType, value: required}
       - equal: {path: "spec.topologySpreadConstraints[0].whenUnsatisfiable", value: ScheduleAnyway}
       - equal: {path: spec.resources.limits.cpu, value: "4"}
+      - equal: {path: spec.primaryUpdateMethod, value: switchover}
       - notExists: {path: spec.managed.services}
       - equal: {path: 'metadata.annotations["argocd.argoproj.io/sync-options"]', value: "Prune=false,Delete=false"}
   - it: the first release of a major version needs a decision, also in prod
@@ -124,6 +125,7 @@ tests:
     asserts:
       - equal: {path: spec.managed.services.disabledDefaultServices, value: [ro]}
       - notExists: {path: spec.topologySpreadConstraints}
+      - notExists: {path: spec.primaryUpdateMethod}
   - it: the kubelet restarts a pooler that no longer accepts a connection
     values: [../values.yaml, ../values-prod.yaml, on.yaml]
     template: templates/cluster.yaml

@@ -188,9 +188,9 @@ a second of the new primary.
 make test-platform-databases
 ```
 
-It checks the [versions](#postgresql-19-in-prod), builds a k3d cluster with one node, seals a random password per login with a throwaway key,
+It checks the [versions](#postgresql-19-in-prod), builds a k3d cluster with three nodes, seals a random password per login with a throwaway key,
 installs [Sealed Secrets](platform-tree.md) and this add-on with the values of `local`, and deletes
-the cluster at the end. It needs Docker and about 3 GB of memory. The workflow
+the cluster at the end. It needs Docker and about 4 GB of memory. The workflow
 `databases-e2e.yml` runs it when a file of the two add-ons or of the drills changes. It is not a
 required check. `uv run python ./scripts/platform_databases_e2e.py --only isolation`
 runs one drill.
@@ -204,12 +204,32 @@ runs one drill.
 | `pooler` | PgBouncer is 1.21 or newer and runs with the settings of the values. 15 clients more than it has server connections work with prepared statements while each pauses for 7 seconds; in session mode they would be cut off after 5 (S25.3) |
 | `rights` | `iam_owner` makes tables; `iam_runtime` reads and writes them, but cannot change or empty the one that its owner made append-only, make a table or become the owner |
 | `certificate` | The certificate of another CA goes on and is renewed. A client with `verify-full` gets in on both addresses, the server does not restart, and its pod and volume stay the same |
+| `rollout` | New limits replace three instances while a service writes on both addresses, once with each way to replace the primary. No confirmed row is lost ([the numbers](#when-every-instance-is-replaced)) |
 | `secrets` | Each password is in exactly the Secrets that `databases` names, in a search through all Secrets of the cluster, and there is no Secret of a superuser (S2.3, S25.2) |
 
-What the drills do not prove: backups, which need an object store; more than one instance or Pooler
-pod; Argo CD applying the add-on; the Job `tls-copy` with its rights (the drill `certificate`
+What the drills do not prove: backups, which need an object store; more than one Pooler pod; Argo CD applying the add-on; the Job `tls-copy` with its rights (the drill `certificate`
 writes the Secret itself; the run of 2026-12-27 used the Job); and the copy of the passwords for
 the gateway, which belongs to another add-on ([Databases and logins](#databases-and-logins)).
+
+## When every instance is replaced
+
+A new limit, a new image or a new version of the operator replaces the pods of all instances: first the
+standbys, one at a time, then the primary. For the primary the chart sets `primaryUpdateMethod: switchover`:
+a standby that is new already takes over first. The default of the operator restarts the primary where it is.
+
+Measured on 2026-12-28 on a GitHub runner ([run 52388224528](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/runs/52388224528)):
+three instances on three nodes, one Pooler pod, one row about every 0.1 seconds in a session of its own.
+
+| The primary | All instances are new after | Longest time without a row, `pg-rw` and `pg-pooler` | Failed | Confirmed rows that are lost |
+| --- | --- | --- | --- | --- |
+| Restarts in place | 38 s | 15.9 s and 15.9 s | 11 of 246 and 93 of 336 | 0 |
+| Hands over (`switchover`) | 49 s | **6.5 s and 6.4 s** | 5 of 391 and 9 of 406 | 0 |
+
+So a service must connect again and repeat a write that failed. Afterwards the primary is another pod than
+before; both addresses follow it. The cluster of the drill had no archive for its log of changes. In prod the
+old primary first sends the rest of its log to R2, so the time there can be longer.
+
+With one instance, as in test, nobody can take over: the database is away until its pod is back.
 
 ## Connection and memory sizing
 
@@ -244,8 +264,8 @@ Memory of the add-on per environment:
 Measured at rest: about 0.25 GiB with one instance and 0.65 GiB with three.
 
 An instance may use at most 4 CPUs, a Pooler pod 1. On 2026-12-28 the busiest instance used 0.16 at
-rest. A change of a limit restarts the standbys, then the primary. With one instance, as in test,
-there is no Service `pg-ro`.
+rest. A change of a limit [replaces every instance](#when-every-instance-is-replaced). With one
+instance, as in test, there is no Service `pg-ro`.
 
 | | Test | Prod |
 | --- | --- | --- |

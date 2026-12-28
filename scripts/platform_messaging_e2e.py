@@ -805,14 +805,21 @@ PAUSE = (
 )
 
 
-def start_producer(run: Run, name: str, count: int = MESSAGES) -> None:
+# The verifiable producer never repeats a write unless its settings say so. These are
+# the defaults of a normal producer, so of a service.
+REPEATS = "retries=2147483647\\nenable.idempotence=true\\n"
+
+
+def start_producer(
+    run: Run, name: str, count: int = MESSAGES, settings: str = ""
+) -> None:
     """Write numbered messages in the background and keep what was acknowledged.
 
     With a ``count`` of -1 it writes until ``stop_producer``.
     """
     script = (
         f"cp /client/user-service.properties /tmp/{name}.properties;"
-        f" printf 'delivery.timeout.ms=180000\\n' >> /tmp/{name}.properties;"
+        f" printf 'delivery.timeout.ms=180000\\n{settings}' >> /tmp/{name}.properties;"
         f" (nohup {BIN}/kafka-verifiable-producer.sh --bootstrap-server {KAFKA_ADDRESS}"
         f" --topic {STREAM} --max-messages {count} --throughput {RATE} --acks -1"
         f" --value-prefix {value_prefix(name)}"
@@ -929,10 +936,10 @@ def roll(run: Run, name: str, unlimited: bool = False) -> float:
 
 
 def kafka_rollout_drill(run: Run) -> None:
-    """New limits restart the brokers one by one while a producer writes."""
+    """New limits restart the brokers one by one, and a service does not notice."""
     roll(run, KAFKA, unlimited=True)
     wait_for(run, "the replicas in sync", lambda: replicated(run), 300)
-    start_producer(run, "rollout", -1)
+    start_producer(run, "rollout", -1, REPEATS)
     run.deps.sleep(10.0)
     seconds = roll(run, KAFKA)
     wait_for(run, "the replicas in sync", lambda: replicated(run), 300)

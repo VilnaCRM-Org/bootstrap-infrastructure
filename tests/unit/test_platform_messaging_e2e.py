@@ -663,6 +663,16 @@ def test_a_rollout_goes_from_no_limit_to_the_limits_of_the_chart(
     )
     assert waits[0] < start < waits[1] < stop
     assert run.evidence[0]["longest_pause"] == pytest.approx(2.4)
+    # A service repeats its writes, and the drill allows no failed one.
+    assert "retries=2147483647" in cluster.calls[start]
+
+
+def test_the_producer_of_a_crash_shows_each_write_to_repeat(
+    cluster: Cluster, run: Any
+) -> None:
+    me.broker_drill(run)
+    made = next(call for call in cluster.calls if "nohup" in call)
+    assert "retries" not in made and "--max-messages 6000" in made
 
 
 def test_a_pod_that_is_gone_or_ends_is_not_ready(cluster: Cluster, run: Any) -> None:
