@@ -38,6 +38,10 @@ spec:
                 matchLabels:
                   {{- include "cloudflared.selector" . | nindent 18 }}
       {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       containers:
         - name: cloudflared
           image: {{ include "cloudflared.image" . | quote }}

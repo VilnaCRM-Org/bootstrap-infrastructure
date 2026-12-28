@@ -12,9 +12,10 @@ minors:
   "1.37": 2026-08-26
   "1.38": 2026-12-16
 # One entry per version, oldest first. Write `test` after the test cluster runs it, and
-# `prod` before the first prod server is touched. Prod runs each minor too:
+# `prod` before the first prod server is touched. Write `prod.done` when every server of prod
+# runs it: only then a lost server can join again (RI016). Prod runs each minor too:
 #
 #   - version: v1.35.8+k3s1
 #     test: {done: 2027-01-10}
-#     prod: {start: 2027-01-24, snapshot: pre-upgrade-main-1-1769212800}
+#     prod: {start: 2027-01-24, snapshot: pre-upgrade-main-1-1769212800, done: 2027-01-24}
 upgrades: []

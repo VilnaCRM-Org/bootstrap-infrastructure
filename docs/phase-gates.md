@@ -1,6 +1,7 @@
 # Progress and phase gates of the Kubernetes migration
 
-The migration plan of issue 307 has 408 stories: 404 in the phases P0 to P5 and 4 for the roadmap. Three scripts say how far it
+The migration plan of issue 307 has 408 stories: 404 in the phases P0 to P5 and 4 for the roadmap, which
+[left this migration](../specs/issue-307-k8s-native-platform/owner-decisions.md#custom-fields-leave-this-migration). Three scripts say how far it
 is and what is missing. They read files of this repository and change nothing on GitHub, except
 `story_register.py close --run`.
 
@@ -43,9 +44,9 @@ The gate of a story does not look at its own "Depends on" line.
    uv run python scripts/backlog_triage.py write
    ```
 
-After the merge of the joined pull request (910, 917, 925, 926 and 927) the texts that say "only in #…" are old: move these
-stories, and those that say "Not started on main, but built", to `merged_with_rest` or `done`, also in `phase-gates.json`, `p0-records.md` and `backlog-triage.json`. Run
-`close` only then.
+`issueOpen` follows the issue on GitHub. An issue that was closed after a check against `main` makes its story `done`; the closing
+comment is the evidence. The issue of a dropped story closes as "not planned": the story stays `dropped`, only `issueOpen` becomes `false`. After a merge, look for texts that still name the pull request as open, also in `phase-gates.json`,
+`p0-records.md` and `backlog-triage.json`.
 
 ## When a phase ends
 

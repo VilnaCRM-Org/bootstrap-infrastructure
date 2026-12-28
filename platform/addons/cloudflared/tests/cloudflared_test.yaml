@@ -38,6 +38,20 @@ tests:
           value: kubernetes.io/hostname
       - equal: {path: spec.strategy.rollingUpdate.maxUnavailable, value: 0}
       - equal: {path: spec.strategy.rollingUpdate.maxSurge, value: 1}
+  - it: prod gives up a lost server after 30 seconds, test keeps the default of Kubernetes
+    template: templates/deployment.yaml
+    values: [../values.yaml, ../values-prod.yaml]
+    asserts:
+      - equal:
+          path: spec.template.spec.tolerations
+          value:
+            - {key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 30}
+            - {key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 30}
+  - it: test has one server, so its pod waits there
+    template: templates/deployment.yaml
+    values: [../values.yaml, ../values-test.yaml]
+    asserts:
+      - notExists: {path: spec.template.spec.tolerations}
   - it: prod has a PodDisruptionBudget with minAvailable 1
     values: [../values.yaml, ../values-prod.yaml]
     template: templates/poddisruptionbudget.yaml

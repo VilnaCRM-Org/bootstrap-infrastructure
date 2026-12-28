@@ -132,6 +132,16 @@ tests:
     template: charts/traefik/templates/deployment.yaml
     asserts:
       - notContains: {path: "spec.template.spec.containers[0].ports", content: {name: load}, any: true}
+  - it: a rollout in prod adds a pod before it takes one, and a lost server is given up after 30 seconds
+    template: charts/traefik/templates/deployment.yaml
+    asserts:
+      - equal: {path: spec.replicas, value: 2}
+      - equal: {path: spec.strategy.rollingUpdate, value: {maxUnavailable: 0, maxSurge: 1}}
+      - equal:
+          path: spec.template.spec.tolerations
+          value:
+            - {key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 30}
+            - {key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 30}
   - it: the entry point of the load is on in test
     values: [../values.yaml, ../values-test.yaml]
     template: templates/gateway.yaml

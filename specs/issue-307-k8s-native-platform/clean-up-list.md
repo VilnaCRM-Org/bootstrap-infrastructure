@@ -1,7 +1,7 @@
 # Clean-up list: open issues and pull requests (S0.3, S0.5, S0.6)
 
 Written by `scripts/backlog_triage.py write` from `backlog-triage.json`, state of
-2026-12-26. Change the data, not this page. The rules are those of
+2026-12-26 (bootstrap-infrastructure: 2026-12-27). Change the data, not this page. The rules are those of
 [strategy 9.1](migration-strategy.md#91-rules). `check --live` names what
 changed on GitHub since then. Nothing on this page was done: a person
 approves it, one repository at a time, and the comment of each closing links
@@ -21,7 +21,7 @@ api-gateway-service, notification-service and rust-service-template.
 | crm | not counted | 44 | 0 | 34 | 1 | 0 | 1 | 0 | 0 | 8 | 0 |
 | php-service-template | not counted | 45 | 0 | 37 | 0 | 0 | 0 | 0 | 0 | 6 | 2 |
 | ui-toolkit | not counted | 19 | 0 | 7 | 0 | 0 | 0 | 0 | 0 | 3 | 9 |
-| bootstrap-infrastructure | 67 | 477 | 412 | 42 | 6 | 0 | 4 | 0 | 4 | 9 | 0 |
+| bootstrap-infrastructure | 67 | 399 | 341 | 38 | 6 | 0 | 4 | 0 | 4 | 6 | 0 |
 | website-infrastructure | 18 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 |
 | crm-infrastructure | 10 | 2 | 0 | 0 | 0 | 1 | 0 | 1 | 0 | 0 | 0 |
 | user-service-infrastructure | 39 | 6 | 0 | 0 | 0 | 0 | 5 | 0 | 1 | 0 | 0 |
@@ -56,15 +56,12 @@ api-gateway-service, notification-service and rust-service-template.
 | [php-service-template#163](https://github.com/VilnaCRM-Org/php-service-template/pull/163) | [Snyk] Security upgrade caddy from 2.10-alpine to 2.11-alpine | MERGE-FIRST | Labelled merge-first. |
 | [ui-toolkit#219](https://github.com/VilnaCRM-Org/ui-toolkit/pull/219) | ci(deps): bump the github-actions group across 1 directory with 12 updates | MERGE-FIRST | Dependency update. |
 | [ui-toolkit#218](https://github.com/VilnaCRM-Org/ui-toolkit/pull/218) | build(deps): bump the docker-base-images group across 1 directory with 2 updates | MERGE-FIRST | Dependency update. |
-| [bootstrap-infrastructure#935](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/935) | deps(actions): bump the actions group across 1 directory with 16 updates | MERGE-FIRST | Dependency update. |
-| [bootstrap-infrastructure#934](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/934) | deps(pulumi)(deps): bump pulumi from 3.223.0 to 3.280.0 in /pulumi/state-backend | MERGE-FIRST | Dependency update. |
-| [bootstrap-infrastructure#933](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/933) | deps(pulumi)(deps): bump pulumi from 3.223.0 to 3.280.0 in /pulumi/clusters | MERGE-FIRST | Dependency update. |
-| [bootstrap-infrastructure#932](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/932) | deps(uv): bump pytest from 9.0.3 to 9.2.0 | MERGE-FIRST | Dependency update. |
-| [bootstrap-infrastructure#931](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/931) | deps(uv): bump mutmut from 2.5.1 to 3.10.0 | MERGE-FIRST | New major version: merge only with green checks. |
-| [bootstrap-infrastructure#930](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/930) | deps(uv): bump import-linter from 2.11 to 2.17 | MERGE-FIRST | Dependency update. |
-| [bootstrap-infrastructure#916](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/916) | deps(pulumi)(deps): bump pulumi-cloudflare from 6.15.0 to 6.25.0 in /pulumi/state-backend | MERGE-FIRST | Dependency update. |
-| [bootstrap-infrastructure#914](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/914) | deps(pulumi)(deps): bump pulumi-random from 4.19.2 to 4.21.6 in /pulumi/state-backend | MERGE-FIRST | Dependency update. |
-| [bootstrap-infrastructure#913](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/913) | deps(pulumi)(deps): bump pulumi-cloudflare from 6.15.0 to 6.25.0 in /pulumi/clusters | MERGE-FIRST | Dependency update. |
+| [bootstrap-infrastructure#965](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/965) | deps(components): bump the cargo group across 2 directories with 1 update | MERGE-FIRST | Dependency update. |
+| [bootstrap-infrastructure#964](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/964) | deps(components): bump the gomod group in /components/github-verify with 2 updates | MERGE-FIRST | Dependency update. |
+| [bootstrap-infrastructure#963](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/963) | deps(docker): bump the docker group across 2 directories with 1 update | MERGE-FIRST | Dependency update. |
+| [bootstrap-infrastructure#956](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/956) | deps(actions): bump the github-actions group across 1 directory with 16 updates | MERGE-FIRST | Dependency update. |
+| [bootstrap-infrastructure#955](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/955) | deps(uv): bump the uv group across 1 directory with 13 updates | MERGE-FIRST | Dependency update. |
+| [bootstrap-infrastructure#954](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/954) | deps(pulumi)(deps): bump the pip group across 2 directories with 4 updates | MERGE-FIRST | Dependency update. |
 
 ## Close
 

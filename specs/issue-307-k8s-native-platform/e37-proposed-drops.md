@@ -1,11 +1,12 @@
 # E37: stories and tasks to drop, and deviations (proposal)
 
-**Nothing is decided.** The owner decides on each line. Until then the story stays open in `epics.md`. Nothing in the code
+**Only line 1 is decided:** the owner dropped S37.14 on 2026-12-27 ([decision](owner-decisions.md#dropped-stories)). The owner decides on each
+other line. Until then the story stays open in `epics.md`. Nothing in the code
 depends on these parts, and dropping them removes no code.
 
 | # | What | Proposal |
 | --- | --- | --- |
-| 1 | S37.14, two versions of a frontend by cookie | Drop |
+| 1 | S37.14, two versions of a frontend by cookie | **Dropped** |
 | 2 | S37.9, copies of real requests to the canary | Drop |
 | 3 | T37.4.4, a fallback Job for the metric plugin | Drop |
 | 4 | T37.5.3, the internal header `x-vilna-shadow-verified` | Drop |
