@@ -51,6 +51,7 @@ _LAYOUTS: dict[str, tuple[BucketSpec, ...]] = {
         BucketSpec("backups-pg"),
         BucketSpec("log-archive", {"type": "Age", "max_age_seconds": 400 * DAY}),
         BucketSpec("backups-copy-locked", {"type": "Age", "max_age_seconds": 30 * DAY}),
+        BucketSpec("backups-pg-locked", {"type": "Age", "max_age_seconds": 30 * DAY}),
         BucketSpec("pulumi-state-backup"),
         BucketSpec("key-escrow", {"type": "Indefinite"}),
     ),

@@ -17,7 +17,8 @@ rule that aborts incomplete multipart uploads after 7 days.
 | main (prod) | `backups-etcd` | none | k3s etcd snapshots (14 days, kept by k3s) |
 | main (prod) | `backups-pg` | none | Barman backups and WAL of the prod databases |
 | main (prod) | `log-archive` | Age, 400 days | log archive |
-| main (prod) | `backups-copy-locked` | Age, 30 days | second copy of the backups |
+| main (prod) | `backups-copy-locked` | Age, 30 days | second copy of the etcd snapshots |
+| main (prod) | `backups-pg-locked` | Age, 30 days | second copy of the database backups |
 | main (prod) | `pulumi-state-backup` | none | encrypted Pulumi state exports |
 | main (prod) | `key-escrow` | Indefinite | keys encrypted to the custodian |
 | rehearsal (test) | `backups-etcd-rehearsal` | none | rehearsal etcd snapshots |
@@ -71,6 +72,9 @@ permission that writes and cannot read, so "write only" is not possible; the loc
 | `backup-copy-etcd-read` | Item Read on `backups-etcd` | env `SOURCE_ACCESS_KEY_ID`, `SOURCE_SECRET_ACCESS_KEY` | `backup-copy` |
 | `backup-copy-locked` | Item Read/Write on `backups-copy-locked` | env `COPY_ACCESS_KEY_ID`, `COPY_SECRET_ACCESS_KEY` | `backup-copy` |
 | `state-copy` | Item Read/Write on `pulumi-state-backup` | env `CUSTODY_ACCESS_KEY_ID`, `CUSTODY_SECRET_ACCESS_KEY` | `state-copy` |
+
+The two tokens of the add-on `backup-copy` are not here: the owner makes them by hand and seals them
+([Backup copy](backup-copy.md#owner-steps)).
 
 In `contabo-pulumi.yml` the token reaches Pulumi as `CLOUDFLARE_API_TOKEN`:
 

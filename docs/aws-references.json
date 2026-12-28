@@ -44,6 +44,8 @@
   {
     "kind": "in use",
     "paths": [
+      "platform/addons/backup-copy/files/_sigv4.py",
+      "platform/addons/backup-copy/files/r2_objects.py",
       "scripts/_sigv4.py",
       "scripts/r2_objects.py",
       "tests/unit/r2_fakes.py",

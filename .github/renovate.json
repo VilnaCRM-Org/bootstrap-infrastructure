@@ -199,6 +199,21 @@
       "groupName": "platform addon uptime-page",
       "matchDepTypes": ["uptime-page"],
       "matchFileNames": ["platform/versions.yaml"]
+    },
+    {
+      "groupName": "platform addon backup-copy",
+      "matchDepTypes": ["backup-copy"],
+      "matchFileNames": ["platform/versions.yaml"]
+    },
+    {
+      "groupName": "platform addon cluster-dns",
+      "matchDepTypes": ["cluster-dns"],
+      "matchFileNames": ["platform/versions.yaml"]
+    },
+    {
+      "groupName": "platform addon restore-drill",
+      "matchDepTypes": ["restore-drill"],
+      "matchFileNames": ["platform/versions.yaml"]
     }
   ]
 }

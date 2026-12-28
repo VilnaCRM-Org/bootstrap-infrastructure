@@ -168,7 +168,8 @@ The brokers read `kafka-tls` and `kafka-admin` only when they start. Argo CD nev
 
 cert-manager writes only into its own namespace. In test and prod it runs a private CA and issues
 `kafka-tls` and `valkey-tls` (`storeCertificates` of that add-on). A small Job of the stores,
-`tls-copy`, fetches the certificate every 10 minutes:
+`tls-copy`, fetches the certificate every 10 minutes, at minute 3, 13 and so on. It does not start together with
+`user-service-reap`: probes of prod failed near the full 10 minutes, and starting Jobs are one suspected cause:
 
 | The account `tls-copy` of `kafka-test` may | It may not |
 | --- | --- |

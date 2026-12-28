@@ -1,0 +1,6 @@
+# Off until the owner starts it (docs/runbooks/postgres-restore-drill.md). In test each
+# drill compares the copy with `pg`, which it only reads.
+enabled: false
+restoreDrill:
+  drills:
+    latest: {schedule: "17 2 * * 0", compare: true}
