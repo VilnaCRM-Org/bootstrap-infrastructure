@@ -311,6 +311,41 @@ def test_a_late_run_asks_no_more_and_still_reports(
     assert "- b.test: not asked, the run took too long" in out
 
 
+def test_an_outage_of_the_first_cluster_leaves_time_for_the_second(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now, asked = [0.0], []
+
+    def advance(seconds: float) -> None:
+        now[0] += seconds
+
+    def no_answer(opener: object, target: probe.Target) -> str:
+        asked.append((target.host, now[0]))
+        advance(probe.TIMEOUT)
+        return "TimeoutError"
+
+    clock = types.SimpleNamespace(sleep=advance, monotonic=lambda: now[0])
+    monkeypatch.setattr(probe, "time", clock)
+    monkeypatch.setattr(probe, "problem", no_answer)
+    monkeypatch.setattr(
+        probe,
+        "targets",
+        lambda config, _: [
+            probe.Target(f"{config.stack}-{i}.test", False) for i in range(20)
+        ],
+    )
+    files = [str(STACKS / f"Pulumi.{name}.yaml") for name in ("rehearsal", "main")]
+    assert probe.main(files) == 1
+    first, second = (
+        [at for host, at in asked if host.startswith(name)]
+        for name in ("rehearsal", "main")
+    )
+    last = probe.PAUSE + probe.TIMEOUT
+    assert max(first) <= probe.BUDGET / 2 + last
+    assert min(second) <= probe.BUDGET / 2 + last
+    assert probe.BUDGET / 2 < max(second) <= probe.BUDGET + last
+
+
 def test_the_job_has_time_left_to_write_its_issue() -> None:
     text = (STACKS.parents[1] / ".github/workflows/contabo-site-probe.yml").read_text(
         encoding="utf-8"

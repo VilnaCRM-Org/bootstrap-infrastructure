@@ -1,6 +1,6 @@
 """What the API gateway answers to a visitor without a login (issue 356, S16.11).
 
-Read-only: three paths, only ``GET``, no body and no password. Each answer must carry
+Read-only: four paths, only ``GET``, no body and no password. Each answer must carry
 the header that the gateway adds to all of its answers, and come through Cloudflare. So
 an error page of Cloudflare or the edge does not count. The header is no proof: whoever
 controls the host can copy it.
@@ -24,8 +24,8 @@ from _site_probe import UNCACHED
 
 TIMEOUT = 15
 MARKER = "X-IAM-Policy-Version"
-# Routes of user-service. The gateway admits a visitor to the first one only.
-HEALTH, PRIVATE = "/api/health", "/api/users"
+# Routes of user-service. The gateway admits a visitor to the first two only.
+HEALTH, VERSION, PRIVATE = "/api/health", "/version.json", "/api/users"
 UNKNOWN = "/verify/no-such-route"
 # A documentation address (RFC 5737), which no visitor has.
 FORGED = "198.51.100.66"
@@ -52,6 +52,7 @@ class Check:
 CHECKS: Sequence[Check] = (
     Check("gateway", UNKNOWN, 404),
     Check("health without a login", HEALTH, 204),
+    Check("version without a login", VERSION, 200),
     Check("no login, no data", PRIVATE, 401),
     Check("forged proxy headers", PRIVATE, 401, FORGED_PROXY),
     Check("forged CF-Connecting-IP", PRIVATE, 401, {"CF-Connecting-IP": FORGED}, True),
@@ -108,7 +109,7 @@ def results(opener: Opener, host: str, login: str = "") -> list[tuple[str, str |
         text, answered = _ask(opener, host, check, login)
         found.append((check.name, text))
         if not answered:
-            # Five time limits in a row would hold up the checks of the other hosts.
+            # One time limit for each check in a row would hold up the checks of the other hosts.
             break
     return found
 
