@@ -41,12 +41,11 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 The ownership file as lines that the provision script reads:
   topic-prefix|topic|user|group-prefix|transactional-prefix <service> <name>
   grant <consumer> <topic> <operations> <group>
-`testUsers` are users too, but only in the environment test.
 */}}
 {{- define "kafka.grants" -}}
 {{- $file := .Files.Get "files/grants.yaml" | fromYaml -}}
-{{- $kinds := dict "topicPrefixes" "topic-prefix" "topics" "topic" "users" "user" "testUsers" "user" "groupPrefixes" "group-prefix" "transactionalPrefixes" "transactional-prefix" -}}
-{{- $prefixes := dict "topicPrefixes" true "topics" false "users" false "testUsers" false "groupPrefixes" true "transactionalPrefixes" true -}}
+{{- $kinds := dict "topicPrefixes" "topic-prefix" "topics" "topic" "users" "user" "groupPrefixes" "group-prefix" "transactionalPrefixes" "transactional-prefix" -}}
+{{- $prefixes := dict "topicPrefixes" true "topics" false "users" false "groupPrefixes" true "transactionalPrefixes" true -}}
 {{- $seen := dict -}}
 {{- range $service, $owned := $file.owners -}}
 {{- range $key, $names := $owned -}}
@@ -65,10 +64,8 @@ The ownership file as lines that the provision script reads:
 {{- end -}}
 {{- end -}}
 {{- end -}}
-{{- $_ := set $seen (printf "%s/%s/%s" $scope $service $name) (dict "scope" $scope "service" $service "name" $name "prefix" (get $prefixes $key)) -}}
-{{- if or (ne $key "testUsers") (eq $.Values.clientEnv "test") }}
+{{- $_ := set $seen (printf "%s/%s/%s" $scope $service $name) (dict "scope" $scope "service" $service "name" $name "prefix" (get $prefixes $key)) }}
 {{ get $kinds $key }} {{ $service }} {{ $name }}
-{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
