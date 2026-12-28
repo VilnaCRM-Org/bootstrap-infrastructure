@@ -1,0 +1,6 @@
+enabled: true
+store:
+  retention: 2d
+# iam-control is the only reader besides the monitoring (owner decision of 2026-12-26).
+gateway:
+  enabled: true

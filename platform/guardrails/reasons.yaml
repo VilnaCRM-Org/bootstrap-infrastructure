@@ -143,6 +143,10 @@ rbac:
     allow: [named-secret-read]
     reason: &copy The Job that copies the certificate of the store reads this one Secret, by name.
   - addon: cert-manager
+    object: Role/pg-server-tls-read
+    allow: [named-secret-read]
+    reason: *copy
+  - addon: cert-manager
     object: Role/valkey-tls-read
     allow: [named-secret-read]
     reason: *copy

@@ -87,7 +87,18 @@ transforms:
         # docs/edge-and-logs.md. Only these fields go on, each only in its form, so a
         # mail address, a token or a full address does not get into the archive.
         record.kind = "auth"
-        if starts_with(path.namespace, "api-gateway") { record.kind = "gateway" }
+        if starts_with(path.namespace, "api-gateway") {
+          record.kind = "gateway"
+          for_each(["decision_id", "route_id"]) -> |_i, name| {
+            id = downcase(to_string(get!(entry, [name])) ?? "")
+            if match(id, r'^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$') { record = set!(record, [name], id) }
+          }
+          # Short, so that no number of a person fits.
+          status = to_string(entry.status) ?? ""
+          if match(status, r'^[1-5]\d{2}$') { record.status = to_int(status) ?? null }
+          count = to_string(entry.count) ?? ""
+          if match(count, r'^\d{1,6}$') { record.count = to_int(count) ?? null }
+        }
         event = to_string(entry.audit_event) ?? ""
         if !match(event, r'^[a-z][a-z0-9_.]{0,63}$') { event = "invalid" }
         record.event = event
@@ -105,13 +116,14 @@ transforms:
         if is_ipv4(address) { record.source_net = ip_subnet!(address, "/16") + "/16" }
         if is_ipv6(address) { record.source_net = ip_subnet!(address, "/32") + "/32" }
         record.message = event
-      } else if path.namespace == "databases" && (entry.record != null || (entry == {} && !includes(["verdict", "copy", "check"], path.container))) {
+      } else if path.namespace == "databases" && (entry.record != null || (entry == {} && !includes(["verdict", "copy", "check", "tls-copy"], path.container))) {
         # A line of PostgreSQL. Statements and the details of errors hold customer data and
         # passwords (docs/databases.md, audit log), so only fields of a known form go on, and
         # the message up to its first colon, without everything from the first quote to the
         # last one, because PostgreSQL does not escape a quote inside a value. A line that is
-        # no JSON is a part of a longer one. Only the restore drill (`verdict`, `check`) and the
-        # backup copy (`copy`) write plain text; they print no row and stay readable.
+        # no JSON is a part of a longer one. Only the restore drill (`verdict`, `check`), the
+        # backup copy (`copy`) and the copy of the certificate (`tls-copy`) write plain text;
+        # they print no row and no content of a Secret, and stay readable.
         found = object(entry.record) ?? {}
         user = to_string(found.user_name) ?? ""
         if match(user, r'^[a-z_][a-z0-9_-]{0,62}$') { record.user = user }
@@ -159,6 +171,7 @@ transforms:
         text = replace(text, r'(?i)(?P<name>[a-z0-9_-]*(?:passw(?:or)?d|passphrase|pwd|_pass|\b(?:pass|sid|otp|csrf)\b|(?:private|encryption|enc|signing|master|jwt|app)[_-]?key|secret|token|api[_-]?key|access[_-]?key|authorization|cookie|credential|signature|session_?id|sessid)[a-z0-9_-]*\\?["\x27]?\]?\s*(?:=>|[=:])\s*)(?:\[(?:"(?:[^"\\]|\\.)*"|\x27(?:[^\x27\\]|\\.)*\x27|[^\]"\x27])*\]|\{[^{}]*\}|"(?:[^"\\]|\\.)*"|\x27(?:[^\x27\\]|\\.)*\x27|\\".*?\\"|[\[{"\x27\\].*|[^\s,;&}"\x27]+)', "${name}[secret]")
         text = replace(text, r'(?i)\b[a-z0-9._%+-]+(?:@|%40|\\u0040)[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z][a-z0-9-]*\b', "[mail]")
         text = replace(text, r'\b(?P<net>(?:\d{1,3}\.){2})\d{1,3}\.\d{1,3}\b', "${net}x.x")
+        text = replace(text, r'(?i)::ffff:[0-9a-f]{1,4}:[0-9a-f]{1,4}\b', "::ffff:x")
         text = replace(text, r'(?i)\b(?P<net>[0-9a-f]{3,4}:):[0-9a-f:]+', "${net}x")
         text = replace(text, r'(?i)\b(?P<net>[0-9a-f]{1,4}:[0-9a-f]{1,4}:)(?:[0-9a-f]{0,4}:){1,5}[0-9a-f]{0,4}', "${net}x")
         record.message = text

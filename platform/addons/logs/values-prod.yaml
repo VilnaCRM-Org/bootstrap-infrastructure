@@ -1,0 +1,10 @@
+# On after test, with the proxy (docs/edge-and-logs.md, "Let the API gateway read").
+enabled: false
+store:
+  retention: 3d
+  storage: 10Gi
+  maxDisk: 8GiB
+# Never `gateway` here: the store has no login (PT017).
+proxy:
+  enabled: false
+  namespace: api-gateway

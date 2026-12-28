@@ -30,6 +30,13 @@ USERS = {
 }
 
 
+GATEWAY = {
+    "namespace": "api-gateway",
+    "owner": "iam_owner",
+    "runtime": {"login": "iam_runtime", "direct": 40, "encryptedPassword": ""},
+}
+
+
 @pytest.fixture
 def tree(tmp_path: Path) -> Path:
     """The parts of the open add-ons that the module reads."""
@@ -80,6 +87,24 @@ def test_the_passwords_of_the_databases_are_sealed(tree: Path) -> None:
     assert len(values["databases"]["users"]["copy"]["encryptedPassword"]) > 100
     assert secret["metadata"]["namespace"] == "kube-system"
     assert secret["metadata"]["labels"]["vilna.io/dev-secret"] == "true"
+
+
+def test_both_logins_of_the_gateway_get_a_password(tree: Path) -> None:
+    file = tree / pt.ADDONS_DIR / "databases/values.yaml"
+    file.write_text(yaml.safe_dump({"databases": {"gateway": GATEWAY}}), "utf-8")
+    file.with_name("values-local.yaml").write_text("{}\n", encoding="utf-8")
+    _, values = ld.sealed_databases(tree, passwords())
+    entry = values["databases"]["gateway"]
+    assert len(entry["encryptedPassword"]) > 100
+    assert len(entry["runtime"]["encryptedPassword"]) > 100
+    names = {
+        item["metadata"]["name"]: item["stringData"]["username"]
+        for item in ld.secrets("databases", tree, passwords())
+    }
+    assert names == {
+        "gateway-login": "iam_owner",
+        "gateway-runtime-login": "iam_runtime",
+    }
 
 
 def write_projects(tree: Path, **destinations: list[str]) -> None:
