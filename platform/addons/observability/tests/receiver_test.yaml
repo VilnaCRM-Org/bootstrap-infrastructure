@@ -57,6 +57,10 @@ tests:
       - notMatchRegex: {path: spec.configRawYaml, pattern: 'https?://|heartbeat'}
         template: templates/alerting.yaml
         documentIndex: 1
+      # Else the old pod stays, without the Secret, and no message goes out.
+      - equal: {path: spec.rollingUpdateStrategy, value: RollingUpdate}
+        template: templates/alerting.yaml
+        documentIndex: 1
       - hasDocuments: {count: 2}
         template: templates/alerting.yaml
       - notEqual: {path: 'spec.groups[4].rules[0].alert', value: AlertsReachNobody}

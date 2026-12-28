@@ -40,6 +40,8 @@ spec:
     {{- toYaml .Values.alertmanager.image | nindent 4 }}
   replicaCount: 1
   serviceAccountName: vmalertmanager
+  # Kubernetes replaces the pod. By default the operator evicts it, and it has no right to.
+  rollingUpdateStrategy: RollingUpdate
   {{- $slack := eq .Values.alertmanager.receiver "slack" }}
   {{- $heartbeat := .Values.alertmanager.heartbeat }}
   {{- $issues := .Values.alertmanager.issues.enabled }}
