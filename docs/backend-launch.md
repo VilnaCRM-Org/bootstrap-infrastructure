@@ -274,7 +274,7 @@ Unit tests and chart tests state that these parts are off. Each of these pull re
 
 ### The gateway in test
 
-After the open rows of its table, and when the three services run:
+Steps 1 and 2 stand alone. The release (step 5) waits for the open rows of the table above and for Kafka, Valkey and PostgreSQL:
 
 1. Done with the merge that adds this line: the namespaces `api-gateway-secrets` and `argo-rollouts-api-gateway`, the
    controller, the [rights](#rights-at-the-kubernetes-api) and the Roles of [option 1](#option-1-in-detail). An Application may
