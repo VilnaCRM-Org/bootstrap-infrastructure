@@ -1,7 +1,7 @@
 # Package 8: the alert receiver and the checks from outside
 
 Hand-over to packages 4 and 6. In the code the sealed Slack address and the login of `api` are on for test; for prod the
-address is off, and the receiver is off in both. Nothing was tried on a live cluster or against a live host.
+address is off. The receiver is on for test and off for prod. Nothing was tried on a live cluster or against a live host.
 
 ## What is there
 
