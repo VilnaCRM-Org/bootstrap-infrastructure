@@ -90,6 +90,26 @@ def test_the_registers_run_on_a_schedule_and_alert() -> None:
     assert workflow["name"] in alert[True]["workflow_run"]["workflows"]
 
 
+def test_a_pull_request_gets_only_the_check_of_old_names_and_ids() -> None:
+    workflow = load("platform-registers.yml")
+    assert workflow[True]["pull_request"] is None
+    assert workflow["permissions"] == {"contents": "read"}
+    jobs = workflow["jobs"]
+    for name in ("expiry", "evidence"):
+        assert "github.event_name != 'pull_request'" in jobs[name]["if"]
+    job = jobs["old-names"]
+    # No condition may leave a pull request out, and the open file has a limit there.
+    assert "pull_request" not in job["if"] and "permissions" not in job
+    assert "close_out.py references --limits" in script(job)
+    # With one commit there would be no older register to compare with.
+    assert job["steps"][0]["with"]["fetch-depth"] == 2
+    assert "superseded_ids.py check --base" in script(job)
+    assert "secrets." not in (WORKFLOWS / "platform-registers.yml").read_text()
+    # A failed pull request opens no issue.
+    alert = load("nightly-failure-alert.yml")["jobs"]["alert"]
+    assert "github.event.workflow_run.event == 'schedule'" in alert["if"]
+
+
 def test_the_template_has_the_add_on_checklist() -> None:
     text = (ROOT / ".github/pull_request_template.md").read_text(encoding="utf-8")
     checklist = text.split("## New add-on or cluster component")[1]

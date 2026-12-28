@@ -54,6 +54,7 @@ from typing import Any
 import contabo_cloud_init as cloud_init
 import contabo_preapply_guard as guard
 import contabo_stack as stack_helpers
+import k3s_upgrades
 import yaml
 from _sigv4 import canonical_path, canonical_query, sigv4_signature
 from cryptography import x509
@@ -979,7 +980,7 @@ def _join_findings(
             f"the k3s pin {pin} differs from {version} of verified peer {peer}",
         )
         for peer in peers
-        if (version := _report_version(inputs, peer)) != pin
+        if (version := _running_version(inputs, peer)) != pin
     ]
 
 
@@ -1036,9 +1037,10 @@ def _rebuild_init_findings(
     return findings
 
 
-def _report_version(inputs: PlanInputs, peer: str) -> str:
-    """Return the k3s version of a verified peer's done report."""
-    return str(inputs.done_reports[peer]["k3sVersion"])
+def _running_version(inputs: PlanInputs, peer: str) -> str:
+    """Return the k3s version of a verified peer: its done report or a later upgrade."""
+    reported = str(inputs.done_reports[peer]["k3sVersion"])
+    return k3s_upgrades.running(inputs.root, reported, _utc_now().date())
 
 
 def _k3s_version(root: Path) -> str | None:

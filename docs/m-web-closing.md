@@ -47,7 +47,7 @@ Collected from outside, by a computer that is not a WireGuard peer. Times are in
 | S38.1 | Pin guard before every `up`. The signature is optional (owner, 2026-12-20) | The five issues and the change of the reinstall fields were not tried on a scratch server (9a) |
 | S38.2 | One order on the monthly term is recorded | Grants (12), term of the other orders (3) |
 | S38.3 | Access refuses a user without a policy: test of the owner, 2026-12-22 ([#751](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/751)) | Stop of one connector (16), VNC drill (15). The issue is closed already |
-| S39.2 | H1 to H8 are listed once. A missing input stops the run and names its step (test). `contabo-prod` and `contabo-test` have a required reviewer. No secret in the logs | Day of H4, date of H8, persons for H6 and H7 (1). The story names `infra-main` and `infra-rehearsal`; the environments have other names (10d) |
+| S39.2 | H1 to H8 are listed once. A missing input stops the run and names its step (test). `contabo-prod` and `contabo-test` have a required reviewer. No secret in the logs | Day of H4, date of H8, a person for H6 (1). The story names `infra-main` and `infra-rehearsal`; the environments have other names (10d) |
 | S39.3 | The gate stops a run for a zone that is not on Cloudflare | Day of the move and the DS record (1, 2). The gate does not print the two name servers, and the zones were made by hand (9e) |
 | S39.6 | Daily export with a restore check. Runs of 21, 22 and 23 December are good | The copy goes to GitHub, not to R2, no custodian key exists, and the monthly drill with a `pulumi preview` of the restored state was never done (14). Refused deletion (19). The alert opened once, on 2026-12-25; that it closes again is open (9d, 20) |
 | S39.7 | An apply waits for the reviewer. The outputs hold the server addresses, the tunnel ids and the cluster endpoints (`pulumi/clusters/__main__.py`), and no secret. The preview after both applies of the launch was empty | A rejected approval (13). Repeat after a failed paid create, and the refusal of an orphan, exist only as tests (9c) |
@@ -65,7 +65,7 @@ Claude writes the results into this page and the [M-WEB record](m-web-record.md)
 ### Dates and names, one message
 
 1. The day the name servers moved, for each zone (S39.3, S39.2). The day of the consent for the GitHub App (H8). A person
-   for the mail relay (H6) and for the two keys (H7).
+   for the mail relay (H6). The keys (H7) are with the owner.
 2. From Route53 Domains or the mails of the registrar: did a DS record exist before the move, when was it removed, and when
    was the new one added (S39.3)?
 3. From the Contabo order pages: order date and term of each of the four servers (S1.7, S38.2).
@@ -111,9 +111,9 @@ To differ, name the number and your answer. Claude then changes the text of the 
     - Export the rulesets and the classic protection of `main` and `deploy/prod` of `website`: `vilna-release` must not be exempt
       from the pull request on `main`, and nobody may delete or rewrite `deploy/prod` (S0.2, S37.2). Do not test with a push: `vilnacrm-app` is exempt, and its push would succeed.
 14. Custody and restore:
-    - Name two custodians, run `make cluster-secrets-verify-escrow ENV=test ESCROW_DIR=<folder>` and the same with `ENV=prod`, and fill the table of
+    - The owner is the only custodian. Run `make cluster-secrets-verify-escrow ENV=test ESCROW_DIR=<folder>` and the same with `ENV=prod`, and fill the table of
       [Cluster secrets](cluster-secrets.md) (S1.9).
-    - Switch the copy for the custodians on: [Custody](custody.md#switch-it-on) (S39.6).
+    - Switch the copy for the custodian on: [Custody](custody.md#switch-it-on) (S39.6).
     - Then once a month the drill [`state-restore`](runbooks/live-drills.md#state-restore) (S39.6).
 
 ### Drills

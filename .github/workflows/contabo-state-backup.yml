@@ -15,7 +15,7 @@ name: Contabo State Backup
 # the upload. `alert` opens one issue when an export fails or a scheduled run was missed,
 # and closes it after the next good run.
 #
-# `copy` stores both exports for the two custodians in R2 (docs/custody.md). It is off
+# `copy` stores both exports for the custodian in R2 (docs/custody.md). It is off
 # until the repository variable STATE_COPY_ENABLED is `true`.
 
 on:

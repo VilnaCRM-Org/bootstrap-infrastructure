@@ -13,6 +13,7 @@ import re
 import shutil
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +25,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 pt = importlib.import_module("platform_tree")
 ADDONS = ROOT / "platform/addons"
 KAFKA = ADDONS / "kafka"
+VALKEY = ADDONS / "valkey"
 FIXTURES = ROOT / "tests/fixtures/platform/messaging"
 GRANTS = yaml.safe_load((KAFKA / "files/grants.yaml").read_text(encoding="utf-8"))
 KINDS = {
@@ -355,10 +357,10 @@ def test_the_add_ons_are_pinned_and_off_in_local(name: str) -> None:
     values = load(f"platform/addons/{name}/values.yaml")
     assert values["enabled"] is False
     image = values["image"]
-    want = {"name": image["repository"], "tag": image["tag"], "digest": image["digest"]}
-    copy = values["tlsCopy"]["image"]
-    also = {"name": copy["repository"], "tag": copy["tag"], "digest": copy["digest"]}
-    assert pin["images"] == [want, also]
+    images = [image, values["tlsCopy"]["image"]]
+    images[1:1] = [values["exporter"]["image"]] if "exporter" in values else []
+    keys = {"name": "repository", "tag": "tag", "digest": "digest"}
+    assert pin["images"] == [{k: i[v] for k, v in keys.items()} for i in images]
     chart = load(f"platform/addons/{name}/Chart.yaml")
     assert image["tag"].split("-")[0] == chart["appVersion"]
     for env, home in (("local", name), ("test", f"{name}-test"), ("prod", name)):
@@ -452,6 +454,7 @@ def test_the_tenancy_drill_syncs_the_job_of_the_library(tmp_path: Path) -> None:
 @pytest.mark.skipif(shutil.which("helm") is None, reason="helm is not installed")
 def test_the_chart_renders_the_grants_that_the_tests_use() -> None:
     argv = ["helm", "template", "kafka", str(KAFKA), "--set", "enabled=true"]
+    argv += ["--set", "exporter.enabled=true"]
     argv += ["--values", str(KAFKA / "values-prod.yaml")]
     text = subprocess.run(argv, capture_output=True, text=True, check=True).stdout
     maps = {
@@ -459,9 +462,144 @@ def test_the_chart_renders_the_grants_that_the_tests_use() -> None:
         for doc in yaml.safe_load_all(text)
         if doc and doc["kind"] == "ConfigMap"
     }
-    assert sorted(maps["kafka-grants"]["grants"].strip().split("\n")) == sorted(
-        grant_lines()
-    )
+    lines = maps["kafka-grants"]["grants"].strip().split("\n")
+    assert sorted(lines) == sorted(grant_lines())
+
+
+@pytest.mark.skipif(shutil.which("helm") is None, reason="helm is not installed")
+@pytest.mark.parametrize("name", ["admin", "kafka-exporter"])
+def test_no_service_owns_a_user_of_the_platform(tmp_path: Path, name: str) -> None:
+    chart = tmp_path / "kafka"
+    shutil.copytree(KAFKA, chart)
+    grants = yaml.safe_load((KAFKA / "files/grants.yaml").read_text(encoding="utf-8"))
+    grants["owners"]["user-service"]["users"].append(name)
+    (chart / "files/grants.yaml").write_text(yaml.safe_dump(grants), encoding="utf-8")
+    argv = ["helm", "template", "kafka", str(chart), "--set", "enabled=true"]
+    argv += ["--values", str(chart / "values-prod.yaml")]
+    result = subprocess.run(argv, capture_output=True, text=True, check=False)
+    assert result.returncode and f"{name} belongs to the platform" in result.stderr
+
+
+# ------------------------------------------------------- user of the Kafka metrics
+
+DENIED = "org.apache.kafka.common.errors.SaslAuthenticationException: failed"
+
+
+class ExporterUser:
+    """The script exporter-user.sh with a stand-in for the tools of Kafka."""
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        for name in ("user", "admin", "tls", "bin", "tmp"):
+            (root / name).mkdir()
+        (root / "admin/password").write_text("a" * 32, encoding="utf-8")
+        (root / "user/password").write_text("b" * 32, encoding="utf-8")
+        tool = FAKE_TOOL.replace(
+            "case",
+            'if [[ -f "$FAKE/login" && "$*" == *-user/kafka-exporter* ]]; then\n'
+            '  cat "$FAKE/login" >&2; exit 1\nfi\ncase',
+            1,
+        )
+        for name in ("topics", "acls", "configs"):
+            path = root / "bin" / f"kafka-{name}.sh"
+            path.write_text(tool, encoding="utf-8")
+            path.chmod(0o755)
+
+    def run(self) -> tuple[int, str]:
+        env = {
+            "PATH": os.environ["PATH"],
+            "BOOTSTRAP": "kafka.kafka.svc:9093",
+            "EXPORTER_ROOT": str(self.root),
+            "KAFKA_BIN": str(self.root / "bin"),
+            "WORK_DIR": str(self.root / "tmp"),
+            "FAKE": str(self.root / "bin"),
+        }
+        result = subprocess.run(
+            ["bash", str(KAFKA / "files/exporter-user.sh")],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        return result.returncode, result.stdout + result.stderr
+
+    def write(self, name: str, text: str) -> None:
+        (self.root / name).write_text(text, encoding="utf-8")
+
+    def calls(self) -> list[str]:
+        log = self.root / "bin/log"
+        lines = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+        return [re.sub(r"--bootstrap.*?exporter-user/", "", line) for line in lines]
+
+
+@pytest.fixture
+def exporter_user(tmp_path: Path) -> ExporterUser:
+    return ExporterUser(tmp_path)
+
+
+RIGHTS = [
+    "kafka-acls.sh admin --add --allow-principal User:kafka-exporter "
+    f"--operation Describe --{kind} *"
+    for kind in ("topic", "group")
+]
+
+
+def test_the_user_of_the_metrics_is_made_in_a_running_kafka(
+    exporter_user: ExporterUser,
+) -> None:
+    exporter_user.write("bin/login", DENIED)
+    code, output = exporter_user.run()
+    assert code == 0 and output.endswith("changes: 3\n")
+    alter, *rights = exporter_user.calls()
+    assert alter.startswith("kafka-configs.sh admin --alter --entity-type users")
+    assert "--entity-name kafka-exporter --add-config-file" in alter
+    assert rights == RIGHTS
+    assert "b" * 32 not in output + alter
+
+
+def test_the_user_of_the_metrics_is_left_alone_when_it_works(
+    exporter_user: ExporterUser,
+) -> None:
+    # The format that Kafka 4.3.2 prints.
+    entry = "(principal=User:kafka-exporter, host=*, operation=DESCRIBE,"
+    entry += " permissionType=ALLOW)"
+    exporter_user.write("bin/kafka-acls.sh.txt", f"\t{entry}\n")
+    assert exporter_user.run() == (0, "changes: 0\n")
+    assert exporter_user.calls() == []
+
+
+@pytest.mark.parametrize("password", ["", "short", "b" * 30 + '"; x', "b" * 129])
+def test_an_empty_or_bad_password_changes_no_user(
+    exporter_user: ExporterUser, password: str
+) -> None:
+    exporter_user.write("user/password", password)
+    exporter_user.write("bin/login", DENIED)
+    code, output = exporter_user.run()
+    assert code == 1 and "nothing was changed" in output
+    assert exporter_user.calls() == []
+
+
+def test_a_broken_connection_is_not_a_wrong_password(
+    exporter_user: ExporterUser,
+) -> None:
+    exporter_user.write("bin/login", "org.apache.kafka.TimeoutException: no node")
+    code, output = exporter_user.run()
+    assert code == 1 and "cannot check the login" in output
+    assert exporter_user.calls() == []
+
+
+@pytest.mark.skipif(shutil.which("helm") is None, reason="helm is not installed")
+@pytest.mark.parametrize("env", ["test", "prod"])
+def test_the_metrics_never_restart_a_broker(env: str) -> None:
+    def render(*more: str) -> str:
+        argv = ["helm", "template", "kafka", str(KAFKA), *more]
+        argv += ["--values", str(KAFKA / f"values-{env}.yaml")]
+        argv += ["--show-only", "templates/statefulset.yaml"]
+        return subprocess.run(argv, capture_output=True, text=True, check=True).stdout
+
+    on = ("--set", "exporter.enabled=true", "--set", "sealed.exporter=AgBmaXh0dXJl")
+    assert render(*on) == render("--set", "exporter.enabled=false")
 
 
 # ------------------------------------------------------------- start of the cache
@@ -552,3 +690,106 @@ def test_a_pod_of_the_cache_stops_when_it_would_have_to_guess(
 ) -> None:
     code, primary, seconds = start_cache(tmp_path, "valkey-0", answers)
     assert (code, primary, seconds) == (1, "", 90)
+
+
+# ------------------------------------------------------- user of the metrics of Valkey
+
+FAKE_SERVER = """#!/bin/sh
+echo "$*" >> "$FAKE/log"
+case "$*" in
+  *"-h away.example"*) echo "Could not connect" >&2; exit 1 ;;
+  *"-h late.example"*"acl list")
+    [ "$(grep -c "late.example.*acl list" "$FAKE/log")" -ge 3 ] || exit 1
+    cat "$FAKE/users" ;;
+  *"acl list") cat "$FAKE/users" ;;
+  *"-h refuses.example"*) echo "ERR no" ;;
+  *) echo OK ;;
+esac
+"""
+PASSWORD = "e" * 24
+
+
+@pytest.fixture
+def metrics_user(tmp_path: Path) -> Callable[..., tuple[int, str, list[str]]]:
+    """Run the real exporter-user.sh; return its exit code, output and changes."""
+    tools = {"valkey-cli": FAKE_SERVER, "timeout": '#!/bin/sh\nshift\nexec "$@"\n'}
+    tools["sleep"] = "#!/bin/sh\n"
+    for name, text in tools.items():
+        (tmp_path / name).write_text(text, encoding="utf-8")
+        (tmp_path / name).chmod(0o755)
+    service = "user user-service on #0 ~us:* resetchannels -@all +get\n"
+    (tmp_path / "users").write_text(service, encoding="utf-8")
+
+    def run(*pods: str, own: str = PASSWORD) -> tuple[int, str, list[str]]:
+        for name, text in {"platform": "p" * 24, "exporter": own}.items():
+            (tmp_path / name).mkdir(exist_ok=True)
+            (tmp_path / name / "password").write_text(text, encoding="utf-8")
+        env = {"PATH": f"{tmp_path}:/usr/bin:/bin", "FAKE": str(tmp_path)}
+        env |= {"SECRETS": str(tmp_path), "DOMAIN": "example"}
+        argv = ["sh", str(VALKEY / "files/exporter-user.sh"), *pods]
+        done = subprocess.run(  # nosec B603
+            argv, env=env, capture_output=True, text=True, check=False, timeout=60
+        )
+        log = tmp_path / "log"
+        lines = log.read_text(encoding="utf-8").splitlines() if log.is_file() else []
+        text = done.stdout + done.stderr
+        assert PASSWORD not in text + "".join(lines) and "p" * 24 not in "".join(lines)
+        return done.returncode, text, [x for x in lines if not x.endswith("acl list")]
+
+    return run
+
+
+def test_the_metrics_get_one_user_with_two_rights(
+    metrics_user: Callable[..., tuple[int, str, list[str]]], tmp_path: Path
+) -> None:
+    code, text, changes = metrics_user("valkey-0", "valkey-history-0")
+    # printf %s "$PASSWORD" | sha256sum
+    digest = "06d0fefb1dec95440c204430f4071dec05f9bf467031409aa3262b7c2031216c"
+    rule = f"acl setuser exporter reset on #{digest} +info +cluster|info"
+    assert (code, text) == (0, "valkey-0: changed\nvalkey-history-0: changed\n")
+    # Only this user, so no login of a service can change.
+    assert [line.partition(" acl ")[2] for line in changes] == [rule[4:]] * 2
+    # What Valkey 9.2.2 listed after that command.
+    listed = f"user exporter on #{digest} resetchannels -@all +info +cluster|info\n"
+    with (tmp_path / "users").open("a", encoding="utf-8") as users:
+        users.write(listed)
+    (tmp_path / "log").unlink()
+    assert metrics_user("valkey-0") == (0, "valkey-0: no change\n", [])
+
+
+@pytest.mark.parametrize("own", ["", "e" * 23, "e" * 129, "e" * 24 + ";", "p" * 24])
+def test_a_bad_password_of_the_metrics_changes_nothing(
+    metrics_user: Callable[..., tuple[int, str, list[str]]], tmp_path: Path, own: str
+) -> None:
+    code, text, _changes = metrics_user("valkey-0", own=own)
+    assert code == 1 and "nothing was changed" in text
+    assert not (tmp_path / "log").exists()
+
+
+def test_one_silent_pod_does_not_stop_the_others(
+    metrics_user: Callable[..., tuple[int, str, list[str]]],
+) -> None:
+    # The network rules of the new pod of the Job come late.
+    assert metrics_user("late")[:2] == (0, "late: changed\n")
+    code, text, _changes = metrics_user("away", "refuses", "valkey-1")
+    assert code == 1 and "valkey-1: changed" in text
+    assert "away does not answer" in text and "refuses refused the user" in text
+
+
+@pytest.mark.skipif(shutil.which("helm") is None, reason="helm is not installed")
+@pytest.mark.parametrize("env", ["test", "prod"])
+def test_the_metrics_change_nothing_that_runs_in_a_store(env: str) -> None:
+    def render(*more: str) -> dict[tuple[str, str], Any]:
+        argv = ["helm", "template", "valkey", str(VALKEY), *more]
+        argv += ["--values", str(VALKEY / f"values-{env}.yaml")]
+        text = subprocess.run(argv, capture_output=True, text=True, check=True).stdout
+        items = [item for item in yaml.safe_load_all(text) if item]
+        return {(item["kind"], item["metadata"]["name"]): item for item in items}
+
+    off = render()
+    on = render("--set", "exporter.enabled=true", "--set", "sealed.exporter=AgBmaXh0")
+    assert {key: on[key] for key in off} == off
+    assert ("CronJob", "exporter-user") in on and (
+        "CronJob",
+        "exporter-user",
+    ) not in off

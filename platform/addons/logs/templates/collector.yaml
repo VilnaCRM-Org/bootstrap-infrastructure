@@ -51,6 +51,9 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: spec.nodeName
+            # Not one for each CPU of the node, which need more memory than the limit.
+            - name: VECTOR_THREADS
+              value: {{ .Values.collector.threads | quote }}
             {{- if .Values.archive.enabled }}
             - name: AWS_ACCESS_KEY_ID
               valueFrom:

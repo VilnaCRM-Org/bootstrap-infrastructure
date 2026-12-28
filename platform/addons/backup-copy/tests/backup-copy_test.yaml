@@ -1,0 +1,64 @@
+suite: backup copy
+templates: [templates/backup-copy.yaml]
+release: {name: backup-copy, namespace: backup-copy}
+tests:
+  - it: renders nothing with the committed values
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: needs an image with a digest
+    values: [backup-copy_on.yaml]
+    set: {image.digest: ""}
+    asserts:
+      - failedTemplate: {errorPattern: sha256 digest}
+  - it: needs the account
+    values: [backup-copy_on.yaml]
+    set: {backupCopy.accountId: ""}
+    asserts:
+      - failedTemplate: {errorPattern: accountId}
+  - it: copies the databases twice an hour, and never the snapshots of etcd
+    values: [backup-copy_on.yaml]
+    asserts:
+      - hasDocuments: {count: 5}
+      - equal: {path: spec.schedule, value: "27,57 * * * *"}
+        documentIndex: 4
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].command
+          content: --bucket=backups-pg
+        documentIndex: 4
+      - equal: {path: spec.jobTemplate.spec.template.spec.automountServiceAccountToken, value: false}
+        documentIndex: 4
+  - it: deletes the old copies too
+    values: [backup-copy_on.yaml]
+    documentSelector: {path: metadata.name, value: copy-backups-pg}
+    asserts:
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].command
+          content: --prune
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content: {name: BACKUP_SSE_KEY, valueFrom: {secretKeyRef: {name: backup-copy, key: BACKUP_SSE_KEY}}}
+  - it: does not render without a sealed value
+    values: [backup-copy_on.yaml]
+    set:
+      backupCopy.encrypted.COPY_ACCESS_KEY_ID: ""
+    asserts:
+      - failedTemplate: {errorPattern: the sealed value COPY_ACCESS_KEY_ID is required}
+  - it: carries the whole script
+    values: [backup-copy_on.yaml]
+    documentSelector: {path: kind, value: ConfigMap}
+    asserts:
+      - matchRegex: {path: 'data["backup_copy.py"]', pattern: "def prove_lock"}
+      - matchRegex: {path: 'data["r2_objects.py"]', pattern: "class Bucket"}
+      - matchRegex: {path: 'data["_sigv4.py"]', pattern: "def sigv4_signature"}
+  - it: lets nothing connect to the pod
+    values: [backup-copy_on.yaml]
+    documentSelector: {path: metadata.name, value: default-deny}
+    asserts:
+      - equal: {path: spec, value: {podSelector: {}, policyTypes: [Ingress, Egress]}}
+  - it: gives the pod only names and the object store
+    values: [backup-copy_on.yaml]
+    documentIndex: 2
+    asserts:
+      - isKind: {of: NetworkPolicy}
+      - contains: {path: spec.policyTypes, content: Ingress}
+      - notExists: {path: spec.ingress}

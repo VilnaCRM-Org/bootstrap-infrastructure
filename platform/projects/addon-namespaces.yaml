@@ -39,6 +39,9 @@ spec:
       name: argo-rollouts-user-service
     - group: ''
       kind: Namespace
+      name: backup-copy
+    - group: ''
+      kind: Namespace
       name: cert-manager
     - group: ''
       kind: Namespace

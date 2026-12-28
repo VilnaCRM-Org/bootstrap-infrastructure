@@ -1,0 +1,27 @@
+suite: cluster dns
+templates: [templates/coredns.yaml]
+release: {name: cluster-dns, namespace: cluster-dns}
+tests:
+  - it: renders nothing with the default values
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: keeps two pods in prod
+    values: [../values-prod.yaml]
+    asserts:
+      - hasDocuments: {count: 2}
+      - equal: {path: metadata.namespace, value: kube-system}
+      - equal: {path: spec.scaleTargetRef, value: {apiVersion: apps/v1, kind: Deployment, name: coredns}}
+        documentIndex: 0
+      - equal: {path: spec.minReplicas, value: 2}
+        documentIndex: 0
+      - equal: {path: spec.maxReplicas, value: 2}
+        documentIndex: 0
+      - equal: {path: spec.maxUnavailable, value: 1}
+        documentIndex: 1
+      - equal: {path: spec.selector.matchLabels, value: {k8s-app: kube-dns}}
+        documentIndex: 1
+  - it: refuses a single pod
+    values: [../values-prod.yaml]
+    set: {replicas: 1}
+    asserts:
+      - failedTemplate: {errorPattern: at least 2 replicas}

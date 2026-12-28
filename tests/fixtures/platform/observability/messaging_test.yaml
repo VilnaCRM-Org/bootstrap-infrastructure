@@ -1,4 +1,5 @@
-# vmalert-tool tests of platform/addons/observability/templates/messaging.yaml with
+# vmalert-tool tests of platform/addons/observability/templates/messaging.yaml and
+# kafka.yaml and valkey.yaml with
 # messaging-values.yaml: three brokers that need two, and a cache of two that needs one.
 rule_files:
   - rules.yaml
@@ -71,3 +72,109 @@ tests:
           - exp_labels: {severity: warning, namespace: valkey, workload: valkey}
             exp_annotations:
               summary: A pod of valkey/valkey restarted more than 3 times in an hour.
+
+  - name: partitions without all replicas are reported after 10 minutes and clear again (S29.7)
+    interval: 1m
+    input_series:
+      - series: kafka_topic_partitions{namespace="observability",job="kafka-exporter",topic="user.events.v1"}
+        values: 3x60
+      # A restart of 5 minutes, then a broker that stays away until minute 40.
+      - series: kafka_topic_partition_under_replicated_partition{namespace="observability",job="kafka-exporter",topic="user.events.v1",partition="0"}
+        values: 0x4 1x4 0x9 1x19 0x20
+      - series: kafka_topic_partition_under_replicated_partition{namespace="observability",job="kafka-exporter",topic="user.events.v1",partition="1"}
+        values: 0x4 1x4 0x9 1x19 0x20
+      # A service that writes the same name counts for nothing.
+      - series: kafka_topic_partition_under_replicated_partition{namespace="website",job="kafka-exporter",topic="x",partition="0"}
+        values: 1x60
+    alert_rule_test:
+      - {eval_time: 12m, groupname: kafka, alertname: KafkaUnderReplicatedPartitions, exp_alerts: []}
+      - {eval_time: 28m, groupname: kafka, alertname: KafkaUnderReplicatedPartitions, exp_alerts: []}
+      - eval_time: 35m
+        groupname: kafka
+        alertname: KafkaUnderReplicatedPartitions
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: 2 partitions of Kafka have too few replicas in sync for 10 minutes. One more loss may stop the writes.
+      - {eval_time: 45m, groupname: kafka, alertname: KafkaUnderReplicatedPartitions, exp_alerts: []}
+      - {eval_time: 45m, groupname: kafka, alertname: MetricsSourceMissing, exp_alerts: []}
+
+  - name: an exporter that names no topic is reported
+    interval: 1m
+    input_series:
+      - series: kafka_brokers{namespace="observability",job="kafka-exporter"}
+        values: 3x60
+    alert_rule_test:
+      - {eval_time: 10m, groupname: kafka, alertname: MetricsSourceMissing, exp_alerts: []}
+      - eval_time: 20m
+        groupname: kafka
+        alertname: MetricsSourceMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, job: kafka-exporter, namespace: observability}
+            exp_annotations:
+              summary: No topic of Kafka is measured, so nobody is told about missing replicas.
+
+  - name: a store of Valkey that is nearly full is reported, a half full one is not
+    interval: 1m
+    input_series:
+      - series: redis_memory_max_bytes{namespace="observability",job="valkey-exporter",store="valkey",store_pod="valkey-0"}
+        values: 100x60
+      - series: redis_memory_max_bytes{namespace="observability",job="valkey-exporter",store="valkey",store_pod="valkey-1"}
+        values: 100x60
+      - series: redis_memory_used_bytes{namespace="observability",job="valkey-exporter",store="valkey",store_pod="valkey-0"}
+        values: 50x20 90x40
+      - series: redis_memory_used_bytes{namespace="observability",job="valkey-exporter",store="valkey",store_pod="valkey-1"}
+        values: 50x60
+    alert_rule_test:
+      - {eval_time: 20m, groupname: valkey, alertname: ValkeyNearlyFull, exp_alerts: []}
+      - eval_time: 30m
+        groupname: valkey
+        alertname: ValkeyNearlyFull
+        exp_alerts:
+          - exp_labels: {severity: warning, store: valkey}
+            exp_annotations:
+              summary: valkey uses 90% of its memory. When it is full, it refuses every write.
+
+  - name: a replica that does not follow is reported after 10 minutes and clears again
+    interval: 1m
+    input_series:
+      - series: redis_up{namespace="observability",job="valkey-exporter",store="valkey",store_pod="valkey-0"}
+        values: 1x80
+      - series: redis_up{namespace="observability",job="valkey-exporter",store="valkey",store_pod="valkey-1"}
+        values: 1x80
+      # A restart of 5 minutes, then a broken link until minute 40.
+      - series: redis_master_link_up{namespace="observability",job="valkey-exporter",store="valkey",store_pod="valkey-1",master_host="valkey-0"}
+        values: 1x4 0x4 1x9 0x19 1x40
+      # A service that writes the same name counts for nothing.
+      - series: redis_master_link_up{namespace="website",job="valkey-exporter",store="valkey",store_pod="x"}
+        values: 1x80
+    alert_rule_test:
+      - {eval_time: 12m, groupname: valkey, alertname: ValkeyReplicaMissing, exp_alerts: []}
+      - {eval_time: 28m, groupname: valkey, alertname: ValkeyReplicaMissing, exp_alerts: []}
+      - eval_time: 35m
+        groupname: valkey
+        alertname: ValkeyReplicaMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, store: valkey}
+            exp_annotations:
+              summary: valkey has no replica that follows it for 10 minutes. The loss of one more pod loses its data.
+      - {eval_time: 45m, groupname: valkey, alertname: ValkeyReplicaMissing, exp_alerts: []}
+      - {eval_time: 45m, groupname: valkey, alertname: MetricsSourceMissing, exp_alerts: []}
+
+  - name: a store that refuses the user of the metrics is reported, but not as a lost replica
+    interval: 1m
+    input_series:
+      - series: redis_up{namespace="observability",job="valkey-exporter",store="valkey",store_pod="valkey-0"}
+        values: 0x60
+      - series: redis_up{namespace="observability",job="valkey-exporter",store="valkey",store_pod="valkey-1"}
+        values: 0x60
+    alert_rule_test:
+      - {eval_time: 15m, groupname: valkey, alertname: MetricsSourceMissing, exp_alerts: []}
+      - {eval_time: 30m, groupname: valkey, alertname: ValkeyReplicaMissing, exp_alerts: []}
+      - eval_time: 30m
+        groupname: valkey
+        alertname: MetricsSourceMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, job: valkey-exporter, store: valkey}
+            exp_annotations:
+              summary: Not every pod of valkey is measured, so nobody is told that it is full.

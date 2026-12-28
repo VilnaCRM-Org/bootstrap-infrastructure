@@ -1,0 +1,6 @@
+apiVersion: v2
+name: cluster-dns
+description: Keeps a second pod of the CoreDNS that k3s deploys (docs/cluster-dns.md). Local chart without an upstream.
+type: application
+version: 0.1.0
+appVersion: 0.1.0

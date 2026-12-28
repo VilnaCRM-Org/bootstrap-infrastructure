@@ -30,6 +30,7 @@ import platform_tree as pt
 
 ARTIFACT_DIR = ".artifacts/platform-messaging"
 FIXTURES = "tests/fixtures/platform/messaging"
+EXPORTER_ON = "tests/fixtures/platform/kafka-exporter.yaml"
 CONSUMER = "tests/charts/vilna-service-consumer"
 LIBRARY = "charts/vilna-service"
 SERVICES = ("user-service", "api-gateway-service", "notification-service")
@@ -45,10 +46,17 @@ KAFKA_USERS = {
 }
 VALKEY_USERS = (*SERVICES, "core-service")
 KAFKA = "kafka"
+BROKERS = "statefulset/kafka"
 KAFKA_TEST = "kafka-test"
 VALKEY = "valkey"
+EXPORTER = "kafka-exporter"
+EXPORTER_USER = "kafka-exporter-user"
+VALKEY_EXPORTER = "valkey-exporter"
+VALKEY_EXPORTER_ON = "tests/fixtures/platform/valkey-exporter.yaml"
 KAFKA_CLIENT = "kafka-client"
 VALKEY_CLIENT = "valkey-client"
+OBSERVABILITY = "observability"
+SCRAPER = "vmagent"
 VALKEY_LABELS = {
     "vilna.io/egress-valkey": "true",
     "vilna.io/egress-valkey-history": "true",
@@ -257,7 +265,8 @@ def pinned_image(repo: Path, addon: str) -> str:
 def install_secrets(run: Run) -> None:
     """Create the namespaces, the throwaway Secrets and the client pods."""
     names = {name for users in KAFKA_USERS.values() for name in users}
-    for name in ("admin", "platform", *sorted(names), *VALKEY_USERS):
+    platform = ("admin", EXPORTER, "platform", VALKEY_EXPORTER)
+    for name in (*platform, *sorted(names), *VALKEY_USERS):
         run.tokens.setdefault(name, secrets.token_hex(20))
     tls = make_certificates(run)
     run.apply(namespace(KAFKA, {}), namespace(VALKEY, {}))
@@ -268,8 +277,10 @@ def install_secrets(run: Run) -> None:
     run.apply(
         secret(KAFKA, "kafka-tls", tls[KAFKA]),
         secret(KAFKA, "kafka-admin", {"password": run.tokens["admin"]}),
+        secret(KAFKA, EXPORTER, {"password": run.tokens[EXPORTER]}),
         secret(VALKEY, "valkey-tls", tls[VALKEY]),
         secret(VALKEY, "valkey-acl", {**acl, "platform": run.tokens["platform"]}),
+        secret(VALKEY, VALKEY_EXPORTER, {"password": run.tokens[VALKEY_EXPORTER]}),
     )
     for service, users in KAFKA_USERS.items():
         keys = {user: run.tokens[user] for user in users}
@@ -282,6 +293,11 @@ def install_secrets(run: Run) -> None:
         run.apply(service_namespace(service), secret(service, "drill-client", data))
         run.apply(client_pod(service, VALKEY_CLIENT, image, VALKEY_LABELS))
     install_clients(run, KAFKA, ("admin",), tls[KAFKA]["ca.crt"])
+    # Stands for vmagent, the only pod that the exporter lets in.
+    data = {"ca.crt": tls[VALKEY]["ca.crt"]}
+    labels = {"app.kubernetes.io/name": SCRAPER}
+    run.apply(namespace(OBSERVABILITY, {}), secret(OBSERVABILITY, "drill-client", data))
+    run.apply(client_pod(OBSERVABILITY, SCRAPER, image, labels))
 
 
 def service_namespace(service: str) -> dict[str, Any]:
@@ -338,8 +354,11 @@ def install_addons(run: Run) -> None:
 
 def render_addon(run: Run, name: str, env: str) -> str:
     """Render one add-on, switched on."""
-    runner = run.deps.runner
-    return pt.render_enabled_addon(run.cfg.repo, name, env, run.helm, runner)
+    runner, repo = run.deps.runner, run.cfg.repo
+    # No environment has the exporter on until the owner seals its password.
+    on = {KAFKA: EXPORTER_ON, VALKEY: VALKEY_EXPORTER_ON}
+    extra = [repo / on[name]] if name in on else []
+    return pt.render_enabled_addon(repo, name, env, run.helm, runner, extra)
 
 
 def apply_store(run: Run, name: str) -> None:
@@ -410,6 +429,19 @@ def unchanged(_declaration: dict[str, Any]) -> None:
     """Leave the declaration as it is."""
 
 
+def job_end(run: Run, job: str) -> tuple[bool, str]:
+    """Wait for the end of a Job of kafka; return whether it succeeded, with its log."""
+
+    def finished() -> bool:
+        status = run.kube.json("get", "job", "-n", KAFKA, job).get("status", {})
+        return bool(status.get("succeeded") or status.get("failed"))
+
+    wait_for(run, f"the end of {job}", finished, 300)
+    status = run.kube.json("get", "job", "-n", KAFKA, job)["status"]
+    log = run.kube.run("logs", "-n", KAFKA, f"job/{job}")
+    return bool(status.get("succeeded")), log
+
+
 def provision(
     run: Run,
     chart: Path,
@@ -424,15 +456,7 @@ def provision(
     # The same declaration gives the same name.
     run.kube.run("delete", "job", "-n", KAFKA, job, "--ignore-not-found")
     run.apply(config, item)
-
-    def finished() -> bool:
-        status = run.kube.json("get", "job", "-n", KAFKA, job).get("status", {})
-        return bool(status.get("succeeded") or status.get("failed"))
-
-    wait_for(run, f"the end of {job}", finished, 300)
-    status = run.kube.json("get", "job", "-n", KAFKA, job)["status"]
-    log = run.kube.run("logs", "-n", KAFKA, f"job/{job}")
-    return bool(status.get("succeeded")), log
+    return job_end(run, job)
 
 
 def changes(log: str) -> int:
@@ -584,7 +608,7 @@ def policy_drill(run: Run, chart: Path) -> None:
 def platform_objects() -> tuple[dict[str, Any], ...]:
     """Return what Argo CD writes for other add-ons and what the policy must let pass.
 
-    The Role and its binding are those of the metrics of Kafka. The others have no
+    The Roles and their bindings are those of the metrics of Kafka. The others have no
     namespace: a rule for all resources would refuse them for the whole cluster.
     """
     group = "rbac.authorization.k8s.io"
@@ -594,17 +618,18 @@ def platform_objects() -> tuple[dict[str, Any], ...]:
         meta = {"name": name, "annotations": {TRACKING: tracking}}
         return {"apiVersion": api, "kind": kind, "metadata": meta, **more}
 
-    metrics = "kube-state-metrics"
-    reference = {"apiGroup": group, "kind": "Role", "name": metrics}
-    role = item("observability", "Role", f"{group}/v1", metrics, rules=[])
-    binding = item(
-        "observability", "RoleBinding", f"{group}/v1", metrics, roleRef=reference
-    )
-    for entry in (role, binding):
-        entry["metadata"]["namespace"] = KAFKA
+    def reader(name: str) -> tuple[dict[str, Any], dict[str, Any]]:
+        reference = {"apiGroup": group, "kind": "Role", "name": name}
+        api = f"{group}/v1"
+        role = item("observability", "Role", api, name, rules=[])
+        binding = item("observability", "RoleBinding", api, name, roleRef=reference)
+        for entry in (role, binding):
+            entry["metadata"]["namespace"] = KAFKA
+        return role, binding
+
     return (
-        role,
-        binding,
+        *reader("kube-state-metrics"),
+        *reader("observability-scrape"),
         item("argocd", "ClusterRole", f"{group}/v1", "drill", rules=[]),
         item("argocd", "PriorityClass", "scheduling.k8s.io/v1", "drill", value=1),
         item("namespaces", "Namespace", "v1", KAFKA_TEST),
@@ -874,13 +899,13 @@ def quorum_drill(run: Run) -> None:
         return not any(run.attempt(*argv)[0] for argv in pods)
 
     try:
-        run.kube.run("scale", "-n", KAFKA, "statefulset/kafka", "--replicas=1")
+        run.kube.run("scale", "-n", KAFKA, BROKERS, "--replicas=1")
         wait_for(run, "the stop of two brokers", alone, 200)
         error = refused_write(run)
     finally:
         # The next drills need all three brokers, also after a failure here.
         start = run.now()
-        run.kube.run("scale", "-n", KAFKA, "statefulset/kafka", "--replicas=3")
+        run.kube.run("scale", "-n", KAFKA, BROKERS, "--replicas=3")
 
     def writes() -> bool:
         command = produce(STREAM, "user-service", "back")
@@ -1060,6 +1085,60 @@ def valkey_isolation_drill(run: Run) -> None:
     run.record("valkey isolation", allowed=len(allowed), refused=names)
 
 
+def store_metrics(run: Run, pod: str) -> str:
+    """Return what the exporter tells vmagent about one pod of a store.
+
+    Not through the API server: the network policy lets it in only when the exporter
+    runs on its node.
+    """
+    page = f"http://{VALKEY_EXPORTER}.{VALKEY}.svc.cluster.local:9121/scrape"
+    target = f"rediss://{pod}.valkey.svc.cluster.local:6379"
+    # A failed command would lose what wget says.
+    script = f"timeout 15 wget -qO- '{page}?target={target}' || true"
+    return run.shell(OBSERVABILITY, SCRAPER, script)[1]
+
+
+def valkey_metrics_drill(run: Run) -> None:
+    """The Job gives running stores the user of the metrics; nothing restarts."""
+    pods = [f"{name}-{i}" for name in ("valkey", "valkey-history") for i in (0, 1)]
+    argv = (
+        "get",
+        "pods",
+        "-n",
+        VALKEY,
+        *pods,
+        "-o",
+        "jsonpath={.items[*].metadata.uid}",
+    )
+    before = run.kube.run(*argv)
+    for number in (1, 2):
+        job = f"exporter-user-{number}"
+        run.kube.run("create", "job", "-n", VALKEY, job, "--from=cronjob/exporter-user")
+        run.kube.run(
+            "wait",
+            "-n",
+            VALKEY,
+            f"job/{job}",
+            "--for=condition=Complete",
+            "--timeout=300s",
+        )
+        text = run.kube.run("logs", "-n", VALKEY, f"job/{job}")
+    expect(text.count(": no change") == len(pods), f"the second run changed: {text}")
+    for pod in pods:
+        text = store_metrics(run, pod)
+        for metric in ("redis_up 1", "redis_memory_max_bytes 1"):
+            said = [line for line in text.splitlines() if "error" in line.lower()]
+            said = said[-3:] or [text[-300:]]
+            expect(f"\n{metric}" in text, f"{pod}: {metric} is missing: {said}")
+    expect(run.kube.run(*argv) == before, "a pod of a store was replaced")
+    page = (
+        f"timeout 5 wget -qO- http://{VALKEY_EXPORTER}.valkey.svc.cluster.local:9121/"
+    )
+    done, _text = run.shell("user-service", VALKEY_CLIENT, page)
+    expect(not done, "a service reads the metrics")
+    run.record("valkey metrics", pods=len(pods), restarted=0)
+
+
 def failover_drill(run: Run) -> None:
     """The primary of the cache dies; Sentinel promotes the replica with the data."""
     old = primary(run)
@@ -1227,6 +1306,35 @@ def promotion_drill(run: Run) -> None:
 # ------------------------------------------------------------------------- memory
 
 
+def under_replicated(run: Run) -> int:
+    """Return how many partitions the exporter reports, or -1 when it names no topic."""
+    script = "wget -qO- http://127.0.0.1:9308/metrics"
+    argv = ("exec", "-n", KAFKA, f"deployment/{EXPORTER}", "--", "sh", "-c", script)
+    done, text = run.attempt(*argv)
+    metric = r"^kafka_topic_partition_under_replicated_partition\{.*\} (\d+)$"
+    values = re.findall(metric, text, re.MULTILINE)
+    return sum(map(int, values)) if done and values else -1
+
+
+def metrics_drill(run: Run) -> None:
+    """S29.7: the exporter shows a missing replica, and that it is back."""
+
+    def scale(count: int) -> None:
+        size = f"--replicas={count}"
+        run.kube.run("scale", "-n", KAFKA, BROKERS, size)
+
+    # The exporter ends while no broker answers, and each restart waits longer.
+    wait_for(run, "the metrics", lambda: under_replicated(run) == 0, 400)
+    try:
+        scale(2)
+        seen = wait_for(run, "missing replicas", lambda: under_replicated(run) > 0, 200)
+    finally:
+        # The next drills need all three brokers, also after a failure here.
+        scale(3)
+    back = wait_for(run, "no missing one", lambda: under_replicated(run) == 0, 300)
+    run.record("metrics of the replicas", seen_seconds=seen, cleared_seconds=back)
+
+
 def memory(run: Run) -> None:
     """Record the working set of every pod, for the memory budget."""
     found = {}
@@ -1245,9 +1353,11 @@ DRILLS: tuple[tuple[str, Callable[[Run, Path], None]], ...] = (
     ("policy", policy_drill),
     ("isolation", lambda run, _chart: isolation_drill(run)),
     ("valkey-isolation", lambda run, _chart: valkey_isolation_drill(run)),
+    ("valkey-metrics", lambda run, _chart: valkey_metrics_drill(run)),
     ("broker", lambda run, _chart: broker_drill(run)),
     ("quorum", lambda run, _chart: quorum_drill(run)),
     ("volume", lambda run, _chart: volume_drill(run)),
+    ("metrics", lambda run, _chart: metrics_drill(run)),
     ("failover", lambda run, _chart: failover_drill(run)),
     ("history", lambda run, _chart: history_drill(run)),
     ("promotion", lambda run, _chart: promotion_drill(run)),
@@ -1256,7 +1366,22 @@ DRILLS: tuple[tuple[str, Callable[[Run, Path], None]], ...] = (
 )
 
 NO_JOBS = "!batch.kubernetes.io/job-name"
-WITHOUT_TOPICS = {"policy", "valkey-isolation", "failover", "promotion", "memory"}
+WITHOUT_TOPICS = {
+    *("policy", "valkey-isolation", "valkey-metrics", "failover", "promotion", "memory")
+}
+
+
+def make_exporter_user(run: Run) -> None:
+    """Start the CronJob at once: the brokers run without the user of the exporter.
+
+    The exporter is not Ready before that, and each of its restarts waits longer.
+    """
+    limit = f"--timeout={run.kube.timeout}s"
+    run.kube.run("rollout", "status", "-n", KAFKA, BROKERS, limit)
+    source = f"--from=cronjob/{EXPORTER_USER}"
+    run.kube.run("create", "job", "-n", KAFKA, EXPORTER_USER, source)
+    done, log = job_end(run, EXPORTER_USER)
+    expect(done, f"the user of the exporter was not made: {log}")
 
 
 def run_drills(run: Run, only: Iterable[str] = ()) -> None:
@@ -1264,7 +1389,8 @@ def run_drills(run: Run, only: Iterable[str] = ()) -> None:
     install_secrets(run)
     install_addons(run)
     chart = stage_consumer(run)
-    for service in (KAFKA, *VALKEY_USERS):
+    make_exporter_user(run)
+    for service in (KAFKA, OBSERVABILITY, *VALKEY_USERS):
         # Without the pods of Jobs: tls-copy runs every ten minutes, and a pod that has
         # ended is never Ready again.
         pods = ("pod", "-l", NO_JOBS, "-n", service, "--for=condition=Ready")
@@ -1300,7 +1426,7 @@ def diagnose(run: Run) -> None:
     """Print the state of the pods after a failure."""
     for space in (KAFKA, VALKEY):
         print(run.attempt("get", "pods", "-n", space, "-o", "wide")[1])
-    for space, name in workloads():
+    for space, name in (*workloads(), (KAFKA, EXPORTER)):
         argv = ("logs", "-n", space, "--tail=25", "--prefix", "-l")
         print(run.attempt(*argv, f"app.kubernetes.io/name={name}")[1])
 

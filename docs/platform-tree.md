@@ -153,10 +153,10 @@ python3 -I scripts/platform_tree.py bootstrap \
   It installs the pinned helm and kubectl, runs `bootstrap`, then waits for
   `root` and `argocd` as described above. Runbook:
   [k3s node bootstrap](k3s-node-bootstrap.md).
-- Upgrade seam: `pulumi/clusters/k3s-pin.json` is the only k3s version source. A
-  later system-upgrade-controller Plan reads it. Until that story records an
-  upgrade that the reinstall plan (RI016) reads, a join is refused when the pin
-  differs from the version in the newest verified done report of a peer.
+- Upgrade seam: `pulumi/clusters/k3s-pin.json` is the only k3s version source. The reinstall plan
+  (RI016) refuses a join when the pin differs from the version of a peer: that of its
+  newest verified done report, or a newer one that is done in
+  [`platform/k3s-upgrades.yaml`](k3s-upgrades.md).
 
 ## Offline check
 
@@ -828,6 +828,11 @@ NetworkPolicy and PersistentVolumeClaim in its own namespace, and no RBAC; see
 `platform/addons/cluster-view` is the sixth (issue 375): the read-only cluster view for the admins and their agents behind Cloudflare
 Access, on in test and in prod. Its project allows Deployment, Service, ServiceAccount and NetworkPolicy in its own
 namespace, and one ClusterRole with its binding, which PT015 pins; see [looking into the clusters](kube-access.md).
+
+Three more belong to recovery (issue 356). `platform/addons/backup-copy` copies the database backups into a locked bucket, off;
+it writes only in its own namespace ([backup copy](backup-copy.md)). `platform/addons/restore-drill`, off, works in the namespace `databases`, and
+`platform/addons/cluster-dns`, on in prod, in `kube-system`. Both may write only the objects that `ADDON_FOREIGN_OBJECTS` names
+([restore drill](runbooks/postgres-restore-drill.md), [second CoreDNS pod](cluster-dns.md)).
 
 ## Edge add-on
 

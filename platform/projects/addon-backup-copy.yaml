@@ -1,0 +1,31 @@
+# Project of the add-on Application `backup-copy` (issue 696, docs/backup-copy.md). It may
+# write only the kinds of the copy in its own namespace. It has no cluster-scoped kinds and
+# no RBAC, and its only secret is a sealed one.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: addon-backup-copy
+  namespace: argocd
+spec:
+  description: Add-on backup-copy (platform/addons/backup-copy)
+  sourceRepos:
+    - https://github.com/VilnaCRM-Org/bootstrap-infrastructure.git
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: backup-copy
+  namespaceResourceWhitelist:
+    - group: ''
+      kind: ConfigMap
+    - group: batch
+      kind: CronJob
+    - group: bitnami.com
+      kind: SealedSecret
+    - group: networking.k8s.io
+      kind: NetworkPolicy
+  namespaceResourceBlacklist:
+    - group: argoproj.io
+      kind: AppProject
+    - group: argoproj.io
+      kind: Application
+    - group: argoproj.io
+      kind: ApplicationSet
