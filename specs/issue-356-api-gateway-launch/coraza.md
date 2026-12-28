@@ -1,7 +1,7 @@
 # Must Coraza be on for the host `api` before its public name?
 
-- **Status: proposed on 2026-12-27. The owner decides.** Story S36.7, work package 4 of the [plan](plan.md).
-- **Proposal: no.** The public name of `api` does not wait for Coraza, under the conditions below. S36.7 follows directly after it.
+- **Status: accepted by the owner on 2026-12-28,** under the four conditions below. Story S36.7, work package 4 of the [plan](plan.md).
+- **Decision: no.** The public name of `api` does not wait for Coraza, under the conditions below. S36.7 follows directly after it.
 
 ## Why it is a question
 
@@ -26,13 +26,13 @@ code of the gateway, and its log lines.
 
 | | For | Against |
 | --- | --- | --- |
-| **A. Name first, Coraza next (proposed)** | No new component between the first visitor and the first API. One change at a time | A mistake in the gateway or in user-service has only the small rule set of Cloudflare in front of it |
+| **A. Name first, Coraza next (chosen)** | No new component between the first visitor and the first API. One change at a time | A mistake in the gateway or in user-service has only the small rule set of Cloudflare in front of it |
 | B. Coraza in blocking mode first | Meets ADR-27 | Traefik has no built-in WAF. It needs a third-party plugin or a proxy of our own, both untested here (ADR-52, open point 3). S36.7 asks for 5 days of work and 7 days in detection mode. It then sits in front of the website and the CRM too, and an error there stops all hosts |
 | C. Coraza in detection mode first | Shows false alarms early | Blocks nothing, so the name is not safer, and it costs the same work |
 
 About 77 MiB of memory for each edge pod is an earlier estimate and was not measured. Prod has two edge pods.
 
-## Conditions of the proposal
+## Conditions
 
 The first three must be seen before the public name, the last one directly after:
 
@@ -44,8 +44,10 @@ The first three must be seen before the public name, the last one directly after
 4. In prod, the client address is proven from outside at once ([steps](../../docs/edge.md#prove-the-client-address-of-the-gateway)). If the proof fails, the route is taken away.
 
 Then S36.7 starts with the way of loading Coraza in k3d, runs in detection mode in test for 7 days, and blocks after that. Until it blocks,
-ADR-27 is not met for any host. That is a deviation that only the owner can accept.
+ADR-27 is not met for any host. The owner accepted this deviation on 2026-12-28.
 
-## Owner question
+## Owner decisions of 2026-12-28
 
-**Is the public name of `api` allowed before Coraza blocks, under these four conditions?** Without an answer the name stays off.
+- The public name of `api` in prod may open before Coraza blocks, under these four conditions. This is not yet the yes to switch
+  the name on: that is the merge and the approved apply.
+- `api` may be down while test stands in for a lost prod site ([Site loss](../../docs/runbooks/site-loss.md)), because test has other data.
