@@ -7,6 +7,9 @@ tlsCopy:
 # WireGuard address of each k3s server (advertise-address, pulumi/clusters/Pulumi.rehearsal.yaml).
 apiServer:
   cidrs: [10.89.1.1/32]
+# The gateway gets its new login without a restart (docs/valkey.md, "The login of the gateway").
+gatewayLogin:
+  enabled: true
 # Named gap: the owner seals it (docs/kafka.md, "Owner steps").
 sealed:
   acl:

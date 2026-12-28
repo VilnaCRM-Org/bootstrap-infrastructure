@@ -1,0 +1,179 @@
+{{- if and .Values.enabled .Values.gatewayLogin.enabled }}
+{{- $login := "api-gateway-service" }}
+{{- $known := list }}
+{{- range .Values.users.cache }}
+{{- $known = append $known .name }}
+{{- end }}
+{{- if not (has $login $known) }}
+{{- fail (printf "gatewayLogin needs the user %s in users.cache" $login) }}
+{{- end }}
+{{- $labels := include "valkey.labels" (dict "root" . "name" "gateway-login") }}
+# A running server knows only the logins of its start. This CronJob gives it the present one
+# of the gateway (docs/valkey.md, "The login of the gateway"). Nothing here is part of the pods
+# of the stores, so no change of this file restarts one. It holds the password `platform`.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: gateway-login
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- $labels | nindent 4 }}
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gateway-login
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- $labels | nindent 4 }}
+data:
+  gateway-login.sh: |
+    {{- .Files.Get "files/gateway-login.sh" | nindent 4 }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: gateway-login
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- $labels | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "valkey.selector" (dict "root" . "name" "gateway-login") | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  egress:
+    {{- include "valkey.dnsEgress" . | nindent 4 }}
+    {{- range $store, $port := dict "valkey" 6379 "valkey-sentinel" 26379 }}
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ $store }}
+      ports:
+        - protocol: TCP
+          port: {{ $port }}
+    {{- end }}
+{{- range $store, $port := dict "valkey" 6379 "valkey-sentinel" 26379 }}
+---
+# Adds this client to what networkpolicy.yaml lets in.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: gateway-login-{{ $store }}
+  namespace: {{ $.Values.namespace }}
+  labels:
+    {{- $labels | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: {{ $store }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: gateway-login
+      ports:
+        - protocol: TCP
+          port: {{ $port }}
+{{- end }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: gateway-login
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- $labels | nindent 4 }}
+spec:
+  # Apart from tls-copy, exporter-user and the Jobs that start every 5 minutes.
+  schedule: "6-59/10 * * * *"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 300
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      # Up to 2 minutes for the SealedSecret and 4 for five silent pods.
+      activeDeadlineSeconds: 420
+      template:
+        metadata:
+          labels:
+            {{- $labels | nindent 12 }}
+        spec:
+          restartPolicy: Never
+          serviceAccountName: gateway-login
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          priorityClassName: vilna-batch
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 999
+            runAsGroup: 1000
+            fsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: gateway-login
+              image: {{ include "valkey.image" . | quote }}
+              command:
+                - /bin/sh
+                - /app/gateway-login.sh
+                {{- range $workload := include "valkey.workloads" . | fromYamlArray }}
+                {{- if ne $workload.script "history" }}
+                {{- range $i := until (int $workload.replicas) }}
+                - {{ $workload.name }}-{{ $i }}
+                {{- end }}
+                {{- end }}
+                {{- end }}
+              env:
+                - name: DOMAIN
+                  value: {{ .Values.namespace }}.svc.cluster.local
+                - name: LOGIN
+                  value: {{ $login }}
+                # Empty when a person made the Secret: then there is nothing to wait for.
+                - name: SEALED
+                  value: {{ include "valkey.sealedMark" . | quote }}
+              securityContext:
+                {{- include "valkey.securityContext" . | nindent 16 }}
+              resources:
+                {{- toYaml .Values.resources.gatewayLogin | nindent 16 }}
+              volumeMounts:
+                - name: script
+                  mountPath: /app
+                  readOnly: true
+                - name: rules
+                  mountPath: /run/rules
+                  readOnly: true
+                - name: secrets
+                  mountPath: /run/secrets/valkey
+                  readOnly: true
+          volumes:
+            - name: script
+              configMap:
+                name: gateway-login
+            - name: rules
+              configMap:
+                name: valkey
+                items:
+                  - {key: cache.users, path: cache.users}
+                  - {key: sentinel.users, path: sentinel.users}
+            - name: secrets
+              projected:
+                defaultMode: 0440
+                sources:
+                  # One source, so that the mark and the login are of the same moment.
+                  - secret:
+                      name: {{ .Values.secrets.acl }}
+                      items:
+                        - {key: platform, path: acl/platform}
+                        - {key: {{ $login }}, path: acl/{{ $login }}}
+                        {{- if include "valkey.sealedMark" . }}
+                        - {key: _sealed, path: acl/_sealed}
+                        {{- end }}
+                  - secret:
+                      name: {{ .Values.secrets.tls }}
+                      items: [{key: ca.crt, path: ca/ca.crt}]
+{{- end }}
