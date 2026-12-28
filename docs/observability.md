@@ -385,7 +385,7 @@ values file or into `configRawYaml`: Git is public.
 #### Slack
 
 The messages go to `#platform-events`, for test and prod alike. The add-on `alert-receiver` carries the sealed address, one
-for each cluster. It is off, and so is the receiver. Do test completely before prod.
+for each cluster. Steps 1 to 3 are done for both. The receiver is still off. Do test completely before prod.
 
 1. **Owner:** open <https://api.slack.com/apps> and create one app for each cluster, named `VilnaCRM test` and
    `VilnaCRM prod`. Turn on "Incoming Webhooks" and add one webhook for `#platform-events`. The name of the app is the only
