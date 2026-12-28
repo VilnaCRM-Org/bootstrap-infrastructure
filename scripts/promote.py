@@ -77,6 +77,8 @@ SOAK = 2 * 60 * 60
 FIRST_SOAK = 30 * 60
 # A rollout has an hour, like in prod, and Argo CD some minutes before it.
 LATE = 75 * 60
+# The scheduled runs can be 8 hours apart, so three of them may have a bad look.
+QUIET = 24 * 60 * 60
 PAUSE = 15 * 60
 # Enough for a release that was merged just now: rollout, soak and one look more.
 WAIT = LATE + SOAK + PAUSE
@@ -270,8 +272,27 @@ class Selector:
         """
         gap, may_pass = self._gap(seen)
         if gap and seen.release is not None and in_test:
-            self.check_test(seen, seen.release)
+            if not self._was_in_prod(seen, seen.release):
+                self.check_test(seen, seen.release)
         return gap, may_pass and in_test
+
+    def _was_in_prod(self, seen: Seen, release: ReleaseRecord) -> bool:
+        """Return whether a service with a report has nothing new for prod.
+
+        Its rollout in test ended long ago, and a run looks once and ends. One failed
+        run of a CronJob or a restart of the reporter makes that one look unhealthy,
+        which is no rollout that hangs. After ``QUIET`` without a good look the run
+        fails again. The gate stays shut either way.
+        """
+        sha = release.source_sha
+        return (
+            self.service in REPORTED
+            and any(
+                item.commit == sha and seen.now - item.seen <= QUIET
+                for item in seen.stretches
+            )
+            and sha in self.deployed(seen.prod)
+        )
 
     def _gap(self, seen: Seen) -> tuple[str, bool]:
         fixed = self._fixed_gap(seen)

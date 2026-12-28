@@ -114,7 +114,7 @@ What the check cannot see:
 ## Promotion to prod
 
 `.github/workflows/promote.yml` runs on a [schedule](#when-the-workflows-run) and at the end of every `release-pr.yml` run, on its own switch `PROMOTION_AUTOMATION_ENABLED`. One run
-works for one service. The CRM has its own schedule, its own switch `CRM_PROMOTION_AUTOMATION_ENABLED` and one host per
+works for one service. The CRM and user-service have their own schedules. The CRM has its own switch `CRM_PROMOTION_AUTOMATION_ENABLED` and one host per
 environment ([CRM launch](crm-launch.md)). user-service has [other gates](#a-service-without-a-public-page). This page
 describes the website. It decides
 whether the release that `main` names now may go to prod, and says which gate it does not pass. The job that decides holds
@@ -181,6 +181,12 @@ input, variable or label changes the time. A read that fails is no answer: the l
 row fails the run. Right before the write the job `promote` asks again and refuses when the branch exists. From then on
 every promotion needs the 2 hours.
 
+**A version that somebody put on `deploy/prod` by hand is the first deployment.** The next promotion then needs the 2 hours.
+While that version has no verdict, a run for a newer release does not wait: it ends with "nothing to promote" and "has no
+verdict". The job `watch` finds the verdict once `deploy.prod` is `true`, and the promotion needs another run after that: the
+next scheduled one, the end of a `Release PR` run, or a start by hand.
+The time counts only while runs look at test, with at most 60 minutes between two looks.
+
 ### A service without a public page
 
 user-service has no public page of its own. Everything on this page is the same for it, except:
@@ -191,7 +197,7 @@ user-service has no public page of its own. Everything on this page is the same 
 | Gates of the chart | Weights by traffic, `minRequestRate` | No visitor reaches it, so the canary is judged by queries about its pods. The chart needs in test **and** prod: the Rollout and its analysis on, `analysis.smoke.provider: prometheus` with an address, steps that begin with a weight, end with an analysis right before `setWeight: 100` and take at most 40 minutes. In prod both `canary-smoke` and `canary-health`, in test the smoke test after the sync |
 | Availability record | Not needed | `deploy/flags/availability-record.yaml` in the service must say `signed: true` with `signed_by` and a `signed_at` that is not in the future, in the released commit **and** on `main` now. Without it nothing is promoted (S14.13 of the plan) |
 | Switch | `PROMOTION_AUTOMATION_ENABLED`, `CRM_PROMOTION_AUTOMATION_ENABLED` | `USER_SERVICE_PROMOTION_AUTOMATION_ENABLED` |
-| Start | A schedule, and the end of a `Release PR` run | The end of a `Release PR` run, or by hand with `service` `user-service`. No schedule yet |
+| Start | A schedule, and the end of a `Release PR` run | The same, on a schedule of its own |
 
 The workflow checks that the record is signed, not who signed it. That is the review of the pull request in the service,
 so the ruleset there must require the owner for this file. To take a signature back, set `signed: false` on `main`: this
@@ -396,7 +402,7 @@ the same name, because all workflows report as the same App. So whoever merges m
 
 **Automatic merge.** With the repository variable `RELEASE_AUTO_MERGE` set to `true`, `release-pr.yml` also merges the
 release pull request, and only the commit that it has verified. GitHub refuses the merge until the required check has
-passed and the rules let the App skip the approvals. So the same run tries every 30 seconds for 15 minutes, and then
+passed and the rules let the App skip the approvals. So the same run tries every 30 seconds for 30 minutes, and then
 fails; the pull request stays open. Without the variable a person merges. The settings, their way back and their price are
 in [Automatic releases](automatic-releases.md).
 
