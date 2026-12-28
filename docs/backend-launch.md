@@ -280,13 +280,13 @@ After the open rows of its table, and when the three services run:
    controller, the [rights](#rights-at-the-kubernetes-api) and the Roles of [option 1](#option-1-in-detail). An Application may
    be faster than its namespace. Argo CD tries again for about three minutes; after that the next commit on `main` or a
    [manual sync](platform-tree.md#if-the-first-sync-fails) starts it.
-2. The [log store](#the-log-store), the database with two logins, and the [host](#the-host-api) on the edge without the public
-   name. The canary analysis needs the host, because the load enters there.
+2. The [log store](#the-log-store) and the database with two logins.
 3. The sealed values, by [option 1](#option-1-in-detail).
 4. When all Applications are Healthy, one merge: Sealed Secrets for `api-gateway-secrets`, the [metrics](#switch-on-the-metrics) with
    `scrapePorts: [9092, 8081]`, `syntheticLoad: {test: true, prod: false}`, `kafka: true` and `deploy.test: true` in its
-   tenant. It also creates the two empty namespaces of the gateway in prod, and the [status page](status-page.md) lists
-   `api-gateway-test`. **This merge restarts the monitoring of test**, so no canary of the website, the CRM or user-service may
+   tenant. The edge gets the [host](#the-host-api) without the public name; the canary analysis needs it, because the load
+   enters there. The merge also creates the two empty namespaces of the gateway in prod, and the [status page](status-page.md)
+   lists `api-gateway-test`. **It restarts the monitoring and Traefik of test**, so no canary of the website, the CRM or user-service may
    run there at the merge and for 20 minutes after it. The Applications `api-gateway-test` and `api-gateway-service-test-kafka` appear
    only with the first release. Way back: `deploy.test: false` stops the updates and keeps what runs.
 5. The first release.
@@ -415,15 +415,10 @@ Step 5 needs only the certificate from the escrow file, so it can run beside ste
 
 ## The host api
 
-`api.vilnacrmtest.com` is prepared and not reachable. The edge has no listener for it, and no stack file lists the host.
-`platform/addons/edge/tests/values/api-host.yaml` holds the lines for the edge, and the check of the edge renders and tests
-them on every pull request: only `api-gateway-test` may own the host.
-
-When the gateway runs in test:
-
-1. Copy the lines of `api-host.yaml` to `platform/addons/edge/values-test.yaml` and keep the file: the check reads it. This restarts Traefik once.
-2. **Owner decides** who may reach the API in test, and approves the apply that adds `api` to `publicHosts.hosts` of the test
-   stack ([Hosts without a backend](cloudflare-access.md#hosts-without-a-backend-api-shadow-api-and-flags-s37)).
+The edge of test has the listener for `api.vilnacrmtest.com`, and only `api-gateway-test` may own the host. The name does not
+resolve: no stack file lists the host. [Edge](edge.md#the-host-api) says what must exist before a listener, and
+[Cloudflare Access](cloudflare-access.md#the-host-api) how the name is opened: in test for the team only, in prod only after the yes
+of the owner.
 
 ## The mail catcher
 
