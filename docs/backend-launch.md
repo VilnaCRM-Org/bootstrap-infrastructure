@@ -2,7 +2,7 @@
 
 What the platform has ready for `user-service`, `notification-service`, `api-gateway` and `core-service`, what each of
 them still needs and from whom, and the order in which they are switched on in the test cluster. Everything here is
-**switched off**, except for the stores (databases, Kafka and Valkey) in test and prod, user-service in test, and there for user-service its controller of Argo Rollouts, its metrics, its entry on the status page, the mail catcher and the release report. For the gateway its controller, its [rights](#rights-at-the-kubernetes-api), the Roles for its secrets, its two database logins and the log store are on in test, but the service is not. In prod Sealed Secrets, cert-manager and the controller and metrics of user-service are on, but the service is not. For user-service it also lists [what prod needs](#user-service-to-prod); for the other three prod comes later.
+**switched off**, except for the stores (databases, Kafka and Valkey) in test and prod, user-service in both, and with it its controller of Argo Rollouts, its metrics, its entry on the status page, the mail catcher and the release report. For the gateway its controller, its [rights](#rights-at-the-kubernetes-api), the Roles for its secrets, its two database logins and the log store are on in test, but the service is not. For user-service it also lists [what prod needs](#user-service-to-prod); for the other three prod comes later.
 
 - **Owner** is `@Kravalg`. **Claude** prepares pull requests and checks from outside; the owner merges.
 - The needs were read on 2026-12-25 from `main` of user-service (`5c71305`, `docs/platform.md`), api-gateway-service
