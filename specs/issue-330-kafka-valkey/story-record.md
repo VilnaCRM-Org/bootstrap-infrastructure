@@ -20,7 +20,7 @@ what is proven. The guides are `docs/kafka.md` and `docs/valkey.md`.
 | Tenancy opens 6379 for the class `valkey` | Sentinel needs 26379 too; added |
 | S5.2: an event that fails goes to PostgreSQL, not to a dead-letter topic | user-service writes to `user.events.v1.dlq`. The naming rule allows `.retry` and `.dlq`. **The owner decides** whether the plan or the service changes |
 | S5.3: the policy forbids the Job to name the Secret `kafka-admin` | The Job needs the password of the administrator. The policy fixes the Job completely instead: image, command, script, volumes and environment |
-| S7.6: `service-ci.yml` checks the grants | `service-ci.yml` renders no service chart, so this is not wired. The Job is the check that counts; `kafka.grants` lets a service check it by hand |
+| S7.6: `service-ci.yml` checks the grants | Done in a job of its own, `Kafka grants`, which reads the values of the service and renders nothing ([how](../../docs/service-release.md#kafka-grants)). It is no required check yet. The Job is still the check that counts |
 | A provision tool in Rust or Go | Bash with the tools in the Kafka image, so no second image needs a build and a signature |
 
 ## Acceptance criteria
@@ -41,14 +41,14 @@ what is proven. The guides are `docs/kafka.md` and `docs/valkey.md`.
 | S5.1 | Every consumer survives an outage of Valkey in test | **Not proven.** Needs the services on the cluster. user-service answers 503 at sign-in on purpose |
 | S5.2 | A valid envelope passes, a breaking change fails in CI | Proven (unit, `make test-platform-versions`) |
 | S5.2 | Failed events go to PostgreSQL | **Contradicts user-service**, see above |
-| S5.3 | No Strimzi CRD, no external listener; a foreign topic fails the render | Proven (unit, helm unittest). `service-ci.yml` does not check it, see above |
+| S5.3 | No Strimzi CRD, no external listener; a foreign topic fails the render | Proven (unit, helm unittest). Since 2026-12-27 `service-ci.yml` also compares the declared topics and rights with `grants.yaml`; it renders nothing, see above |
 | S5.3 | Policy `vilna-kafka-tenant` in `Deny` | Proven (drill), with the deviation above. `kafka: true` is accepted since 2026-12-27, no tenant has it. Since then the policy also lets Sealed Secrets write its one Role and RoleBinding in `kafka-test`: a second exception to the criterion, needed to open the passwords. The owner decided against the replicator: a Job copies one certificate |
 | S5.4 | Topics and ACLs return after the loss of the cluster | Proven on k3d (drill), with a file that stands in for the outbox. **Not done** on the live test cluster, and the state of the gateway was not part of it |
 | S5.4 | Loss window of a topic without an outbox | No such topic exists today. Kafka has no snapshot, so such a topic would lose everything |
 | S5.4 | One broker with `acks=all` | Proven (drill) |
 | S5.5 | The history comes back from Kafka; read marks reset | Proven with a stand-in for the consumer (drill). It does not happen by itself: a person must reset the offsets of the group first (`docs/valkey.md`). The real service repeats it later |
 | S5.6 | A new service entry reaches nothing of others; a wildcard fails | Proven: topics, every entry of the grants against every other (unit) and three services on a real cluster (drill); keys, every user against every other (drill) |
-| S7.6 | Render rules, grants, hook, quota, both SealedSecrets | Proven (helm unittest, unit, drill). Unsealing was tested once by hand, on 2026-12-27 with `kafka-admin`. `service-ci.yml` does not check the declaration, see the deviation above |
+| S7.6 | Render rules, grants, hook, quota, both SealedSecrets | Proven (helm unittest, unit, drill). Unsealing was tested once by hand, on 2026-12-27 with `kafka-admin`. `service-ci.yml` compares the declaration with the grants, see the deviation above |
 
 ## Drill results
 
