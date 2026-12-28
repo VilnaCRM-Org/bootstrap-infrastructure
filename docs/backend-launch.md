@@ -102,7 +102,7 @@ Switch it on in this order:
    ```
 4. For prod the owner does step 3 with `--env prod`, the certificate of prod and `values-prod.yaml`. It prints two lines more,
    for the login of the log store: one for `api-gateway-secrets`, one for `logs`. The lines go into the merge of row 3 of
-   [the gateway in prod](#the-gateway-in-prod). It makes a new login for Valkey too, so row 3b follows.
+   [the gateway in prod](#the-gateway-in-prod). It makes a new login for Valkey too; row 3b checks it.
 
 ## Rights at the Kubernetes API
 
@@ -303,10 +303,9 @@ Steps 1 and 2 stand alone. The release (step 5) waits for the open rows of the t
    status page. No pod of the gateway runs there, so none of it has an effect yet. **It restarts the monitoring and Traefik of test**, so no canary of the website, the CRM or user-service may
    run there at the merge and for 20 minutes after it. The Applications `api-gateway-test` and `api-gateway-service-test-kafka` appear
    only with the first release. Way back: `deploy.test: false` stops the updates and keeps what runs.
-   After the merge, **restart `valkey` and `valkey-history` in `valkey-test`, one after the other**: Valkey reads the new login only
-   when it starts ([Secrets](valkey.md#secrets)), and until then no pod of the gateway becomes ready. First wait until the Application
-   of Valkey is Synced and Healthy and the SealedSecret `valkey-acl` says Synced for its newest generation. Each has one pod, so
-   the services of test lose the store for a moment, and the cache starts empty.
+   Valkey does not restart: the CronJob `gateway-login` gives the running cache the new login of the gateway
+   ([how](valkey.md#the-login-of-the-gateway)). Before step 5, its newest Job in `valkey-test` must be complete and younger than the sync,
+   at most 20 minutes after the merge. Until then no pod of the gateway becomes ready.
 5. The first release.
 6. The first administrator, with the Job `iam-bootstrap`. Then the public name, after the
    [decisions](#owner-decisions) about the client address and about who may reach it.
@@ -322,7 +321,7 @@ run there meanwhile. The promotion (row 4) still needs the second release, healt
 | 2 | Owner | The values of prod sealed with the certificate of prod, in the pull request of row 3 | The offline checks pass | Revert |
 | 3 | Claude, owner merges | The platform parts in prod, one merge. **It restarts the monitoring and Traefik of prod**, so no canary may run there at the merge and for 20 minutes after it. PostgreSQL, Kafka and Valkey do not restart. The Pooler does, one pod after the other, so user-service may see refused connections for a few seconds ([the switch](databases.md#the-switch-in-prod)). It also creates the empty namespace `logs` | All Applications of prod are Healthy, and user-service answers | Revert, but never a namespace of `additionalNamespaces` that holds an opened value |
 | 3a | Owner, then Claude | The password of the proxy, sealed ([how](edge-and-logs.md#the-proxy-of-prod)). Then the [remaining steps of the log store](edge-and-logs.md#turn-on-the-log-store) for prod, each in a merge of its own. The one for the metrics restarts the monitoring again | `iam-control` can read through the proxy | [Remove the log store](edge-and-logs.md#remove-the-log-store) |
-| 3b | Owner chooses the time | Restart `valkey`, `valkey-history` and `valkey-sentinel` of prod, one after the other, when the SealedSecret `valkey-acl` says Synced for its newest generation. Valkey reads the new login of the gateway only when it starts ([Secrets](valkey.md#secrets)). **The other services lose their connections for a moment.** Before row 5, or no pod of the gateway becomes ready | All pods of `valkey` are Ready | Restart again after a revert of the value |
+| 3b | Nobody | Nothing to do and no restart: the CronJob `gateway-login` gives the running cache and its Sentinels the new login of the gateway ([how](valkey.md#the-login-of-the-gateway)). The other services keep their connections. Row 5 waits for it, or no pod of the gateway becomes ready | At most 20 minutes after row 3: the newest Job `gateway-login-…` in `valkey` is complete and younger than the sync, and the pods of `valkey` have the same age as before | Revert the value; the next Job sets the old login |
 | 4 | Owner | Promote the release. The branch `deploy/prod` of api-gateway-service appears | `git ls-remote https://github.com/VilnaCRM-Org/api-gateway-service deploy/prod` shows one line | |
 | 5 | Claude, owner merges | `deploy.prod: true` in the tenant, alone. **Never before step 4:** without the branch the updates of every service stop, the website too ([why](platform-tenancy.md#switching-a-service-on-and-off)) | `api-gateway-prod` and `api-gateway-service-kafka` are Healthy, and the pods run the promoted digest | `deploy.prod: false` stops the updates and keeps what runs |
 | 6 | Claude, owner merges | The public host, first in test, then in prod ([the host api](#the-host-api)) | The probe from outside passes | Take away the route of the gateway: the host answers 404. The record of the host is protected, so it cannot simply leave the stack file ([the way back](cloudflare-access.md#the-host-api)) |

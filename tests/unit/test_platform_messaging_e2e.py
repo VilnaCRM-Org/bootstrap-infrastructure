@@ -41,6 +41,14 @@ NODES = "a h:6379@16379,valkey-history-0 myself,master - 0-16383\nb slave a"
 
 METRICS = "#\nredis_up 1\nredis_memory_max_bytes 1e+08"
 
+# The SealedSecret of the logins with its mark, beside an object without one.
+SEALED = """\
+{"apiVersion": "v1", "kind": "Service", "metadata": {"name": "valkey"}}
+---
+{"apiVersion": "b/v1", "kind": "SealedSecret", "metadata": {"name": "valkey-acl"},
+ "spec": {"template": {"data": {"_sealed": "0123"}}}}
+"""
+
 
 def rendered_job(command: str) -> str:
     """Return what the library chart renders in the namespace of Kafka."""
@@ -95,6 +103,10 @@ class Cluster:
             (r"get pods -n valkey -o json", self.pods("valkey-0", "valkey-sentinel-0")),
             (r"exec -n kafka deployment/kafka-exporter", self.exporter),
             (r"logs -n valkey job/exporter-user-2", "valkey-0: no change\n" * 4),
+            (r"logs -n valkey job/gateway-login-1", "valkey-0: changed\n" * 5),
+            (r"logs -n valkey job/gateway-login-2", "valkey-0: no change\n" * 5),
+            (r"helm template valkey ", SEALED),
+            (r"--user api-gateway-service ping", self.gateway_ping),
             (r"-n observability vmagent .*:9121/scrape", METRICS),
             (r"valkey-client .*valkey-exporter\.valkey\.svc", 1),
             (r"memory.current", str(300 * 1024**2)),
@@ -141,6 +153,11 @@ class Cluster:
             (r"cluster nodes", NODES),
             (r"valkey-cli .* set ", "OK"),
         ]
+
+    def gateway_ping(self, _command: str) -> str:
+        """Refuse the login until a Job has set it."""
+        ran = any("logs -n valkey job/gateway-login" in call for call in self.calls)
+        return "PONG" if ran else "WRONGPASS"
 
     def write_files(self, command: str) -> str:
         """Write what a tool would have written."""
@@ -363,6 +380,34 @@ def test_metrics_of_valkey_that_are_wrong_fail(
     cluster.add(pattern, answer)
     with pytest.raises(pt.E2EError, match=problem):
         me.valkey_metrics_drill(run)
+
+
+@pytest.mark.parametrize(
+    ("pattern", "answer", "problem"),
+    [
+        (r"gateway-service ping", "PONG", "valkey-0: the login is still there"),
+        (r"gateway-service ping", "WRONGPASS", "valkey-0: the login does not work"),
+        (r"job/gateway-login-1", "valkey-0: changed\n", "the first run"),
+        (r"job/gateway-login-2", "valkey-0: changed\n" * 5, "the second run"),
+    ],
+)
+def test_a_login_of_the_gateway_that_is_wrong_fails(
+    cluster: Cluster, run: Any, pattern: str, answer: str, problem: str
+) -> None:
+    cluster.add(pattern, answer)
+    with pytest.raises(pt.E2EError, match=problem):
+        me.valkey_login_drill(run)
+
+
+def test_the_login_of_the_gateway_waits_for_the_mark(
+    cluster: Cluster, run: Any
+) -> None:
+    me.valkey_login_drill(run)
+    patch = next(call for call in cluster.calls if "patch secret" in call)
+    assert patch.endswith('valkey-acl -p {"stringData": {"_sealed": "0123"}}')
+    removed = [call for call in cluster.calls if "acl deluser" in call]
+    assert len(removed) == 5
+    assert all(call.endswith("deluser api-gateway-service") for call in removed)
 
 
 @pytest.mark.parametrize("answer", ["", f"{me.NO_ANSWER} 143"])
