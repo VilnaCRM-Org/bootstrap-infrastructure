@@ -18,6 +18,10 @@ image:
 # fails when it is empty.
 apiServer:
   cidrs: []
+# Address of the metrics, `view.address` of the add-on observability: a proxy that only
+# answers queries. Empty: the view has no metrics and no way to them.
+metrics:
+  address: ''
 # Measured on 2026-12-24 with this chart in k3d, 81 pods on one node: about 50 MB idle,
 # 99 MB at most under load, CPU 226m on average and 431m at most. A cluster of real size
 # and long sessions are not measured, so check real use after the first deploy. No CPU

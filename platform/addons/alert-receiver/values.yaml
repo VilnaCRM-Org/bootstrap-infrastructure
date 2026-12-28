@@ -1,0 +1,12 @@
+# The address to which Alertmanager sends its messages (docs/observability.md, "Turn on a
+# receiver"). An add-on of its own: the project of `observability` may not hold a SealedSecret,
+# because it reaches namespaces whose Secrets Traefik can read (ED009).
+enabled: false
+slack:
+  # What kubeseal prints for the webhook, sealed for the Secret `alertmanager-slack` in the
+  # namespace `observability`, one value per cluster. It is no secret. The webhook itself is:
+  # never write it here. While this is empty, the Secret does not exist.
+  encryptedUrl: ""
+# A value that goes away by mistake would stop the next pod of Alertmanager.
+annotations:
+  argocd.argoproj.io/sync-options: Prune=false,Delete=false

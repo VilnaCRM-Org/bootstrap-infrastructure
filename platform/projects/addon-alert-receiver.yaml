@@ -1,0 +1,29 @@
+# Project of the add-on Application `alert-receiver`, the sealed address of the Slack channel
+# (docs/observability.md). It may write one kind, and PT015 admits one object of it: the
+# SealedSecret `alertmanager-slack` in `observability`, which has no route, so Traefik cannot
+# read it. It may not write a Secret itself: only the controller of Sealed Secrets does.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: addon-alert-receiver
+  namespace: argocd
+spec:
+  description: Add-on alert-receiver (platform/addons/alert-receiver)
+  sourceRepos:
+    - https://github.com/VilnaCRM-Org/bootstrap-infrastructure.git
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: alert-receiver
+    - server: https://kubernetes.default.svc
+      namespace: observability
+  clusterResourceWhitelist: []
+  namespaceResourceWhitelist:
+    - group: bitnami.com
+      kind: SealedSecret
+  namespaceResourceBlacklist:
+    - group: argoproj.io
+      kind: AppProject
+    - group: argoproj.io
+      kind: Application
+    - group: argoproj.io
+      kind: ApplicationSet

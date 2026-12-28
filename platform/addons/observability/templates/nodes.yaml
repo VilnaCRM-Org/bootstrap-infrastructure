@@ -62,10 +62,8 @@ spec:
             - --collector.meminfo
             - --collector.vmstat
             - --collector.vmstat.fields=^oom_kill$
-            {{- if .Values.capacity.enabled }}
             - --collector.diskstats
             - --collector.diskstats.device-include=^(sd|vd|xvd)[a-z]+$|^nvme[0-9]+n[0-9]+$
-            {{- end }}
           ports:
             - name: http
               containerPort: 9100
@@ -127,7 +125,7 @@ spec:
       metricRelabelings:
         - action: keep
           sourceLabels: [__name__]
-          regex: node_cpu_seconds_total|{{ if .Values.capacity.enabled }}node_disk_flush_requests_(time_seconds_)?total|{{ end }}node_filesystem_(avail|size)_bytes|node_load5|node_memory_Mem(Available|Total)_bytes|node_vmstat_oom_kill
+          regex: node_cpu_seconds_total|node_disk_flush_requests_(time_seconds_)?total|node_filesystem_(avail|size)_bytes|node_load5|node_memory_Mem(Available|Total)_bytes|node_vmstat_oom_kill
 ---
 apiVersion: monitoring.coreos.com/v1
 kind: PrometheusRule
@@ -152,6 +150,14 @@ spec:
             severity: warning
           annotations:
             summary: {{ `Other machines on the host take more than 10 percent of the CPU of the node {{ $labels.node }}.` }}
+        # The same as a short burst, which the 15 minutes above do not see. It can stall a store.
+        - alert: NodeCpuStealBurst
+          expr: avg by (node) (rate(node_cpu_seconds_total{namespace="observability",mode="steal"}[2m])) > 0.3
+          for: 1m
+          labels:
+            severity: warning
+          annotations:
+            summary: {{ `Other machines on the host take more than 30 percent of the CPU of the node {{ $labels.node }}. Stores and probes there may stall.` }}
         - alert: NodeMemoryLow
           expr: min by (node) (node_memory_MemAvailable_bytes{namespace="observability"} / node_memory_MemTotal_bytes{namespace="observability"}) < 0.1
           for: 10m

@@ -26,7 +26,7 @@
 | `docker.io/victoriametrics/vmagent` | v1.157.0 | Apache-2.0 | yes |
 | `docker.io/victoriametrics/vmalert` | v1.157.0 | Apache-2.0 | yes |
 | `docker.io/victoriametrics/vmalert-tool` | v1.157.0 | Apache-2.0 | no: Runs the rule tests in CI |
-| `docker.io/victoriametrics/vmauth` | v1.157.0 | Apache-2.0 | no: Log store of our own clusters |
+| `docker.io/victoriametrics/vmauth` | v1.157.0 | Apache-2.0 | no: Way to the logs and metrics of our own clusters |
 | `ecr-public.aws.com/docker/library/redis` | 8.6.4-alpine | RSALv2 OR SSPL-1.0 OR AGPL-3.0-only | no: Cache of our own Argo CD; Redis 8 has no permissive licence |
 | `ghcr.io/argoproj-labs/rollouts-plugin-trafficrouter-gatewayapi` | v0.18.0 | Apache-2.0 | yes |
 | `ghcr.io/cloudnative-pg/cloudnative-pg` | 1.31.0 | Apache-2.0 | no: Databases of our own backend services |

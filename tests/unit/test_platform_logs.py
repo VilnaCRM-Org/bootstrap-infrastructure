@@ -8,10 +8,12 @@ the alerts; here are the facts that more than one file states.
 from __future__ import annotations
 
 import re
+from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
+import pytest
 import yaml
 
 REPO = Path(__file__).resolve().parents[2]
@@ -65,6 +67,37 @@ def test_the_filter_of_the_proxy_names_labels_of_the_streams() -> None:
     uri = _yaml(CHART / "files" / "collect.yaml")["sinks"]["store"]["uri"]
     ((labels),) = parse_qs(urlsplit(uri).query)["_stream_fields"]
     assert {"namespace", "container"} <= set(labels.split(","))
+
+
+def _collected(path: str) -> bool:
+    """Whether the collector reads a file; `*` of its patterns never crosses a slash."""
+    source = _yaml(CHART / "files" / "collect.yaml")["sources"]["containers"]
+
+    def hit(pattern: str) -> bool:
+        pairs = zip(path.split("/"), pattern.split("/"), strict=False)
+        same = path.count("/") == pattern.count("/")
+        return same and all(fnmatchcase(part, glob) for part, glob in pairs)
+
+    return any(map(hit, source["include"])) and not any(map(hit, source["exclude"]))
+
+
+@pytest.mark.parametrize(
+    "pod",
+    [
+        "databases_pg-1_0a1b/postgres",
+        "edge_traefik-7d9_0a1b/traefik",
+        "kafka_kafka-0_0a1b/kafka",
+        "kube-system_coredns-5b7_0a1b/coredns",
+        "user-service_user-service-web-6d6_0a1b/user-service",
+        "valkey_valkey-sentinel-0_0a1b/sentinel",
+    ],
+)
+def test_the_collector_reads_every_pod_that_an_incident_needs(pod: str) -> None:
+    """No list of namespaces, so nothing has to be added for a new one."""
+    assert _collected(f"/var/log/pods/{pod}/0.log")
+    assert _collected(f"/var/log/pods/{pod}/0.log.20261228-184403")
+    assert not _collected(f"/var/log/pods/{pod}/0.log.20261228-184403.gz")
+    assert not _collected("/var/log/pods/logs_vector-x_0a1b/vector/0.log")
 
 
 def test_no_environment_writes_an_access_log() -> None:

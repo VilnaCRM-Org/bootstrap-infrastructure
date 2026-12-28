@@ -63,7 +63,7 @@ tests:
         equal:
           path: subjects
           value: [{kind: ServiceAccount, name: cluster-view, namespace: cluster-view}]
-  - it: opens only the way from the connector and the way to the API server, not even DNS
+  - it: opens only the way from the connector and the ways to the API server and the metrics proxy, not even DNS
     values: [../values.yaml, ../values-test.yaml]
     set: {enabled: true}
     template: templates/networkpolicy-tool.yaml
@@ -82,6 +82,17 @@ tests:
           value:
             - to: [{ipBlock: {cidr: 10.89.1.1/32}}]
               ports: [{protocol: TCP, port: 6443}]
+            - &metrics
+              to:
+                - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: observability}}
+                  podSelector: {matchLabels: {app.kubernetes.io/name: metrics-view}}
+              ports: [{protocol: TCP, port: 8427}]
+  - it: has no way to the metrics and no flag for them without their address
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true, metrics: {address: ''}}
+    asserts:
+      - {lengthEqual: {path: spec.egress, count: 1}, template: templates/networkpolicy-tool.yaml}
+      - {notMatchRegexRaw: {pattern: prometheus}, template: templates/deployment.yaml}
   - it: gives prod the same rights to this account alone
     values: [../values.yaml, ../values-prod.yaml]
     set: {enabled: true}
@@ -92,7 +103,7 @@ tests:
         equal:
           path: subjects
           value: [{kind: ServiceAccount, name: cluster-view, namespace: cluster-view}]
-  - it: opens in prod only the way to its three API servers
+  - it: opens in prod only the ways to its three API servers and to the metrics proxy
     values: [../values.yaml, ../values-prod.yaml]
     set: {enabled: true}
     template: templates/networkpolicy-tool.yaml
@@ -105,6 +116,7 @@ tests:
                 - {ipBlock: {cidr: 10.89.0.2/32}}
                 - {ipBlock: {cidr: 10.89.0.3/32}}
               ports: [{protocol: TCP, port: 6443}]
+            - *metrics
   - it: answers in prod only the prod host, and gives out no Secret and no tool that writes
     values: [../values.yaml, ../values-prod.yaml]
     set: {enabled: true}
@@ -153,6 +165,8 @@ tests:
             - --mcp-read-only
             - --timeline-storage=memory
             - --no-version-check
+            - --prometheus-url=http://10.43.0.90:8427
+            - --prometheus-single-cluster
       - equal:
           path: spec.template.spec.containers[0].env
           value:

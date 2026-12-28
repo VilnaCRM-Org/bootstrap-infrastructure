@@ -150,6 +150,7 @@ The owner accepted both, and that `ServerErrors` counts 5 minutes from 5 errors 
 | `TunnelOriginErrors` | More than 5 percent of the requests of the tunnel, and at least 10, do not reach the edge | critical |
 | `NodeMissing` | Fewer nodes than `nodes.count` report for 5 minutes | critical |
 | `NodeCpuSteal` | Other machines of the host take more than 10 percent of the CPU for 15 minutes | warning |
+| `NodeCpuStealBurst` | The same more than 30 percent over 2 minutes, for 1 minute. It can stall a store or a probe | warning |
 | `NodeMemoryLow`, `NodeDiskLow` | Less than 10 percent of the memory or 15 percent of the disk is free | critical |
 | `NodeDiskGrow` | A disk is more than 70 percent full for 6 hours. Free room, or plan to [grow](runbooks/grow-rule.md) | warning |
 | `NodeOomKill` | The kernel killed a process for memory in the last 15 minutes | warning |
@@ -168,6 +169,18 @@ way is Git and the [status page](status-page.md) of test:
 The first four need `argocd` in `targets`, and those of the tunnel need `cloudflared`. An alert
 from inside the cluster is silent when the cluster is dead. For the website, the workflow
 `Contabo Site Probe` looks from outside every 30 minutes and opens an issue.
+
+### Alerts of a backend service
+
+A backend service brings its own alerts. These two see a short stall, which those do not. They exist for each namespace in `workloads`.
+
+| Alert | Fires when | Severity |
+| --- | --- | --- |
+| `PodsLoseReadiness` | Pods failed their readiness and came back, twice or more in 15 minutes. Pods that a release takes away do not count | warning |
+| `RateLimitStoreFails` | user-service only: Valkey did not answer the rate limiter once in 10 minutes. The same metric aborts a canary | warning |
+
+vmagent reads every 30 seconds, so a shorter loss can stay unseen. When one fires, look at the same minute at `NodeCpuStealBurst`, the flush time of the
+disks (dashboard of the platform), the pods of Valkey and the log lines of the service.
 
 ### Alerts of the monitoring itself
 
@@ -239,9 +252,9 @@ in `contains`, so an error page with status 200 fails.
 
 ### Capacity
 
-`capacity.enabled` puts the [grow rule](runbooks/grow-rule.md) on live numbers (S38.11): the dashboard `Capacity`, `RequestsGrow`,
-and how long each disk takes to flush. A flush that takes long is what makes etcd slow; the fsync times of etcd itself are only
-on the node, where nothing may read them.
+`capacity.enabled` puts the [grow rule](runbooks/grow-rule.md) on live numbers (S38.11): the dashboard `Capacity` and `RequestsGrow`.
+How long each disk takes to flush is measured without it, on the dashboard of the platform. A flush that takes long is what makes
+etcd slow; the fsync times of etcd itself are only on the node, where nothing may read them.
 
 **It cannot be switched on today.** kube-state-metrics must list the pods of every namespace for it, which needs a ClusterRole,
 and the project `addon-observability` allows none on purpose. The specs of pods are not secret here, but the right goes further
@@ -255,7 +268,7 @@ other metric is silent for ever. `scripts/platform_observability.py lint`, a par
 `make test-platform-tenancy`, fails when a rule or a dashboard asks for a metric that nothing
 collects. Add the metric to the keep list of its ServiceMonitor. The parts of the monitoring
 have no keep list; a metric of theirs goes into `OWN_METRICS` of the script, after you have
-seen it on the `/metrics` page of the pinned version. The check cannot tell whether a name in a
+seen it on the `/metrics` page of the pinned version. A metric of a service, which its own chart collects, goes into `SERVICE_METRICS`. The check cannot tell whether a name in a
 keep list exists upstream.
 
 The same command fails when a service that Argo CD deploys to an environment (`deploy` of its
@@ -382,31 +395,65 @@ Each needs an address, which is a secret. Alertmanager reads it from the key `ur
 `alertmanager-slack` or `alertmanager-heartbeat` in `observability`. Never put an address in a
 values file or into `configRawYaml`: Git is public.
 
-1. **Owner:** decide the Slack channel (ADR-30) and create an incoming webhook, or create a
-   heartbeat at the monitor. Let the monitor wait 10 minutes.
-2. Turn on Sealed Secrets ([Switch-on order](platform-tree.md#switch-on-order), step 1).
-3. **Owner:** seal the address for the namespace `observability` under the name of the Secret,
-   as the [token of the zone](platform-tree.md#switch-on-order) is sealed.
-4. In one pull request, commit the SealedSecret in a small add-on of its own. Its project has two
-   destinations, its own namespace and `observability`. **The checks refuse this today**, and the change that allows it
-   needs a security review, because it widens a guardrail:
-   - `scripts/platform_tree.py`: PT015 refuses a SealedSecret outside the namespace of its
-     add-on. Allow exactly this add-on, this namespace and the two names above. PT008 needs the
-     namespace in `ADDON_EXTRA_NAMESPACES`, and PT009 the add-on in `ADDONS_WITHOUT_IMAGE`.
-   - `platform/rbac/<name>.yaml` with an empty list for each environment (PT015).
-   - `platform/projects/addon-<name>.yaml` and its entry in the `kustomization.yaml` there.
-   - `platform/versions.yaml`: the entry of the add-on (PT001).
+#### Slack
 
-   The project `addon-observability` must not get the kind SealedSecret instead: it reaches the
-   namespaces of the website, where Traefik can read Secrets, and check ED009 refuses it.
-5. When the Secret exists, set the values above in a second pull request, with the new digest
-   of the add-on in `platform/versions.yaml`. The render then
-   opens HTTPS to public addresses in the NetworkPolicy of Alertmanager. A NetworkPolicy knows no
-   host names, so this is every public address. Without the Secret the new pod does not start.
-6. `AlertsReachNobody` stops only with Slack. Check that a test alert arrives. It needs no kube
-   credentials: set `alertmanager.testAlert: true` in the values of the environment, with the new
-   digest. `TestAlert` arrives a few minutes after the sync. Revert it, and the message that it is
-   resolved arrives too.
+The messages go to `#platform-events`, for test and prod alike. The add-on `alert-receiver` carries the sealed address, one
+for each cluster. Steps 1 and 2 are done for both, step 3 for test. For prod it needs only `enabled: true` and the new digest.
+The receiver is still off. Do test completely before prod.
+
+1. **Owner:** open <https://api.slack.com/apps> and create one app for each cluster, named `VilnaCRM test` and
+   `VilnaCRM prod`. Turn on "Incoming Webhooks" and add one webhook for `#platform-events`. The name of the app is the only
+   sign of the environment in a message, and the webhook alone decides the channel: Slack ignores the one in our values.
+   Two apps also mean that one webhook can be revoked without the other.
+2. **Owner:** seal the webhook. `sealing-test.crt` is the public certificate of the cluster
+   ([how to get it](platform-tree.md#switch-on-order), owner step 3). Paste the webhook, then press Ctrl-D twice and not
+   Enter, so it is in no file and in no shell history:
+
+   ```bash
+   kubeseal --raw --scope strict --cert sealing-test.crt --namespace observability --name alertmanager-slack --from-file=/dev/stdin
+   ```
+
+   For prod:
+
+   ```bash
+   kubeseal --raw --scope strict --cert sealing-prod.crt --namespace observability --name alertmanager-slack --from-file=/dev/stdin
+   ```
+
+   The output starts with `Ag` and is no secret. Give only this to whoever writes the pull request, never the webhook.
+3. First pull request: in `platform/addons/alert-receiver/values-<env>.yaml` set `enabled: true` and `slack.encryptedUrl`,
+   with the new digest in `platform/versions.yaml`. The render refuses a value that is not the output of `kubeseal`. In
+   `docs/registers/secret-rotation.json` give `observability/alertmanager-slack` its class and date.
+4. Check that the Application `alert-receiver` lists the SealedSecret `alertmanager-slack` and is Synced and Healthy. Healthy alone
+   is not enough: an Application without objects is Healthy too. A value of the wrong cluster or name does not unseal, and
+   the Application is Degraded.
+5. Second pull request, **only after step 4**, because the new pod does not start without the Secret. In
+   `platform/addons/observability/values-<env>.yaml`, with the new digest:
+
+   ```yaml
+   alertmanager:
+     receiver: slack
+     testAlert: true
+     slack:
+       channel: "#platform-events"
+   ```
+
+   The render then opens HTTPS to public addresses in the NetworkPolicy of Alertmanager. A NetworkPolicy knows no host
+   names, so this is every public address.
+6. `TestAlert` arrives a few minutes after the sync, and `AlertsReachNobody` ends. Take `testAlert` out again, and the message
+   that it is resolved arrives too.
+
+**The way back:** `receiver: none` stops the messages. Leave `alert-receiver` on. When the webhook has leaked, revoke it in
+the settings of the app first, then repeat steps 1 to 3 and restart nothing: Alertmanager reads the file again.
+
+**Why an add-on of its own.** The project `addon-observability` reaches the namespaces of the website, where Traefik can read
+Secrets, so check ED009 refuses it the kind SealedSecret. The project of `alert-receiver` has this one kind, and the checks
+admit one object of it: `alertmanager-slack` in `observability` (PT015, PT019).
+
+#### Heartbeat
+
+It needs a monitor outside the cluster, which is not chosen yet. Then add its Secret `alertmanager-heartbeat` to `alert-receiver`
+and to `ADDON_FOREIGN_OBJECTS` and `SEALED_OPAQUE` in `scripts/platform_tree.py`, a change with a security review. Let the
+monitor wait 10 minutes. `AlertsReachNobody` stops only with Slack.
 
 ## No data is never success
 
@@ -438,10 +485,11 @@ it is off, a canary of a quiet site pauses.
   in another namespace. A `namespace` label of the target becomes
   `exported_namespace`.
 - **Network.** The store has no authentication; its NetworkPolicy is the only access
-  control. It admits vmagent, vmalert, the dashboards and the Argo Rollouts controller, on port 8428. The
+  control. It admits vmagent, vmalert, the dashboards, `metrics-view` and the Argo Rollouts controller, on port 8428. The
   controller's own NetworkPolicy needs the matching egress rule. vmalert admits vmagent and
   the pods of `alert.readers` on port 8080, which are the status page in test and nobody in
-  prod. Its answers hold labels and expressions, no secret. The dashboards admit nobody and
+  prod, and `metrics-view`, the proxy through which the [cluster view](kube-access.md#metrics-in-the-view) reads the
+  store and the alerts. Its answers hold labels and expressions, no secret. The dashboards admit nobody and
   reach only the store. node-exporter admits only vmagent. Nothing is exposed
   outside the cluster. To query by hand, run `wget` inside the pod
   `vmsingle-metrics`.
@@ -479,8 +527,9 @@ allowed host, so a visitor could read every path of the store and also delete it
 | kube-state-metrics | 32 MiB | 96 MiB | 32 MiB | 96 MiB |
 | node-exporter, each node | 16 MiB | 64 MiB | 16 MiB | 64 MiB |
 | Perses | 96 MiB | 256 MiB | 96 MiB | 256 MiB |
+| metrics-view (vmauth) | 16 MiB | 64 MiB | 16 MiB | 64 MiB |
 | blackbox exporter, off | (16 MiB) | (64 MiB) | (16 MiB) | (64 MiB) |
-| Total | 592 MiB | 1664 MiB | 688 MiB | 1920 MiB |
+| Total | 608 MiB | 1728 MiB | 704 MiB | 1984 MiB |
 
 `scripts/platform_budget.py check`, a part of `make test-platform-tenancy`, adds up what all
 add-ons and the quotas of the tenants request (S4.9). It fails, and names the add-on, when one
