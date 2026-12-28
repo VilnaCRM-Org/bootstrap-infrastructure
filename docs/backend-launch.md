@@ -12,12 +12,12 @@ them still needs and from whom, and the order in which they are switched on in t
 - Names and ports of the stores are those of [#902](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/902) (Kafka, Valkey), [#904](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/904) (flags) and [#905](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/905) (databases). All
   are on `main`, 904 as a part of [#924](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/924), and off until their own switch-on.
 
-| Service | Covered here, switched off | Waits for |
+| Service | Covered here | Waits for |
 | --- | --- | --- |
 | user-service | Tenant, controller, Sealed Secrets, mail catcher, Schemathesis, metrics of its pods, release check | Databases, Kafka, Valkey, flags; merge of its pull request, its sealed values; first reviewed commit |
 | notification-service | Tenant, controller, Sealed Secrets, metrics of its pods, release check | Kafka with the right to read `notifications` and the topic of core-service, another place for its unread count, Valkey history; merge of its pull request, its sealed values; first reviewed commit |
 | core-service | Tenant with port 9090, controller, Sealed Secrets, metrics of its pods, release check | Databases with two logins, Valkey; public key of user-service, sealed values; first reviewed commit |
-| api-gateway | Tenant with `deploy.test` on, controller, host `api`, load, recording rules, rights at the Kubernetes API, Jobs and monitoring in its project, a place for its secrets | Code for its [secrets](#decision-secrets-of-the-gateway) and its access log; databases, Kafka, Valkey, log store; first reviewed commit |
+| api-gateway | Tenant with `deploy.test` on, controller, host `api`, load, recording rules, rights at the Kubernetes API, Jobs and monitoring in its project, a place for its secrets, two database logins, log store. [What is on](#the-gateway-in-test) | Its sealed values, its first image and the first reviewed commit |
 
 ## What the merge does
 
@@ -90,6 +90,7 @@ Switch it on in this order:
    kubeseal --raw --scope strict --cert sealing-test.crt --namespace api-gateway-secrets --name iam-valkey --from-file=/dev/stdin
    ```
 
+   The two passwords of the database have a [command of their own](databases.md#owner-steps), because each has two forms.
 4. In prod the same steps follow with `values-prod.yaml` and the certificate of prod.
 
 ## Rights at the Kubernetes API
@@ -190,7 +191,7 @@ State: **ready** = in this repository, off; **ready, off** = the same, and it ne
 | Log store at `victoria-logs.logs.svc:9428` | [Edge and logs](edge-and-logs.md#turn-on-the-log-store). The tenant may go there, class `logs` | in test on, with `iam-control` as the only reader besides the monitoring. Prod gets a proxy with a login. Without a store `iam-control` does not become ready |
 | Its decision Service on port 9091 for other services | Platform, when the first service needs it | not needed now |
 | A weekly CronJob for the drill of its state, and container CPU and memory for a part of the alert `IamGatewaySaturation` | Platform. The policy for CronJobs refuses it, and nothing scrapes these metrics | not needed for the first deploy |
-| Kafka users `iam-*` and the topics `iam.policy.state.v1`, `iam.events.v1`. Its chart has four Secrets and a declaration of its own; the platform expects one Secret `kafka-user-api-gateway-service` and `vilna-service.kafka` | api-gateway-service declares them, the [grants](kafka.md#names) permit them, and also `iam-state-drill` for the drill of the state in test. The platform does not enforce that this user only reads and stays out of prod: the declaration of the service must | open, in api-gateway-service |
+| Kafka users `iam-*` and the topics `iam.policy.state.v1`, `iam.events.v1`. Its chart has four Secrets and a declaration of its own; the platform expects one Secret `kafka-user-api-gateway-service` and `vilna-service.kafka` | api-gateway-service declares them, the [grants](kafka.md#names) permit them, and in test also `iam-state-drill` for the drill of the state; prod refuses that user. The platform does not enforce that it only reads: the declaration of the service must | open, in api-gateway-service |
 | Size | Platform | ready, [`small` holds it](#does-it-fit). Provisional: S16.10 measures it |
 
 ### core-service

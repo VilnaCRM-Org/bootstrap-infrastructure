@@ -654,6 +654,19 @@ tests:
             source: |-
               assert!(!contains(encode_json(.), "marker", case_sensitive: false), encode_json(.))
               assert!(contains(string!(.message), "the copy has no table"))
+  - name: "database: the reason why the certificate was not copied stays readable"
+    inputs:
+      - insert_at: container_lines
+        type: log
+        log_fields:
+          file: /var/log/pods/databases_tls-copy-now-x_0a1b/tls-copy/0.log
+          message: '2026-12-26T10:00:00Z stderr F tls-copy: GET /api/v1/namespaces/cert-manager/secrets/pg-server-tls: status 403'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              assert!(contains(string!(.message), "pg-server-tls: status 403"), encode_json(.))
   - name: "database: a line of the operator stays"
     inputs:
       - insert_at: container_lines

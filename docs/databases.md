@@ -76,9 +76,10 @@ it during a rollout of the service.
 
 **An old login goes in two steps.** A name in `retired` stays as a role that nobody can log in
 with. A later pull request takes it out of the list; then Argo CD deletes the object and the
-operator drops the role. **Not before prod has synced with `retired: [gateway]`**:
-else the old object stays in prod with its login, because it carries `Prune=false`. That fails, and changes nothing else, while the role owns
-something: `gateway` owns nothing once the database and its schema belong to `iam_owner`. A table
+operator drops the role. That fails, and changes nothing else, while the role owns something:
+`gateway` owns nothing once the database and its schema belong to `iam_owner`. **Do it only after
+prod has synced with `retired: [gateway]`**: else the old object stays in prod with
+its login, because it carries `Prune=false`. A table
 that `gateway` made itself would stay with it, so nothing may use the database `gateway` before
 the change.
 
@@ -242,7 +243,7 @@ Memory of the add-on per environment:
 
 | | Requests | Limits |
 | --- | --- | --- |
-| Test (one node) | 0.7 GiB | 1.9 GiB |
+| Test (one node) | 0.8 GiB | 1.9 GiB |
 | Prod (three nodes) | 2.0 GiB | 5.1 GiB |
 
 Measured at rest: about 0.25 GiB with one instance and 0.65 GiB with three.
@@ -334,8 +335,8 @@ Never write a password into a statement: `ALTER ROLE … PASSWORD
 '…'` would be logged with it. Passwords change only through the sealed Secret; the operator
 hides its own statement.
 
-The log stays on the node until the collector of story S9.3 exists. Its Vector route is the open
-part of S36.43.
+In test the [log store](edge-and-logs.md) keeps these lines for 48 hours, cut to fields of a known
+form. In prod they stay on the node until the store is on there.
 
 ## Alerts
 
@@ -520,8 +521,18 @@ commit. Take `sealing-test.crt` or `sealing-prod.crt` out of the escrow file as 
    | `iam_owner` | `databases.gateway.encryptedPassword` | `gateway-login` | `iam-migrate-database` |
    | `iam_runtime` | `databases.gateway.runtime.encryptedPassword` | `gateway-runtime-login` | `iam-control-database` |
 
-   The runbook of the add-on `api-gateway-secrets` has the command, because it knows the form of
-   its Secrets. Use other passwords for prod than for test.
+   Run it once for `iam_owner` and once for `iam_runtime`. It makes the password itself and never shows it. The first
+   line belongs to this add-on, the second is `secrets.<Secret of the gateway>.encrypted` of `api-gateway-secrets`:
+
+   ```bash
+   (set -o pipefail; p=$(openssl rand -hex 32) || exit 1; for t in databases/gateway-login api-gateway-secrets/iam-migrate-database; do printf %s "$p" | kubeseal --raw --scope strict --namespace "${t%/*}" --name "${t#*/}" --cert sealing-test.crt --from-file=/dev/stdin; echo; done)
+   ```
+
+   ```bash
+   (set -o pipefail; p=$(openssl rand -hex 32) || exit 1; for t in databases/gateway-runtime-login api-gateway-secrets/iam-control-database; do printf %s "$p" | kubeseal --raw --scope strict --namespace "${t%/*}" --name "${t#*/}" --cert sealing-test.crt --from-file=/dev/stdin; echo; done)
+   ```
+
+   For prod run both again with `sealing-prod.crt`.
 6. Accept or reject the backup plugin in the spike record.
 
 ## Switch-on order

@@ -30,6 +30,7 @@ KINDS = {
     "topicPrefixes": "topic-prefix",
     "topics": "topic",
     "users": "user",
+    "testUsers": "user",
     "groupPrefixes": "group-prefix",
     "transactionalPrefixes": "transactional-prefix",
 }
@@ -450,18 +451,20 @@ def test_the_tenancy_drill_syncs_the_job_of_the_library(tmp_path: Path) -> None:
 
 
 @pytest.mark.skipif(shutil.which("helm") is None, reason="helm is not installed")
-def test_the_chart_renders_the_grants_that_the_tests_use() -> None:
+@pytest.mark.parametrize("env", ["test", "prod"])
+def test_the_chart_renders_the_grants_that_the_tests_use(env: str) -> None:
     argv = ["helm", "template", "kafka", str(KAFKA), "--set", "enabled=true"]
-    argv += ["--values", str(KAFKA / "values-prod.yaml")]
+    argv += ["--values", str(KAFKA / f"values-{env}.yaml")]
     text = subprocess.run(argv, capture_output=True, text=True, check=True).stdout
     maps = {
         doc["metadata"]["name"]: doc["data"]
         for doc in yaml.safe_load_all(text)
         if doc and doc["kind"] == "ConfigMap"
     }
-    assert sorted(maps["kafka-grants"]["grants"].strip().split("\n")) == sorted(
-        grant_lines()
-    )
+    drill = "user api-gateway-service iam-state-drill"
+    wanted = [line for line in grant_lines() if env == "test" or line != drill]
+    assert drill in grant_lines()
+    assert sorted(maps["kafka-grants"]["grants"].strip().split("\n")) == sorted(wanted)
 
 
 # ------------------------------------------------------------- start of the cache
