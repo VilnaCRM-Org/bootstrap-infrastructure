@@ -1,0 +1,8 @@
+# expect-error: is too long for the Job provision-<name>-<10 characters>; use at most 42 characters
+vilna-service:
+  name: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  image:
+    repository: ghcr.io/vilnacrm-org/user-service
+    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  kafka:
+    enabled: true

@@ -42,6 +42,17 @@ tests:
       - matchRegex:
           path: spec.validations[4].expression
           pattern: "c\\.image in \\['docker\\.io/apache/kafka@sha256:[0-9a-f]{64}'\\]"
+  - it: admits a Job with the hash of its release or with the old name, and the rest only with the exact name
+    values: [../values-prod.yaml]
+    documentIndex: 0
+    asserts:
+      - contains: {path: spec.variables, content: {name: provision, expression: "'provision-' + variables.service"}}
+      - matchRegex:
+          path: spec.validations[0].expression
+          pattern: "\\(variables\\.kind in \\['/configmaps', 'batch/jobs'\\] &&\\s+object\\.metadata\\.name == variables\\.provision\\)"
+      - matchRegex:
+          path: spec.validations[0].expression
+          pattern: "'batch/jobs' && object\\.metadata\\.name\\.matches\\('\\^' \\+ variables\\.provision \\+ '-\\[0-9a-f\\]\\{10\\}\\$'\\)"
   - it: admits the rights of Sealed Secrets only in the namespace of the cluster
     values: [../values-test.yaml]
     documentIndex: 0

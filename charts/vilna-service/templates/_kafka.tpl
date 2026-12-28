@@ -1,7 +1,7 @@
 {{/*
 Topics, users and ACLs of the service in Kafka (S7.6). A second Argo CD Application
 installs the same chart in the namespace `kafka` or `kafka-test`; there the library
-renders only the declaration, the sealed passwords and the Job `provision-<name>`. The
+renders only the declaration, the sealed passwords and the Job `provision-<name>-<hash>`. The
 script of the Job, the ownership of the names and the admin password belong to the add-on
 platform/addons/kafka, and the Job refuses what its ConfigMap kafka-grants does not
 allow. The rules here only find a mistake before a release.
@@ -36,8 +36,8 @@ allow. The rules here only find a mistake before a release.
 {{- fail (printf "vilna-service: the namespace %q belongs to Kafka; only a chart with kafka.enabled may be installed there" .root.Release.Namespace) -}}
 {{- end -}}
 {{- if $kafka.enabled -}}
-{{- if gt (len $v.name) 50 -}}
-{{- fail (printf "vilna-service: name %q is too long for the objects provision-<name> and kafka-user-<name>" $v.name) -}}
+{{- if gt (len $v.name) 42 -}}
+{{- fail (printf "vilna-service: name %q is too long for the Job provision-<name>-<10 characters>; use at most 42 characters" $v.name) -}}
 {{- end -}}
 {{- if not $kafka.users -}}
 {{- fail "vilna-service: kafka.users is empty; the Job needs at least one user" -}}
@@ -174,20 +174,26 @@ The policy vilna-kafka-tenant admits exactly this Job: change both together. The
 runs in every sync, after the ConfigMap and the SealedSecret.
 */}}
 {{- define "vilna-service.kafkajob" -}}
+{{- $spec := include "vilna-service.kafkajobspec" . -}}
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: {{ printf "provision-%s" .v.name | quote }}
+  name: {{ include "vilna-service.hookname" (dict "root" .root "name" (printf "provision-%s" .v.name) "spec" $spec) | quote }}
   namespace: {{ .root.Release.Namespace | quote }}
   labels:
     {{- include "vilna-service.labels" . | nindent 4 }}
   annotations:
     argocd.argoproj.io/hook: Sync
-    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    argocd.argoproj.io/hook-delete-policy: HookSucceeded,BeforeHookCreation
     argocd.argoproj.io/sync-wave: "1"
+{{ $spec }}
+{{- end -}}
+
+{{- define "vilna-service.kafkajobspec" -}}
 spec:
   backoffLimit: 4
   activeDeadlineSeconds: 900
+  ttlSecondsAfterFinished: 86400
   template:
     metadata:
       labels:

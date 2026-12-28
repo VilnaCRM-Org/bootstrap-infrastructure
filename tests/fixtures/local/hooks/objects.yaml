@@ -1,0 +1,27 @@
+# The namespace and the Argo CD project of the scenario `hooks`, and its Applications, which
+# get their name and their values from the test.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: hooks
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: hooks
+  namespace: argocd
+spec:
+  sourceRepos: [git://git.vilna-local.svc.cluster.local/hooks]
+  destinations:
+    - {server: https://kubernetes.default.svc, namespace: hooks}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  namespace: argocd
+spec:
+  project: hooks
+  source: {repoURL: git://git.vilna-local.svc.cluster.local/hooks, path: ., targetRevision: main}
+  destination: {server: https://kubernetes.default.svc, namespace: hooks}
