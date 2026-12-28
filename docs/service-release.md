@@ -212,6 +212,10 @@ stops the next promotion, and it does not remove what runs.
   `api-gateway-service`. It has no schedule yet.
 - In the cluster it is called `api-gateway`: the Application, the namespace and the tenant file. The Rollout is `iam-gateway`.
 
+**Before its first promotion** test must have served an earlier release too, as for every service: the very first release has
+no canary and cannot be promoted. And the tenant needs `syntheticLoad.prod: true`. The gate reads only the chart, not the
+tenant. Without the load the canary in prod gets no requests, and its analysis cannot pass.
+
 **Nothing measures `iam-control`.** Only `iam-gateway` has an analysis. A release whose `iam-control` gets ready but answers
 wrongly passes every gate here. After an aborted canary of `iam-gateway` it also keeps the new image until the watch ends.
 
