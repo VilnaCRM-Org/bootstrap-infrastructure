@@ -345,6 +345,9 @@ cautious estimate, with the whole limits of both add-ons **on top of** the plan:
 
 While a node is down its broker waits; it does not move to another node.
 
+A broker may use at most 4 CPUs. On 2026-12-28 the busiest one used 0.45 at rest. A change of a limit
+restarts the brokers, in prod one at a time.
+
 In the drill, with almost no load, the brokers used 346 to 448 MiB each and every Valkey pod
 5 or 6 MiB (`memory.current` of the container, which includes the page cache).
 

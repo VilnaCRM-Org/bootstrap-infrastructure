@@ -490,14 +490,6 @@ workloads:
     object: Pooler/pg-pooler
     allow: [cpu-limit:pgbouncer, liveness:pgbouncer]
     reason: *stores
-  - addon: kafka
-    object: StatefulSet/kafka
-    allow: [cpu-limit:kafka, no-spread]
-    reason: *stores
-  - addon: kafka
-    object: StatefulSet/kafka-test/kafka
-    allow: [cpu-limit:kafka]
-    reason: *stores
   - addon: valkey
     object: StatefulSet/valkey*
     allow: [cpu-limit:valkey]
