@@ -527,7 +527,8 @@ commit. Take `sealing-test.crt` or `sealing-prod.crt` out of the escrow file as 
    (set -o pipefail; p=$(openssl rand -hex 32) || exit 1; for t in databases/gateway-runtime-login api-gateway-secrets/iam-control-database; do printf %s "$p" | kubeseal --raw --scope strict --namespace "${t%/*}" --name "${t#*/}" --cert sealing-test.crt --from-file=/dev/stdin; echo; done)
    ```
 
-   For prod run both again with `sealing-prod.crt`.
+   For prod run both again with `sealing-prod.crt`. When you seal all values of the gateway at once, its
+   [script](backend-launch.md#option-1-in-detail) prints these four lines too, and you need neither command.
 6. Accept or reject the backup plugin in the spike record.
 
 ## Switch-on order
