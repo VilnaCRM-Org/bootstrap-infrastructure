@@ -83,7 +83,7 @@ def test_an_environment_goes_on_only_with_real_sealed_values(env: str) -> None:
 def test_every_environment_fits(capsys: Any) -> None:
     assert pd.main(["size"]) == 0
     out = capsys.readouterr().out
-    assert "prod: core 55, gateway 30, users 55; 140 of 150 connections" in out
+    assert "prod: core 45, iam_owner 10, iam_runtime 40, users 45; 140 of 150" in out
     assert [line.split(":")[0] for line in out.splitlines()] == list(pt.ENVIRONMENTS)
 
 
@@ -93,8 +93,8 @@ def test_too_many_connections_name_the_service_to_shrink(
     root = tree(tmp_path, {"databases": {"gateway": {"direct": 90}}})
     assert run(root) == 1
     want = (
-        "error: prod: 210 connections with the reserve, max_connections is 150;"
-        " shrink gateway (90 connections)\n"
+        "error: prod: 230 connections with the reserve, max_connections is 150;"
+        " shrink iam_owner (90 connections)\n"
     )
     assert capsys.readouterr().err == want
 
