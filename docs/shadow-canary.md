@@ -293,7 +293,8 @@ header that is not on its list, so also these. Whoever turns traces on must firs
 
 ## The host `api`
 
-`api.<domain>` is not served yet, so nothing is built for it (S37.8). This is the contract for the repositories of the
+`api.<domain>` leads to the gateway, today only in test and for the team ([The host api](cloudflare-access.md#the-host-api)).
+A shadow of it is not built (S37.8). This is the contract for the repositories of the
 backend:
 
 | Host | Who checks the token | Where a valid request goes |
