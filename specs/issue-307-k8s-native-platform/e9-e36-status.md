@@ -48,7 +48,7 @@ is a proposal, and the owner decides ([list](#proposed-drops)).
 | S36.14 (#696) Second copy of the backups | Waits | The databases. The etcd copy is checked by `R2 Backup Inventory` |
 | S36.15 (#697) Log archive | Built, off | Waits for a look at the healthy store of prod, and for a token right ([Edge and logs](edge-logs-status.md)) |
 | S36.16 (#698) API server audit log | Waits | S9.3. It needs new node configuration, so a reinstall |
-| S36.17 (#699) Slack messages | Prepared, not live | This pull request: receiver without an address. Owner: channel, webhook, Sealed Secrets. Then a reviewed change of the checks lets the sealed address in ([steps](../../docs/observability.md#turn-on-a-receiver)). Deploy messages follow later |
+| S36.17 (#699) Slack messages | Prepared, not live | The sealed addresses are in `alert-receiver`, on in test and off in prod, and the checks allow them. The receiver is still off in both. Next: the receiver in test and a test alert, then the same in prod ([steps](../../docs/observability.md#turn-on-a-receiver)). Deploy messages follow later |
 | S36.18 (#700) Platform dashboards | Done for what exists | This pull request: platform and edge, on in test and prod. Databases, Kafka and cost follow with their exporters |
 | S36.19 (#701) Dashboard per service | Partly done | This pull request: the dashboard of the website, and one for the CRM, rendered by the add-on for each entry of `services` and not by the library chart (amendment of ADR-31, accepted on 2026-12-24). A check fails for a deployed service without a dashboard. The duration of a deploy is the time of the sync of Argo CD, without the canary after it. Open: a look at the panel with real data |
 | S36.20 (#702) Previews | Waits | The frontends |

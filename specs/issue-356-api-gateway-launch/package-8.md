@@ -1,6 +1,7 @@
 # Package 8: the alert receiver and the checks from outside
 
-Hand-over to packages 4 and 6. Everything is off. Nothing was tried on a live cluster or against a live host.
+Hand-over to packages 4 and 6. In the code the sealed Slack address and the login of `api` are on for test; for prod the
+address is off, and the receiver is off in both. Nothing was tried on a live cluster or against a live host.
 
 ## What is there
 
@@ -15,24 +16,7 @@ Hand-over to packages 4 and 6. Everything is off. Nothing was tried on a live cl
 
 ## For package 6
 
-**`platform/versions.yaml`**, before `api-gateway-access`. Without it `platform_versions.py check`, `platform_tree.py check` and
-their unit tests fail on this branch. With it they pass:
-
-```yaml
-  alert-receiver:
-    chart:
-      name: alert-receiver
-      source: local
-      path: platform/addons/alert-receiver
-      upstream: false
-      version: 0.1.0
-      digest: sha256:2e9cfab83b5b0bf739a3d5b161d5c61950699357895e83c5c234cd02b2b2f929
-    # Own chart without images; released is the date of the pinned Kubernetes
-    # 1.34.13, the only upstream it depends on.
-    released: 2026-10-28
-    adopted: 2026-12-27
-    images: []
-```
+The pin of `alert-receiver` is in `platform/versions.yaml`.
 
 **`platform/addons/observability/values-<env>.yaml`**, only after the Secret exists ([steps](../../docs/observability.md#slack)):
 
@@ -47,7 +31,7 @@ alertmanager:
 **`docs/backend-launch.md`**, "The host api", a last step: "Run the [checks of the gateway](cloudflare-access.md#api-gateway). They
 need `/api/health` as an anonymous route and `/api/users` as a route with a login."
 
-The exception in `scripts/platform_tree.py` widens a check. It needs the yes of the owner.
+The exception in `scripts/platform_tree.py` widens a check. The owner approved it on 2026-12-28.
 
 ## For package 4
 
