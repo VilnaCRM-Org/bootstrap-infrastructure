@@ -17,7 +17,7 @@
 | Country block | Blocks the countries the owner chose | On in both stacks |
 | Gateway | Passes on only the paths and methods of a reviewed list; its own request rules and limits per address | Written, not run on a cluster. Package 1 shows the evidence |
 | user-service | Checks every input itself | Runs behind it |
-| Test | Only the team reaches the host | Prepared, off |
+| Test | Only the team reaches the host | On in the stack of test. Prod has no login |
 
 **What is missing without it:** a second look at request bodies and parameters (injection, path traversal) that does not depend on the
 code of the gateway, and its log lines.

@@ -639,7 +639,8 @@ The record of the host waits for the application. The tunnel rule carries the lo
 application, so the connector refuses a request without a login even if the application disappears.
 
 **Test, two pull requests, each applied before the next one.** The guard refuses a route in the same apply that creates its application, because the
-audience is not known yet:
+audience is not known yet. Apply while the pull request is open, because `/pulumi` refuses a closed one, and merge on the
+same day, or the nightly drift check fails:
 
 1. `apiLogin.enabled: true`. The preview shows one create, `zt-app-api`. Approved `up`.
 2. The listener and the route of the gateway work inside ([edge](edge.md#the-host-api)). Then add `api` to `hosts`, and change the
@@ -653,13 +654,14 @@ request of CORS never carries one. Tests from outside that need this ask the own
 
 **Prod, one pull request, only after the yes of the owner to the public name:** the listener is in prod, the gateway serves
 its reviewed list of routes, and test has worked. Read the [decision record on Coraza](../specs/issue-356-api-gateway-launch/coraza.md)
-first. Then add `api` to `hosts`. The preview shows the same two steps for `main`. After the `up`,
+first, and [what must be seen before the apply](backend-launch.md#the-host-api). Then add `api` to `hosts`. The preview shows the same two steps for `main`. After the `up`,
 [prove the client address](edge.md#prove-the-client-address-of-the-gateway) at once. **If the proof fails, take away the route of the
 gateway** (way back below), because every limit per address could then be passed by.
 
 Way back, in both: `api` cannot simply leave `hosts`, since its record is protected. **Take away the route of the gateway first:** the
 host answers 404, and no other host is touched. The listener can go later; that [restarts Traefik](edge.md#restart-traefik) for all hosts. To remove the name, use the steps for a record above.
-Keep `apiLogin.enabled: true` in test as long as the record exists.
+Keep `apiLogin.enabled: true` in test as long as the record exists. Alone, the login opens nothing, so it can stay. Its
+application is protected as well: only a [withdrawal](#withdraw) removes it.
 
 While test [stands in for a lost prod site](runbooks/site-loss.md), `api.vilnacrm.com` is not served: the API of test has other data
 and a login.

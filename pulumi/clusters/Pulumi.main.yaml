@@ -34,8 +34,8 @@ config:
     # Public hosts (issue 416, S3.10). Open since steps 18 and 19 of
     # docs/website-launch.md. Way back: only `serve: false`. Keep `enabled`
     # and `hosts`: the records are protected, so a preview without them
-    # fails. `hosts` picks from apex, www, app, flags, api, shadow-api; the
-    # last three wait for their services (flags: S9.6). Unknown keys are
+    # fails. `hosts` picks from apex, www, app, flags, api, shadow-api;
+    # flags (S9.6) and shadow-api wait for their services. Unknown keys are
     # refused. Existing records are never imported: delete a conflicting
     # record by hand first. `api` is public here and has no login: apply it only
     # after the yes of the owner, docs/cloudflare-access.md, "The host api".
