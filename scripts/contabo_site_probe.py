@@ -43,8 +43,8 @@ LOGIN_DOMAIN = ".cloudflareaccess.com"
 TIMEOUT = 15
 ATTEMPTS = 3
 PAUSE = 20
-# Seconds for all hosts together. The job in contabo-site-probe.yml ends after 20 minutes,
-# and it must still write its issue when no host answers.
+# Seconds for all hosts together. The job in contabo-site-probe.yml ends after 20
+# minutes, and it must still write its issue when no host answers.
 BUDGET = 840
 # The other public hosts (shadow-api, flags) have no page to ask for.
 PAGE_KEYS = frozenset({"apex", "www", "app"})
@@ -172,7 +172,7 @@ def probe(
 ) -> str | None:
     """Return the last problem after a few attempts, or None at the first success.
 
-    A run that is ``late`` starts no new attempt. A host that it never asked is a problem.
+    A run that is ``late`` starts no new attempt. A host never asked is a problem.
     """
     found: str | None = "not asked, the run took too long"
     for attempt in range(ATTEMPTS):
