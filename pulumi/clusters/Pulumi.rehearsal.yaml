@@ -33,7 +33,7 @@ config:
     # `enabled` (records; every host still answers 404), check, then `serve`
     # (routes; the holding page answers); see docs/cloudflare-access.md.
     # `hosts` is required once enabled and picks from apex, www, app, flags,
-    # api, shadow-api; the last three wait for their services (flags: S9.6).
+    # api, shadow-api; flags (S9.6) and shadow-api wait for their services.
     # Unknown keys are refused. Existing records are never imported: delete a
     # conflicting record by hand first.
     # Only the team may reach `api` here: never without `apiLogin`, docs/cloudflare-access.md,
