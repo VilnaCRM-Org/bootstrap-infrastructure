@@ -64,7 +64,11 @@ alert:
       podLabels:
         app.kubernetes.io/name: status-page
 alertmanager:
-  receiver: none
+  receiver: slack
+  # Take it out when the message has arrived (docs/observability.md, "Turn on a receiver").
+  testAlert: true
+  slack:
+    channel: "#platform-events"
 dashboards:
   enabled: true
 # Off (docs/observability.md, "Probes"). The texts are those of the uptime page.

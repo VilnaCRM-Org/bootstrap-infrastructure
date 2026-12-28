@@ -359,17 +359,17 @@ but fixed GET requests. The port also has `/flags`, `/metrics` and `/-/reload`, 
 the same rule files again; vmalert has no route that changes a rule and no secret in its flags.
 Somebody has to open the page.
 
-**Nobody gets a message.** Alertmanager has the receiver `none`, which has no target. This does not affect the
-analysis of a canary, which reads the store. While it is so, the alert
+**In test, a message goes to Slack** ([how](#slack)). **For prod nobody gets one:** Alertmanager has the receiver `none`, which
+has no target. This does not affect the analysis of a canary, which reads the store. While it is so, the alert
 `AlertsReachNobody` fires all the time. Setting `alertmanager.receiver` to nothing or
 to another name fails the render.
 
 Everything works without Slack: a canary is aborted or paused by the controller, and the
-release workflow sees a waiting canary from outside. Only nobody gets a message.
+release workflow sees a waiting canary from outside. Only no message is sent.
 
 ### Turn on a receiver
 
-The receiver is prepared and off. Three are possible, together or alone:
+Slack is on in test; everything else is prepared and off. Three are possible, together or alone:
 
 - **GitHub issues** (`alertmanager.issues.enabled: true`): see [Alert bridge](alert-bridge.md).
 - **Slack** (`alertmanager.receiver: slack` and `alertmanager.slack.channel`): one message for
@@ -385,7 +385,7 @@ values file or into `configRawYaml`: Git is public.
 #### Slack
 
 The messages go to `#platform-events`, for test and prod alike. The add-on `alert-receiver` carries the sealed address, one
-for each cluster. Steps 1 to 3 are done for both. The receiver is still off. Do test completely before prod.
+for each cluster. Steps 1 to 3 are done for both, step 5 for test. Prod follows when the test alert has arrived.
 
 1. **Owner:** open <https://api.slack.com/apps> and create one app for each cluster, named `VilnaCRM test` and
    `VilnaCRM prod`. Turn on "Incoming Webhooks" and add one webhook for `#platform-events`. The name of the app is the only
