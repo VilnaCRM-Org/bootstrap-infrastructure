@@ -28,6 +28,7 @@ ARGON = "$".join(("", "argon2id", "v=19", "m=65536,t=2,p=1", "MARK", "MARK"))
 BCRYPT = "$".join(("", "2y", "12", "MARK" * 3))
 FAILED = "query failed"
 KEY_MARK = "[key]"
+HOST = "x.test"
 MASKS = ("secret", "hash", "token", "phone", "mail", "key")
 
 # Kind, the fields of the JSON record, the plain text, what must go, what must stay.
@@ -177,19 +178,19 @@ LINES: tuple[Line, ...] = (
             }
         ),
         ["MARK"],
-        ["Host", "x.test", "Accept", "text/plain"],
+        ["Host", HOST, "Accept", "text/plain"],
     ),
     (
         "mask header list: tuples",
         """[("host", "x.test"), ("cookie", "MARK"), ('set-cookie', 'MARK')] done""",
         ["MARK"],
-        ["host", "x.test", "done"],
+        ["host", HOST, "done"],
     ),
     (
         "mask header list: a text without its end",
         '["host","x.test","authorization","MARK',
         ["MARK"],
-        ["x.test"],
+        [HOST],
     ),
     # Values with spaces and without quotes.
     (
