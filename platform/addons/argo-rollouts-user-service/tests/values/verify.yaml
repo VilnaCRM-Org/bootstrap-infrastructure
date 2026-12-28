@@ -24,6 +24,7 @@ argo-rollouts:
             cpu: 10m
             memory: 32Mi
           limits:
+            cpu: "1"
             memory: 128Mi
         securityContext:
           allowPrivilegeEscalation: false
@@ -44,6 +45,7 @@ argo-rollouts:
             cpu: 10m
             memory: 32Mi
           limits:
+            cpu: "1"
             memory: 128Mi
         securityContext:
           allowPrivilegeEscalation: false
@@ -67,6 +69,22 @@ argo-rollouts:
       - name: gatewayapi-plugin
         emptyDir:
           sizeLimit: 128Mi
+      - name: api-token
+        projected:
+          sources:
+            - serviceAccountToken:
+                path: token
+                expirationSeconds: 3600
+            - configMap:
+                name: kube-root-ca.crt
+                items:
+                  - key: ca.crt
+                    path: ca.crt
+            - downwardAPI:
+                items:
+                  - path: namespace
+                    fieldRef:
+                      fieldPath: metadata.namespace
       - name: github-verify-plugin
         emptyDir:
           sizeLimit: 128Mi
@@ -77,6 +95,9 @@ argo-rollouts:
     volumeMounts:
       - name: gatewayapi-plugin
         mountPath: /plugins
+        readOnly: true
+      - name: api-token
+        mountPath: /var/run/secrets/kubernetes.io/serviceaccount
         readOnly: true
       - name: github-verify-plugin
         mountPath: /verify

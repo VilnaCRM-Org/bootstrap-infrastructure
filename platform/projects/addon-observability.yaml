@@ -86,6 +86,8 @@ spec:
       kind: VMAlertmanager
     - group: operator.victoriametrics.com
       kind: VMSingle
+    - group: policy
+      kind: PodDisruptionBudget
     - group: rbac.authorization.k8s.io
       kind: Role
     - group: rbac.authorization.k8s.io

@@ -39,6 +39,16 @@ spec:
                 matchLabels:
                   {{- include "holding-page.selector" . | nindent 18 }}
       {{- end }}
+      {{- if gt (int .Values.replicas) 1 }}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              {{- include "holding-page.selector" . | nindent 14 }}
+          matchLabelKeys: [pod-template-hash]
+      {{- end }}
       containers:
         - name: static-web-server
           image: {{ include "holding-page.image" . | quote }}

@@ -307,6 +307,8 @@ def test_a_start_removes_the_report_of_the_container_before(
         "KUBERNETES_SERVICE_PORT": "443",
     }
     rp.main(environ, rounds=1, public=tmp_path)
+    # The probes read the age of this file.
+    assert (tmp_path / rp.ALIVE).is_file()
     api, gateway = ("10.43.0.1", 443), old.with_name("api-gateway-service.json")
     assert seen == [
         (api, "user-service", "test", old, "user-service"),

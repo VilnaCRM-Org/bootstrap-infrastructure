@@ -205,6 +205,21 @@
           "contains": "make test-deps-security"
         }
       ]
+    },
+    {
+      "id": "SB-016",
+      "title": "A container of the platform without limits or probes, as root, or with a token it does not need has a recorded reason",
+      "status": "active",
+      "evidence": [
+        {
+          "file": "scripts/platform_workloads.py",
+          "contains": "def workload_risks("
+        },
+        {
+          "file": ".github/workflows/pr-checks.yml",
+          "contains": "make test-platform-guardrails"
+        }
+      ]
     }
   ]
 }

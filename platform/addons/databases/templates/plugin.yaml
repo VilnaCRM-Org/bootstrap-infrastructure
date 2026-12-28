@@ -5,6 +5,7 @@ apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: barman-cloud
+automountServiceAccountToken: false
 ---
 # The operator finds a plugin by the label and the annotations of its Service.
 apiVersion: v1
@@ -50,6 +51,7 @@ spec:
         {{- include "databases.pluginLabels" . | nindent 8 }}
     spec:
       serviceAccountName: barman-cloud
+      automountServiceAccountToken: false
       topologySpreadConstraints:
         - maxSkew: 1
           topologyKey: kubernetes.io/hostname
@@ -100,6 +102,9 @@ spec:
             - name: client
               mountPath: /client
               readOnly: true
+            - name: api-token
+              mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+              readOnly: true
       volumes:
         - name: server
           secret:
@@ -111,4 +116,21 @@ spec:
             items:
               - key: tls.crt
                 path: tls.crt
+        # The kubelet renews the token; it is valid for one hour.
+        - name: api-token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  path: token
+                  expirationSeconds: 3600
+              - configMap:
+                  name: kube-root-ca.crt
+                  items:
+                    - key: ca.crt
+                      path: ca.crt
+              - downwardAPI:
+                  items:
+                    - path: namespace
+                      fieldRef:
+                        fieldPath: metadata.namespace
 {{- end }}

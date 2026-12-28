@@ -69,10 +69,10 @@ tests:
           value: *hardened
       - equal:
           path: spec.template.spec.containers[0].resources
-          value: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 128Mi}}
+          value: {requests: {cpu: 10m, memory: 32Mi}, limits: {cpu: 500m, memory: 128Mi}}
       - equal:
           path: spec.template.spec.containers[1].resources
-          value: {requests: {cpu: 5m, memory: 8Mi}, limits: {memory: 32Mi}}
+          value: {requests: {cpu: 5m, memory: 8Mi}, limits: {cpu: 500m, memory: 32Mi}}
   - it: the Service leads to the proxy, which has neither the history nor the checks
     values: [../values.yaml]
     set: {enabled: true}

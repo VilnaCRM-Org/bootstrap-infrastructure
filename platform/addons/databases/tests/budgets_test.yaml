@@ -1,0 +1,14 @@
+suite: databases, the budgets
+release: {name: databases, namespace: databases}
+templates: [templates/poddisruptionbudgets.yaml]
+tests:
+  - it: lets a drain take one pod of the pooler and of the backup plugin in prod
+    values: [../values.yaml, ../values-prod.yaml]
+    asserts:
+      - hasDocuments: {count: 2}
+      - equal: {path: spec.maxUnavailable, value: 1}
+      - equal: {path: spec.unhealthyPodEvictionPolicy, value: AlwaysAllow}
+  - it: has none in test, where each runs once
+    values: [../values.yaml, ../values-test.yaml]
+    asserts:
+      - hasDocuments: {count: 0}

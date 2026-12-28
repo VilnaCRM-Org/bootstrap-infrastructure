@@ -2,7 +2,7 @@
 
 The guardrails of epic E36 that need only the CI of this repository. Only the pin rule runs
 in a check that the ruleset of `main` already requires (`Python static checks`). A maintainer decides
-whether the others become required. GR001 to GR005 look at the add-ons, not at
+whether the others become required. GR001 to GR007 look at the add-ons, not at
 `platform/tenancy`, which has its own checks.
 
 | Rule | Fails on | Where it runs |
@@ -12,6 +12,8 @@ whether the others become required. GR001 to GR005 look at the add-ons, not at
 | GR003 | A stateful object that the pull request no longer renders, without the label `approved-config-change` | the same job |
 | GR004 | A CRITICAL finding of Trivy in the rendered manifests without a reason | the same job |
 | GR005 | A reason that is malformed, that nothing needs, or that allows too much | the same job |
+| GR006 | A container without a CPU or memory request or limit, without a liveness or readiness probe, or that may run as root; a pod with a token that Kubernetes mounts by itself, or with a folder of the node; without a reason | the same job |
+| GR007 | One pod in prod, or two without a PodDisruptionBudget or a spread over the nodes; in both environments a budget that blocks a drain; without a reason | the same job |
 | Pin rule | A `uses:` that is not a full commit SHA | `Python static checks` |
 | Registers | A layer, add-on or team without an owner, a secret without a date, a control without evidence, a deleted control | `Cost delta and controls` |
 | Cost | A monthly total over the cap, or a price scenario that is gone | `Cost delta and controls` |
@@ -35,6 +37,33 @@ add-ons `platform/rbac/` (PT015) pins the exact rules; the reasons say why. An a
 not in `RBAC_PINNED`, such as `argocd`, can get a new rule of a kind that its reason allows. GR001 also has no
 rule for `pods/exec`, `serviceaccounts/token` or a write to a Secret: PT015 or the review must catch those. When a pull request
 fails, first try to make the right smaller. Add a reason only when that is not possible.
+
+## Workloads
+
+GR006 and GR007 ask of every add-on what the audit of the [cluster view](cloudflare-access.md#cluster-view) asks of
+the live clusters, before the merge. The names in `allow` are what the check prints. **First fix it:**
+
+| Finding | The fix |
+| --- | --- |
+| `cpu-limit`, `memory-limit`, `cpu-request`, `memory-request` | Set them. A CPU limit that is too low slows a pod down without an error: take at least ten times the use at rest and never less than 500m |
+| `liveness`, `readiness` | An address, a port or a command that the pinned version documents. Never invent one. A liveness probe must not look at another service, and gives a start enough time |
+| `token` | No API: `automountServiceAccountToken: false`. With the API: the same, and a projected volume with a token of one hour at `/var/run/secrets/kubernetes.io/serviceaccount`, only in the container that needs it. `platform/addons/holding-page` is the first case, `platform/addons/cert-manager` the second |
+| `root`, `host-path` | `runAsNonRoot: true` and another volume |
+| `single-replica` | Two pods in prod, when the program has no state or elects a leader. Look first at what two of them do twice: messages, samples, work |
+| `no-budget`, `no-spread` | A PodDisruptionBudget with `maxUnavailable: 1` and `unhealthyPodEvictionPolicy: AlwaysAllow`; `topologySpreadConstraints` over `kubernetes.io/hostname` |
+| `bad-budget` | Never a budget for one pod, two budgets for the same pods, or one that allows no eviction: a drain would wait for ever |
+
+A reason is for what cannot be fixed, or where the fix does nothing or does harm. It says why. When
+the cause goes away, GR005 asks to remove the entry.
+
+- **Test has one node**, so a second pod there protects nothing. GR007 asks for copies only in prod,
+  and no add-on needs a reason for its one pod in test. The audit of the cluster view still shows them.
+- The check reads an operator's custom resource (CloudNativePG, Barman, VictoriaMetrics) as the pods
+  that come out of it, and does not ask for what the operator always sets. That list is in
+  `scripts/platform_workloads.py`; look at it again when an operator gets a new version. Any other
+  kind with a pod template is judged like a Deployment.
+- It sees neither k3s with its own pods nor `platform/tenancy`. A service gets these rules from the
+  [library chart](vilna-service-chart.md), where a CPU limit is optional.
 
 ## Stateful objects
 

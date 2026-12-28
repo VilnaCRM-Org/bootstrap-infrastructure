@@ -68,8 +68,9 @@ SHARES = {
     "cluster-view": 105,
     "valkey": 680,
 }
-# Add-ons whose pods may set no request. Their share is the least that counts for them.
-WITHOUT_REQUESTS = frozenset({"argocd"})
+# Add-ons that use more than they request. Their share is the least that counts.
+# Argo CD: 428 MB requested in prod, about 580 MB used at rest on 2026-12-28.
+UNDER_REQUESTED = frozenset({"argocd"})
 # Add-ons with a one-time Job: the first Secret of Argo CD, the check of a restore.
 ONE_TIME_JOBS = frozenset({"argocd", "databases"})
 # Kinds of the VictoriaMetrics operator, and whether their pods have the reload sidecar.
@@ -216,10 +217,10 @@ def addon_demand(name: str, docs: Sequence[Mapping[Any, Any]], nodes: int) -> De
     for pods, containers in workloads:
         for resources in containers:
             one = _demand(resources)
-            if not one.memory and name not in WITHOUT_REQUESTS:
+            if not one.memory:
                 raise pt.UsageError(f"{name}: a container sets no memory request")
             total += one.times(pods)
-    if workloads and name in WITHOUT_REQUESTS:
+    if workloads and name in UNDER_REQUESTED:
         share = SHARES[name] * 1e6
         return Demand(max(total.memory, share), total.cpu, max(total.limit, share))
     return total

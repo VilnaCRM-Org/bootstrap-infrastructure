@@ -1,0 +1,13 @@
+{{- if and .Values.enabled (gt (int .Values.alert.replicas) 1) }}
+# Here and not in the VMAlert: the operator has no right to write a budget.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: vmalert
+spec:
+  maxUnavailable: 1
+  unhealthyPodEvictionPolicy: AlwaysAllow
+  selector:
+    matchLabels:
+      {{- include "observability.podLabels" "vmalert" | nindent 6 }}
+{{- end }}

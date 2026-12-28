@@ -143,7 +143,7 @@ def repo(tmp_path: Path) -> Path:
 def reasons(repo: Path, **sections: Any) -> None:
     path = repo / gr.REASONS_FILE
     path.parent.mkdir(exist_ok=True)
-    data = {"rbac": [], "stateful": [], "scan": []} | sections
+    data = {"rbac": [], "stateful": [], "scan": [], "workloads": []} | sections
     path.write_text(yaml.safe_dump(data))
 
 
@@ -194,12 +194,36 @@ def test_the_tokenreviews_exception_passes_with_its_reason(
 def test_a_stateful_object_without_the_options_fails(
     repo: Path, capsys: Capture
 ) -> None:
-    runner = Runner([obj("postgresql.cnpg.io/v1", "Cluster", "pg")])
+    runner = Runner([obj("postgresql.cnpg.io/v1", "Database", "pg")])
     assert run(repo, runner) == 1
     assert "GR002" in capsys.readouterr().err
-    entry = {"addon": ["demo"], "object": "Cluster/*", "reason": REASON}
+    entry = {"addon": ["demo"], "object": "Database/*", "reason": REASON}
     reasons(repo, stateful=[entry])
     assert run(repo, runner) == 0
+
+
+def test_a_workload_without_a_property_fails(repo: Path, capsys: Capture) -> None:
+    secure = {"runAsNonRoot": True}
+    bare = {"name": "app", "securityContext": secure, "readinessProbe": {"exec": {}}}
+    bare["resources"] = {"limits": {"cpu": "1", "memory": "64Mi"}}
+    pod = {"containers": [bare], "automountServiceAccountToken": False}
+    runner = Runner([obj("apps/v1", "Deployment", spec={"template": {"spec": pod}})])
+    assert run(repo, runner) == 1
+    assert capsys.readouterr().err.splitlines() == [
+        "GR006 platform/addons/demo workloads: Deployment/x: liveness:app"
+        " without a recorded reason",
+        # Only prod has more than one node.
+        "GR007 platform/addons/demo workloads: Deployment/x: single-replica"
+        " without a recorded reason",
+    ]
+    entry = {"addon": "demo", "object": "Deployment/*", "reason": REASON}
+    reasons(repo, workloads=[entry | {"allow": ["liveness:app", "single-replica"]}])
+    assert run(repo, runner) == 0
+    # Nothing needs the last of these, so the entry allows too much.
+    more = ["liveness:app", "single-replica", "token"]
+    reasons(repo, workloads=[entry | {"allow": more}])
+    assert run(repo, runner) == 1
+    assert capsys.readouterr().err.startswith("GR005 ")
 
 
 def test_a_critical_finding_fails(repo: Path, capsys: Capture) -> None:
@@ -286,11 +310,15 @@ def test_trivy_reads_no_settings_of_the_repository(repo: Path) -> None:
     ("data", "message"),
     [
         ([], "needs exactly the sections"),
-        ({"rbac": [], "stateful": [], "scan": [{}]}, "needs exactly the keys"),
+        (
+            {"rbac": [], "stateful": [], "scan": [{}], "workloads": []},
+            "needs exactly the keys",
+        ),
         (
             {
                 "rbac": [],
                 "scan": [],
+                "workloads": [],
                 "stateful": [{"addon": "a", "object": "b", "reason": "short"}],
             },
             "too short",

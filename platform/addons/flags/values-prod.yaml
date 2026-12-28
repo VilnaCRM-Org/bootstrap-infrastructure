@@ -1,6 +1,8 @@
 # Off. Before `enabled: true` the flag files and the Secret below must exist
 # (docs/feature-flags.md, "Switch on"); without them the pod never becomes ready.
 enabled: false
+# On two nodes. Each pod reads the flag files from GitHub by itself.
+replicas: 2
 environment: prod
 retriever:
   tokenSecret: flags-github

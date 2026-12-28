@@ -7,4 +7,5 @@ store:
 # Never `gateway` here: the store has no login (PT017).
 proxy:
   enabled: false
+  replicas: 2
   namespace: api-gateway

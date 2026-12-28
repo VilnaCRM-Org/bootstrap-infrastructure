@@ -25,6 +25,19 @@ targets:
 watch: [user-service]
 victoria-metrics-operator:
   watchNamespaces: [observability, user-service]
+  # The leader works, the other one waits, on another node.
+  replicaCount: 2
+  podDisruptionBudget:
+    enabled: true
+    maxUnavailable: 1
+  topologySpreadConstraints:
+    - maxSkew: 1
+      topologyKey: kubernetes.io/hostname
+      whenUnsatisfiable: DoNotSchedule
+      matchLabelKeys: [pod-template-hash]
+# Two, so that alerts still fire while one node is down.
+alert:
+  replicas: 2
 workloads: [user-service]
 metrics:
   clients:
@@ -44,6 +57,7 @@ metrics:
       cpu: 50m
       memory: 256Mi
     limits:
+      cpu: "4"
       memory: 512Mi
 services:
   - name: website

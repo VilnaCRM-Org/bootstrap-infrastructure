@@ -8,7 +8,12 @@
 - GR003 a stateful object of the base revision that the pull request no longer renders,
   unless the pull request is approved;
 - GR004 a CRITICAL finding of Trivy without a reason;
-- GR005 a recorded reason that is malformed or that nothing needs any more.
+- GR005 a recorded reason that is malformed or that nothing needs any more;
+- GR006 a container without CPU and memory requests and limits, without a liveness or a
+  readiness probe, or that may run as root, and a pod with a mounted token or a folder
+  of the node, without a reason;
+- GR007 a workload with one pod in prod, or with more but without a budget or a spread
+  over the nodes, and a budget that blocks a drain, without a reason.
 
 The reasons are in ``platform/guardrails/reasons.yaml`` (docs/platform-guardrails.md).
 """
@@ -26,11 +31,15 @@ from pathlib import Path
 from typing import Any
 
 import platform_tree as pt
+import platform_workloads as pw
 import yaml
 
 REASONS_FILE = "platform/guardrails/reasons.yaml"
 ENVIRONMENTS = ("test", "prod")
-SECTIONS = ("rbac", "stateful", "scan")
+SECTIONS = ("rbac", "stateful", "scan", "workloads")
+# Whose reasons name the single risks, and whose names may end in `*`.
+WITH_RISKS = frozenset({"rbac", "workloads"})
+WITH_PATTERNS = frozenset({"stateful", "workloads"})
 MIN_REASON = 20
 SYNC_OPTIONS = "argocd.argoproj.io/sync-options"
 KEEP = frozenset({"Prune=false", "Delete=false"})
@@ -275,7 +284,7 @@ class Reasons:
 
     def _add(self, section: str, path: str, entry: Any) -> None:
         keys = {"addon", "reason", "scan" if section == "scan" else "object"}
-        keys |= {"allow"} if section == "rbac" else set()
+        keys |= {"allow"} if section in WITH_RISKS else set()
         if not isinstance(entry, dict) or set(entry) != keys:
             self._bad(path, f"needs exactly the keys {', '.join(sorted(keys))}")
             return
@@ -290,7 +299,7 @@ class Reasons:
         """Return the part of ``need`` without a reason; ``{""}`` is a plain yes/no."""
         left = set(need)
         for index, (kind, name, pattern, allow) in enumerate(self._entries):
-            glob = section == "stateful" and fnmatchcase(what, pattern)
+            glob = section in WITH_PATTERNS and fnmatchcase(what, pattern)
             if (kind, name) != (section, addon) or not (glob or what == pattern):
                 continue
             covered = need & (allow or {""})
@@ -311,6 +320,19 @@ def _finding(rule: str, addon: str, path: str, message: str) -> pt.Finding:
     return pt.Finding(rule, f"{pt.ADDONS_DIR}/{addon}", path, message)
 
 
+def workload_findings(renders: Renders, reasons: Reasons) -> Iterator[pt.Finding]:
+    """GR006 and GR007, on the sum of both environments, as for GR001."""
+    risks: dict[tuple[str, str], set[str]] = {}
+    for (name, env), docs in renders.items():
+        for doc, need in pw.workload_risks(docs, name, many=env == "prod"):
+            risks.setdefault((name, object_id(doc, name)), set()).update(need)
+    for (name, what), need in sorted(risks.items()):
+        for risk in sorted(reasons.missing("workloads", name, what, need)):
+            rule = "GR007" if risk in pw.DISRUPTION else "GR006"
+            message = f"{what}: {risk} without a recorded reason"
+            yield _finding(rule, name, "workloads", message)
+
+
 def rbac_findings(renders: Renders, reasons: Reasons) -> Iterator[pt.Finding]:
     """GR001. An object can differ by environment: a reason covers the sum of both."""
     risks: dict[tuple[str, str], set[str]] = {}
@@ -326,8 +348,8 @@ def rbac_findings(renders: Renders, reasons: Reasons) -> Iterator[pt.Finding]:
 def reason_findings(
     renders: Renders, scanned: Mapping[str, set[str]], reasons: Reasons
 ) -> list[pt.Finding]:
-    """GR001, GR002, GR004 and GR005 on the enabled renders."""
-    found = list(rbac_findings(renders, reasons))
+    """Every rule but GR003 on the enabled renders."""
+    found = [*rbac_findings(renders, reasons), *workload_findings(renders, reasons)]
     loose = {
         (n, what) for (n, _env), docs in renders.items() for what in unkept(docs, n)
     }

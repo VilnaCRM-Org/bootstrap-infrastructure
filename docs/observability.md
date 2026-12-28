@@ -471,16 +471,16 @@ allowed host, so a visitor could read every path of the store and also delete it
 
 | Pod | Request, test | Limit, test | Request, prod | Limit, prod |
 | --- | --- | --- | --- | --- |
-| Operator | 64 MiB | 256 MiB | 64 MiB | 256 MiB |
+| Operator, two pods in prod | 64 MiB | 256 MiB | 128 MiB | 512 MiB |
 | VictoriaMetrics | 192 MiB | 384 MiB | 256 MiB | 512 MiB |
 | vmagent and its sidecar | 80 MiB | 256 MiB | 80 MiB | 256 MiB |
-| vmalert and its sidecar | 64 MiB | 192 MiB | 64 MiB | 192 MiB |
+| vmalert and its sidecar, two pods in prod | 48 MiB | 192 MiB | 96 MiB | 384 MiB |
 | Alertmanager and its sidecar | 48 MiB | 160 MiB | 48 MiB | 160 MiB |
 | kube-state-metrics | 32 MiB | 96 MiB | 32 MiB | 96 MiB |
 | node-exporter, each node | 16 MiB | 64 MiB | 16 MiB | 64 MiB |
-| Perses | 96 MiB | 256 MiB | 96 MiB | 256 MiB |
+| Perses | 64 MiB | 256 MiB | 64 MiB | 256 MiB |
 | blackbox exporter, off | (16 MiB) | (64 MiB) | (16 MiB) | (64 MiB) |
-| Total | 592 MiB | 1664 MiB | 688 MiB | 1920 MiB |
+| Total, three nodes in prod | 544 MiB | 1664 MiB | 752 MiB | 2368 MiB |
 
 `scripts/platform_budget.py check`, a part of `make test-platform-tenancy`, adds up what all
 add-ons and the quotas of the tenants request (S4.9). It fails, and names the add-on, when one

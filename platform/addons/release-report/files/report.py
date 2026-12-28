@@ -22,6 +22,8 @@ SECRETS = Path("/var/run/secrets/release-report")
 # The folder that the server publishes, and the path of a report in it.
 PUBLIC = Path("/report")
 REPORT = "platform/release/{service}.json"
+# Touched in every round, also in one without an answer: the probes of the pod read its age.
+ALIVE = ".alive"
 SCHEMA = 1
 TIMEOUT_SECONDS = 5
 ROUND_SECONDS = 20
@@ -199,6 +201,7 @@ def main(environ, rounds=None, public=PUBLIC):
         environ["KUBERNETES_SERVICE_HOST"], int(environ["KUBERNETES_SERVICE_PORT"])
     )
     while rounds is None or rounds > 0:
+        (public / ALIVE).touch()
         for service, target in targets.items():
             environment = environ["REPORT_ENVIRONMENT"]
             update(api, service, environment, target, tenants[service])

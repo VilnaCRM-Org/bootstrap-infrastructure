@@ -1,0 +1,17 @@
+suite: observability, the budget of vmalert
+release: {name: observability, namespace: observability}
+templates: [templates/poddisruptionbudget.yaml]
+tests:
+  - it: lets a drain take one of the two pods in prod
+    values: [../values.yaml, ../values-prod.yaml]
+    asserts:
+      - equal: {path: spec.maxUnavailable, value: 1}
+      - equal: {path: spec.unhealthyPodEvictionPolicy, value: AlwaysAllow}
+      # The operator gives its pods these labels, and a budget of its own the name vmalert-metrics.
+      - equal:
+          path: spec.selector.matchLabels
+          value: {app.kubernetes.io/instance: metrics, app.kubernetes.io/name: vmalert, managed-by: vm-operator}
+  - it: has none for the one pod in test
+    values: [../values.yaml, ../values-test.yaml]
+    asserts:
+      - hasDocuments: {count: 0}

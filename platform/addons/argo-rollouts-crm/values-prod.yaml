@@ -9,6 +9,11 @@ argo-rollouts:
   controller:
     extraArgs: [--namespaced, --namespace=crm]
     replicas: 2
+    topologySpreadConstraints:
+      - maxSkew: 1
+        topologyKey: kubernetes.io/hostname
+        whenUnsatisfiable: DoNotSchedule
+        matchLabelKeys: [pod-template-hash]
     affinity:
       podAntiAffinity:
         requiredDuringSchedulingIgnoredDuringExecution:

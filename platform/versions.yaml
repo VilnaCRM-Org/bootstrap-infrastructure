@@ -173,7 +173,7 @@ addons:
       path: platform/addons/argocd
       # renovate: datasource=helm registryUrl=https://argoproj.github.io/argo-helm depName=argo-cd addon=argocd
       version: 10.20.2
-      digest: sha256:e27aef591f7028b396fe1271c1d147991cbd8ddf358b3bff98591b0a06c090a6
+      digest: sha256:c650e8509a4e7aaac427305da2bbc7b10a0ede58aced565b4a1998486f2aed4c
     released: 2026-11-30
     adopted: 2026-12-17
     images:
@@ -218,7 +218,7 @@ addons:
       path: platform/addons/cluster-view
       upstream: false
       version: 0.1.0
-      digest: sha256:3298c7c325cf9cd2c7bbc591e33bac5fb9ddcea694c1b5ca374f78b6433f1e9a
+      digest: sha256:69b2ca33765eab4df8cead54e0be0f4341219cafb58990f21c372fafd2c4b094
     # Released is the date of the image. Never below 1.21.5: GHSA-h4q4-5hfg-qpqc and
     # GHSA-w7q8-74xp-j784 are critical.
     released: 2026-12-04
@@ -235,7 +235,7 @@ addons:
       path: platform/addons/cert-manager
       # renovate: datasource=helm registryUrl=https://charts.jetstack.io depName=cert-manager addon=cert-manager
       version: v1.21.4
-      digest: sha256:ac0769cd9aeaf2f6cfa6ba4b9692eff1f7eb6520f3e257ee9025b05fd6acf6a1
+      digest: sha256:9999c86cdfff2600838238ed6b5c5bbadae7919038a267899388565bf639228b
     released: 2026-12-17
     adopted: 2026-12-27
     images:
@@ -262,7 +262,7 @@ addons:
       path: platform/addons/sealed-secrets
       # renovate: datasource=helm registryUrl=https://bitnami.github.io/sealed-secrets depName=sealed-secrets addon=sealed-secrets
       version: 2.22.0
-      digest: sha256:7497c027325bf7145f0f01bbf10b28dbbb41e2671a2666e730d4a2635175ee5a
+      digest: sha256:45082d9e3b71e7e3975cc427c48ff5384aa1bdb421666e0a374e21c2f0720219
     released: 2026-10-26
     adopted: 2026-12-23
     images:
@@ -277,7 +277,7 @@ addons:
       path: platform/addons/policy-controller
       upstream: false
       version: 0.1.0
-      digest: sha256:868496ae25921af0aab8d0427d7c5819d8c8d2c9e483836fbd186afd7d43922c
+      digest: sha256:db6ebbec2b434ec81dee330eca4d56e6e15b5e9ddffc86f9828e7482b5ee15e3
     released: 2026-03-26
     adopted: 2026-12-23
     images:
@@ -292,7 +292,7 @@ addons:
       path: platform/addons/replicator
       # renovate: datasource=helm registryUrl=https://helm.mittwald.de depName=kubernetes-replicator addon=replicator
       version: 2.12.6
-      digest: sha256:054a3a3c6bdaa70c42f75c829f35eb3433b584baaab0b3f9ce451774039feef2
+      digest: sha256:8817c7be4c7081d3d8591c52b99dfef3154ac784b89c295a123b5771a997e3b5
     released: 2026-11-08
     adopted: 2026-12-23
     images:
@@ -307,7 +307,7 @@ addons:
       path: platform/addons/databases
       # renovate: datasource=helm registryUrl=https://cloudnative-pg.github.io/charts depName=cloudnative-pg addon=databases
       version: 0.30.0
-      digest: sha256:eb50367cd365ef17cf6b6d9cd79e7501b1ac2f4dacbc3d5f63271a91643c78d2
+      digest: sha256:77d8167d49024853563b151de4b6812a9620bad00e4c7928d128c499f406c3e3
     # CloudNativePG 1.31.0, the youngest part.
     released: 2026-12-10
     adopted: 2026-12-24
@@ -346,7 +346,7 @@ addons:
       path: platform/addons/argo-rollouts
       # renovate: datasource=helm registryUrl=https://argoproj.github.io/argo-helm depName=argo-rollouts addon=argo-rollouts
       version: 2.43.12
-      digest: sha256:4dbe4dc3fd928f8e15a19ca923adab5b58f42e7a81498c927232ef52e20d7160
+      digest: sha256:d8f03bc80327293aa43ba4705332bcc1d0c0f834ec82568a02e1703c779acb3f
     released: 2026-11-18
     adopted: 2026-12-22
     images:
@@ -366,7 +366,7 @@ addons:
       path: platform/addons/argo-rollouts-crm
       # renovate: datasource=helm registryUrl=https://argoproj.github.io/argo-helm depName=argo-rollouts addon=argo-rollouts-crm
       version: 2.43.12
-      digest: sha256:baf5113d70112c45e5e482b171ddadc3d3f294334900c2f19025626d1a2ce5d8
+      digest: sha256:d007f69afbe088e45011098767391bf8aa2e1c474d9fee7f8dff1428ad6e2634
     released: 2026-11-18
     adopted: 2026-12-22
     images:
@@ -386,7 +386,7 @@ addons:
       path: platform/addons/argo-rollouts-api-gateway
       # renovate: datasource=helm registryUrl=https://argoproj.github.io/argo-helm depName=argo-rollouts addon=argo-rollouts-api-gateway
       version: 2.43.12
-      digest: sha256:5b684ae42cbb38a8ee4a40d5f925d126f635b45bf3a96b3af493662cd4914669
+      digest: sha256:1d33f19e59ef5715b41bce0caab09f647d849bdd91c7ca32a1870738fe271f93
     released: 2026-11-18
     adopted: 2026-12-23
     images:
@@ -405,7 +405,7 @@ addons:
       path: platform/addons/argo-rollouts-core-service
       # renovate: datasource=helm registryUrl=https://argoproj.github.io/argo-helm depName=argo-rollouts addon=argo-rollouts-core-service
       version: 2.43.12
-      digest: sha256:355875b7e3765dbdc789ce5abb8e57682c3c2a1f9b5eb96fb47ef1c9f10f784d
+      digest: sha256:7b38dc5c5b862d06ce99439a5c351efee3fb0a755b777c8c9e005e586d0c7663
     released: 2026-11-18
     adopted: 2026-12-23
     images:
@@ -424,7 +424,7 @@ addons:
       path: platform/addons/argo-rollouts-notification-service
       # renovate: datasource=helm registryUrl=https://argoproj.github.io/argo-helm depName=argo-rollouts addon=argo-rollouts-notification-service
       version: 2.43.12
-      digest: sha256:c73a87ddb31a88fab86aa40588a63baa0060b4743bff31745bbfc9a4a1f83a96
+      digest: sha256:c6b196ac09597919ee964b9bae69e9fa92ad1cec677e01db2a18642f4f195ba1
     released: 2026-11-18
     adopted: 2026-12-23
     images:
@@ -443,7 +443,7 @@ addons:
       path: platform/addons/argo-rollouts-user-service
       # renovate: datasource=helm registryUrl=https://argoproj.github.io/argo-helm depName=argo-rollouts addon=argo-rollouts-user-service
       version: 2.43.12
-      digest: sha256:8995ac9f7a72a39faf3e73d9889b07bd942717f84458139036d0780c824cc037
+      digest: sha256:f2f68183866c593aa28acfbdb047e94d757a04426996f751c25dc5da99226085
     released: 2026-11-18
     adopted: 2026-12-23
     images:
@@ -474,7 +474,7 @@ addons:
       path: platform/addons/observability
       # renovate: datasource=helm registryUrl=https://victoriametrics.github.io/helm-charts depName=victoria-metrics-operator addon=observability
       version: 0.69.0
-      digest: sha256:5452a3777e1ebdc2bf70c6c3f02d1bc47dc87a1b1d3d4f1158b9a798a3c85660
+      digest: sha256:043dba06a9398f1d0880c37c2028fbc666eb0d73c26de870a11df6da81487f9f
     released: 2026-11-27
     adopted: 2026-12-22
     images:
@@ -535,7 +535,7 @@ addons:
       path: platform/addons/logs
       upstream: false
       version: 0.1.0
-      digest: sha256:3cf9e892ddca652978297f0b17542307c69338f78f566f0890d4760f4a7ae1ea
+      digest: sha256:de489fe9948f910fc60cf488def93af156137a2a8b94153085b9490462039ff9
     released: 2026-11-30
     adopted: 2026-12-27
     images:
@@ -558,7 +558,7 @@ addons:
       path: platform/addons/cloudflared
       upstream: false
       version: 0.1.0
-      digest: sha256:8a8b0dc56f6a69f2e879fc1e93f05a520419370de1495e480e24ed4af575f93c
+      digest: sha256:b1c02f721889e9b244343e3b4a0b086c76948dc76485289091cdb4f8a33d3399
     released: 2026-12-03
     adopted: 2026-12-21
     images:
@@ -573,7 +573,7 @@ addons:
       path: platform/addons/edge
       # renovate: datasource=helm registryUrl=https://traefik.github.io/charts depName=traefik addon=edge
       version: 43.3.1
-      digest: sha256:6a31d7a4f61cc9096aacf15b51ef4c9ce315039c38cf0d5d9698d6cd90d52b4a
+      digest: sha256:c4c163bf96e4aea5eccdbd075a8233195451759c1b60c3a4a6fb91884c16879c
     released: 2026-12-17
     adopted: 2026-12-22
     images:
@@ -588,7 +588,7 @@ addons:
       path: platform/addons/flags
       upstream: false
       version: 0.1.0
-      digest: sha256:cfb6b0bd8c3c8e5c23f8c33ec3664ed1599e906ee2450bc3e880698868035b66
+      digest: sha256:56e027970206d638b5bd758047f8620c60a9c95eaa53f5996d3e0f91a476728d
     # Date of the relay; 1.60.0 is from 2026-12-22 and may be adopted from 2027-01-05.
     released: 2026-11-18
     adopted: 2026-12-23
@@ -608,7 +608,7 @@ addons:
       path: platform/addons/holding-page
       upstream: false
       version: 0.1.0
-      digest: sha256:a0f9ad62819c7d6ac6e40ce9eeb883e6a8dbad3a629f74326003c413c7d083fa
+      digest: sha256:18400e7c02a434f67336e26edcd9fccf0dc7e053d23522936adf97bbcb3910f5
     released: 2026-11-15
     adopted: 2026-12-22
     images:
@@ -623,7 +623,7 @@ addons:
       path: platform/addons/status-page
       upstream: false
       version: 0.1.0
-      digest: sha256:c13888ce19443e3ebf425d28ed26ad2c53f4dbb9d34f280fdc299f4fabb57b18
+      digest: sha256:88271bd11a8a1e5a5698ec2b1b28b3d018929552f20e97ded5e078831930be0c
     released: 2026-11-15
     adopted: 2026-12-22
     images:
@@ -642,7 +642,7 @@ addons:
       path: platform/addons/release-report
       upstream: false
       version: 0.1.0
-      digest: sha256:0cfc8ddadfd355b6a58adda055c67dded136841b819f0e658376f9002c5249d7
+      digest: sha256:da7b51a2cde854360e0b1f930ec37a2df3391fcc69377a8434232516cae89186
     released: 2026-11-15
     adopted: 2026-12-27
     images:
@@ -688,7 +688,7 @@ addons:
       path: platform/addons/mail-test
       upstream: false
       version: 0.1.0
-      digest: sha256:cd87b6c7c2f9776516053acd3f953e0cee716562296735d2e61237da5fa97448
+      digest: sha256:f77ee27ab301ac427e87c0e81326a086f272170def5091ea0d0142d44ceff415
     released: 2026-11-30
     adopted: 2026-12-23
     images:
@@ -703,7 +703,7 @@ addons:
       path: platform/addons/kafka
       upstream: false
       version: 0.1.0
-      digest: sha256:6cd9e53717f4e9b8f2ca813a830abb616e4873ca3da6651e6e148ff9c5fd7a33
+      digest: sha256:f46de4d738af3f9337b317b67e7d285386dafe6c8fa78e17bd5fe027c3e20978
     released: 2026-12-03
     adopted: 2026-12-27
     images:
@@ -726,7 +726,7 @@ addons:
       path: platform/addons/valkey
       upstream: false
       version: 0.1.0
-      digest: sha256:bb819f3294ac6a9d8fd2079597032dfd244d54f23b8154975f6ebddb02641851
+      digest: sha256:445f02fc924ebb38f3661283944a00198621868d29199ddeb05a477b78a5cc73
     released: 2026-12-13
     adopted: 2026-12-27
     images:
@@ -749,7 +749,7 @@ addons:
       path: platform/addons/uptime-page
       upstream: false
       version: 0.1.0
-      digest: sha256:a580f1bcc8517393236b42188be55e35dcf22d6ea862f97bf811ced271f7e260
+      digest: sha256:0c5d85626cc70d74831a497451240139d5c46976e0548950520bfdb41b096d7b
     released: 2026-10-28
     adopted: 2026-12-23
     images:
@@ -768,7 +768,7 @@ addons:
       path: platform/addons/backup-copy
       upstream: false
       version: 0.1.0
-      digest: sha256:ae9065b4560cf81a1aa90fc005cb2a515c9f060d0bede062af99394a343125dd
+      digest: sha256:a17f5c0142dcd73e32cbde8ae4e06ac870153aaf831c71922e7f74c9ebbb4867
     released: 2026-12-09
     adopted: 2026-12-27
     images:
@@ -796,7 +796,7 @@ addons:
       path: platform/addons/restore-drill
       upstream: false
       version: 0.1.0
-      digest: sha256:298e0fc955c6ab7809f727f6f88ad28834bb5143dc26bcf36c3d4bc71115bbe7
+      digest: sha256:1befbcf37a383a9b062fc668926af6ee53c29a94e13191ae9adea24cfcdb101a
     released: 2026-12-10
     adopted: 2026-12-27
     images:

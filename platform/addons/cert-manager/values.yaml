@@ -63,6 +63,29 @@ cert-manager:
   # DNS-01 self-checks over HTTPS, so no pod needs outbound port 53.
   dns01RecursiveNameservers: https://1.1.1.1/dns-query
   dns01RecursiveNameserversOnly: true
+  # Each pod mounts its token by hand, with a life of one hour.
+  automountServiceAccountToken: false
+  volumes: &tokenVolume
+    - name: api-token
+      projected:
+        sources:
+          - serviceAccountToken:
+              path: token
+              expirationSeconds: 3600
+          - configMap:
+              name: kube-root-ca.crt
+              items:
+                - key: ca.crt
+                  path: ca.crt
+          - downwardAPI:
+              items:
+                - path: namespace
+                  fieldRef:
+                    fieldPath: metadata.namespace
+  volumeMounts: &tokenMount
+    - name: api-token
+      mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+      readOnly: true
   image:
     repository: quay.io/jetstack/cert-manager-controller
     tag: v1.21.4
@@ -72,8 +95,12 @@ cert-manager:
       cpu: 20m
       memory: 64Mi
     limits:
+      cpu: "1"
       memory: 256Mi
   webhook:
+    automountServiceAccountToken: false
+    volumes: *tokenVolume
+    volumeMounts: *tokenMount
     image:
       repository: quay.io/jetstack/cert-manager-webhook
       tag: v1.21.4
@@ -83,8 +110,12 @@ cert-manager:
         cpu: 10m
         memory: 32Mi
       limits:
+        cpu: 500m
         memory: 128Mi
   cainjector:
+    automountServiceAccountToken: false
+    volumes: *tokenVolume
+    volumeMounts: *tokenMount
     # It serves only the two webhook configurations of cert-manager.
     extraArgs:
       - --namespace=cert-manager
@@ -95,11 +126,13 @@ cert-manager:
       repository: quay.io/jetstack/cert-manager-cainjector
       tag: v1.21.4
       digest: sha256:453ca3e493397081a3331ae22109eda02c37cda0f6798d6117c2645f3127f520
+    # Measured on 2026-12-28 in test and prod: 12 MiB.
     resources:
       requests:
         cpu: 10m
-        memory: 64Mi
+        memory: 32Mi
       limits:
+        cpu: "1"
         memory: 256Mi
   acmesolver:
     image:

@@ -339,3 +339,170 @@ scan:
   - addon: policy-controller
     scan: KSV-0114
     reason: Writes the authority into its three own webhook configurations; see rbac above.
+
+# What a workload lacks (GR006, GR007), by object. A name may end in `*`. Read "Workloads"
+# in docs/platform-guardrails.md first: a fix comes before a reason.
+workloads:
+  # Probes
+  - addon:
+      - argo-rollouts
+      - argo-rollouts-api-gateway
+      - argo-rollouts-core-service
+      - argo-rollouts-crm
+      - argo-rollouts-notification-service
+      - argo-rollouts-user-service
+    object: Deployment/argo-rollouts*
+    allow: [readiness:argo-rollouts]
+    reason: >-
+      Upstream took the probe out (argoproj/argo-rollouts#4704): it read all metrics, which is
+      expensive. No Service sends requests to the pod, and the liveness probe judges it.
+  - addon: cert-manager
+    object: Deployment/cert-manager
+    allow: [readiness:cert-manager-controller]
+    reason: >-
+      v1.21.4 documents only a liveness address, and the chart has no value for a readiness
+      probe. Nothing sends requests to the controller.
+  - addon: cert-manager
+    object: Deployment/cert-manager-cainjector
+    allow: [liveness:cert-manager-cainjector, readiness:cert-manager-cainjector]
+    reason: >-
+      The chart of v1.21.4 has no value for a probe of this pod, and nothing sends requests to
+      it. When the leader stops to renew its lease, the second pod takes over.
+  # Tokens
+  - addon: argocd
+    object: Job/argocd-redis-secret-init
+    allow: [token]
+    reason: >-
+      The chart has no value for a volume of this Job. It writes one Secret and ends after some
+      seconds.
+  - addon: edge
+    object: Deployment/traefik
+    allow: [token]
+    reason: >-
+      The chart 43.3.1 writes automountServiceAccountToken as a fixed value. Traefik needs the
+      token to read the routes, and platform/rbac/edge.yaml pins its rights.
+  - addon: replicator
+    object: Deployment/replicator
+    allow: [token, single-replica]
+    reason: >-
+      The chart has no value for a volume, and a fixed number of one pod without a leader
+      election. While it is away, only a new certificate arrives later in edge.
+  # The node
+  - addon: logs
+    object: DaemonSet/vector
+    allow:
+      - host-path:/var/lib/vector-logs
+      - host-path:/var/log/kubernetes/audit
+      - host-path:/var/log/pods
+      - root:vector
+    reason: >-
+      The log files of a node belong to root, and a collector has to read them there. It has no
+      capability, no token and a read-only root; only its own folder is writable.
+  # One pod in prod
+  - addon: argocd
+    object: StatefulSet/argocd-application-controller
+    allow: [single-replica]
+    reason: >-
+      A second pod is a shard and no standby: it would take over clusters, and there is one.
+      While the pod moves to another node, no sync starts and everything keeps running.
+  - addon: argocd
+    object: Deployment/argocd-notifications-controller
+    allow: [single-replica]
+    reason: >-
+      It has no leader election, so two pods would send every message twice, and the chart has
+      a fixed number of one.
+  - addon: argocd
+    object: Deployment/argocd-redis
+    allow: [single-replica]
+    reason: >-
+      A cache that fills again. Two pods need the chart redis-ha: three Redis with Sentinel and
+      three HAProxy.
+  - addon: cluster-view
+    object: Deployment/cluster-view
+    allow: [single-replica]
+    reason: >-
+      A second pod needs 201 MB and the memory plan has 105. Each pod also keeps its own
+      history in memory, so the answers would change from one request to the next.
+  - addon: release-report
+    object: Deployment/release-report
+    allow: [single-replica]
+    reason: >-
+      A second pod needs 101 MB and the memory plan has 55. Without the page a release waits
+      and is not wrong; an owner decision.
+  - addon: sealed-secrets
+    object: Deployment/sealed-secrets-controller
+    allow: [single-replica]
+    reason: >-
+      Upstream does not support two pods (bitnami/sealed-secrets#62), and the chart has a fixed
+      number of one. The unsealed Secrets stay while it is away.
+  - addon: logs
+    object: StatefulSet/victoria-logs
+    allow: [single-replica]
+    reason: >-
+      The store of one node keeps its data on one local volume. Two copies need the cluster
+      version, twice the disk and a collector that writes to both.
+  - addon: observability
+    object: VMSingle/metrics
+    allow: [single-replica]
+    reason: >-
+      The store of one node keeps its data on one local volume. Two copies need VMCluster, or
+      a second store with twice the 268 MB and the 10 GB, and an agent that writes to both.
+  - addon: observability
+    object: VMAgent/metrics
+    allow: [single-replica]
+    reason: >-
+      A second agent reads every target again, and it needs 101 MB that the memory plan does
+      not have. While it is away, samples are missing and MetricsSourceMissing fires.
+  - addon: observability
+    object: VMAlertmanager/metrics
+    allow: [single-replica]
+    reason: >-
+      Two pods must find each other on port 9094, or each one sends every message. Nobody is
+      notified in prod yet; do it together with the receiver, for 50 MB more.
+  - addon: observability
+    object: Deployment/kube-state-metrics
+    allow: [single-replica]
+    reason: >-
+      Two pods report every object twice, with another address of the pod, so every sum in the
+      rules and dashboards would double.
+  - addon: observability
+    object: Deployment/perses
+    allow: [single-replica]
+    reason: >-
+      Nobody reaches the dashboards but a person with a port-forward, which goes to one pod.
+      A second one would only wait and take 84 MB.
+  - addon: [mail-test, status-page, uptime-page]
+    object: Deployment/*
+    allow: [single-replica]
+    reason: Runs only in test, which has one node; PT017 refuses the add-on in prod.
+  # The stores: a change restarts them, so it comes in a pull request of its own.
+  - addon: databases
+    object: Cluster/pg
+    allow: [cpu-limit:postgres, no-spread]
+    reason: &stores >-
+      A change restarts the store. It comes in a pull request of its own, with its own time
+      and way back (specs/cluster-audit-gates).
+  - addon: databases
+    object: ObjectStore/pg
+    allow: [cpu-limit:barman-cloud]
+    reason: *stores
+  - addon: databases
+    object: Pooler/pg-pooler
+    allow: [cpu-limit:pgbouncer, liveness:pgbouncer]
+    reason: *stores
+  - addon: kafka
+    object: StatefulSet/kafka
+    allow: [cpu-limit:kafka, no-spread]
+    reason: *stores
+  - addon: kafka
+    object: StatefulSet/kafka-test/kafka
+    allow: [cpu-limit:kafka]
+    reason: *stores
+  - addon: valkey
+    object: StatefulSet/valkey*
+    allow: [cpu-limit:valkey]
+    reason: *stores
+  - addon: valkey
+    object: StatefulSet/valkey*
+    allow: [no-spread]
+    reason: *stores

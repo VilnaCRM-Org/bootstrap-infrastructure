@@ -219,6 +219,7 @@ plugin:
       cpu: 10m
       memory: 48Mi
     limits:
+      cpu: 500m
       memory: 128Mi
 
 # The Job that copies the certificate of `cluster.certificate` from the namespace
@@ -239,6 +240,32 @@ cloudnative-pg:
   # operator could widen those (docs/databases.md, "Open risk").
   config:
     clusterWide: false
+  # templates/rbac.yaml has the account, because the chart cannot switch its token off. The
+  # pod mounts it by hand, with a life of one hour.
+  serviceAccount:
+    create: false
+    name: cnpg-controller-manager
+  additionalVolumes:
+    - name: api-token
+      projected:
+        sources:
+          - serviceAccountToken:
+              path: token
+              expirationSeconds: 3600
+          - configMap:
+              name: kube-root-ca.crt
+              items:
+                - key: ca.crt
+                  path: ca.crt
+          - downwardAPI:
+              items:
+                - path: namespace
+                  fieldRef:
+                    fieldPath: metadata.namespace
+  additionalVolumeMounts:
+    - name: api-token
+      mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+      readOnly: true
   # templates/rbac.yaml has the rights, without those of the parts that are not used.
   rbac:
     create: false
@@ -247,4 +274,5 @@ cloudnative-pg:
       cpu: 20m
       memory: 96Mi
     limits:
+      cpu: "1"
       memory: 256Mi

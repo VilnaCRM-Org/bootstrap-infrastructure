@@ -29,6 +29,15 @@ traefik:
   tolerations:
     - {key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 30}
     - {key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 30}
+  topologySpreadConstraints:
+    - maxSkew: 1
+      topologyKey: kubernetes.io/hostname
+      whenUnsatisfiable: DoNotSchedule
+      labelSelector:
+        matchLabels:
+          app.kubernetes.io/name: traefik
+          app.kubernetes.io/instance: edge-edge
+      matchLabelKeys: [pod-template-hash]
   affinity:
     podAntiAffinity:
       requiredDuringSchedulingIgnoredDuringExecution:

@@ -45,6 +45,15 @@ spec:
               value: {{ .Values.intervalSeconds | quote }}
           securityContext:
             {{- include "status-page.securityContext" . | nindent 12 }}
+          # The kubelet starts it again when it has written nothing for five minutes. A broken
+          # API server is no reason: a round without an answer counts too.
+          livenessProbe: &alive
+            exec:
+              command: [sh, -c, 'test -n "$(find /report/index.txt -mmin -5)"']
+            initialDelaySeconds: 30
+            periodSeconds: 60
+            timeoutSeconds: 5
+          readinessProbe: *alive
           resources:
             {{- toYaml .Values.resources.reporter | nindent 12 }}
           volumeMounts:

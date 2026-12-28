@@ -1,0 +1,23 @@
+{{/* One pod at a time leaves for a drain. PostgreSQL has budgets of the operator itself. */}}
+{{- define "databases.budget" }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ .name }}
+spec:
+  maxUnavailable: 1
+  # A pod that does not get ready never blocks a drain.
+  unhealthyPodEvictionPolicy: AlwaysAllow
+  selector:
+    matchLabels:
+      {{- .labels | nindent 6 }}
+{{- end }}
+{{- if .Values.enabled }}
+{{- if and .Values.backup.enabled (gt (int .Values.plugin.instances) 1) }}
+{{- include "databases.budget" (dict "name" "barman-cloud" "labels" (include "databases.pluginLabels" .)) }}
+{{- end }}
+{{- if and .Values.cluster.enabled (gt (int .Values.pooler.instances) 1) }}
+{{- include "databases.budget" (dict "name" "pg-pooler" "labels" "cnpg.io/poolerName: pg-pooler") }}
+{{- end }}
+{{- end }}
