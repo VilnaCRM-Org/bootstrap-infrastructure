@@ -1576,7 +1576,7 @@ As an SRE, I want system-upgrade-controller Plans (rehearsal cluster first, main
 - **Given** a Plan merged for the rehearsal cluster, **When** the main cluster is queued, **Then** the main-cluster Plan waits two weeks and records the snapshot id
 - **Given** the pinned minor older than 90 days, **When** CI runs, **Then** it fails
 
-- Amended, 2026-12-27 (S4.5, #423): no upgrade controller. The runbook and the record of `scripts/k3s_upgrades.py` keep the order, the two weeks and the snapshot.
+- Amended, 2026-12-26 (S4.5, #423): no upgrade controller. The runbook and the record of `scripts/k3s_upgrades.py` keep the order, the two weeks and the snapshot.
 
 **Verification:** Plan render tests; age check unit tests
 

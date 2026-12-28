@@ -177,6 +177,12 @@ Do this before you install the component `kafka`, that is after `flags` in the o
 
 For three brokers set `kafka.replicas: 3` before the first start. You need three nodes.
 
+The image `kafka-exporter` in the list of images gives metrics about partitions that miss a copy. It is off,
+and Kafka works without it. To switch it on, first seal a Secret `kafka-exporter` with the key `password`,
+24 to 128 letters and digits, for the namespace `kafka`. Then set `kafka.exporter.enabled: true` and add
+`{namespace: kafka, ports: [9308]}` to `observability.targets`. A Job makes its user within 10 minutes; no
+broker restarts.
+
 A service brings its own part: a Job `provision-<service>-<hash>` creates its topics and its user in Kafka.
 It exists only in a second release of the service chart, `<service>-kafka` in the namespace `kafka` with the
 same values; the release in the namespace of the service does not contain it.
