@@ -491,7 +491,7 @@ percent of the CPUs of the nodes that are left with one node down. On 2026-12-28
 | Cluster | Judged with | Memory requests | Memory if every limit is reached | CPU requests |
 | --- | --- | --- | --- | --- |
 | Test | its one node, 24 GB | 9.1 GB (38 percent) | 20.6 GB | 3.3 (42 percent) |
-| Prod | 2 of 3 nodes, 48 GB | 14.2 GB (30 percent) | 32.5 GB | 5.4 (34 percent) |
+| Prod | 2 of 3 nodes, 48 GB | 14.5 GB (30 percent) | 33.7 GB | 5.5 (34 percent) |
 
 These are the values in Git, not a measurement. Argo CD requests what its 0.45 GB of the plan allow, but
 used about 0.58 GB in prod on 2026-12-28. Its limits stop it from taking a whole node. k3s and the system count

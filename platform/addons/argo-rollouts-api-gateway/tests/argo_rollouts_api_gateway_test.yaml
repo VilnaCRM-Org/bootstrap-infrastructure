@@ -201,11 +201,13 @@ tests:
           path: rules
           content: {apiGroups: [""], resources: [pods/eviction], verbs: [create]}
         documentIndex: 0
-  - it: is off in prod until the launch of the service
+  - it: is on in prod, in the namespace of prod only
     template: templates/rbac.yaml
+    release: {namespace: argo-rollouts-api-gateway}
     values: [../values.yaml, ../values-prod.yaml]
     asserts:
-      - hasDocuments: {count: 0}
+      - hasDocuments: {count: 4}
+      - matchRegex: {path: metadata.namespace, pattern: '^(argo-rollouts-api-gateway|api-gateway)$'}
   - it: binds only its own account in the namespace of the service
     values: [../values.yaml, ../values-prod.yaml]
     set: {enabled: true}

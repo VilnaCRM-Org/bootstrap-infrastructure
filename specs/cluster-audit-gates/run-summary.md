@@ -8,7 +8,7 @@
 | Stories 1 to 5 | Done, first pull request |
 | Story 6, the stores | Done, second pull request, three commits |
 | Review of code, requirements and security | Only by the author so far. The independent ones are **open** |
-| Merge and look at the clusters | **Open**: not before #993 to #997 |
+| Merge and look at the clusters | **Open**: not before #994 to #997 |
 
 ## What came up while building
 

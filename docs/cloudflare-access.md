@@ -577,7 +577,7 @@ What a host answers after the apply, while it has no backend:
 
 | Request | Answer |
 | --- | --- |
-| `api` or `shadow-api`, any path | 404 with the text `404 page not found`, from Traefik: no route for the host. The edge of test has a listener for `api`, for the gateway only |
+| `api` or `shadow-api`, any path | 404 with the text `404 page not found`, from Traefik: no route for the host. The edge has a listener for `api`, for the gateway only |
 | `flags`, an OFREP evaluation path | The same 404 from Traefik |
 | `flags`, any other path | 404 without a text, from the connector |
 

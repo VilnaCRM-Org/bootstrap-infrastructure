@@ -164,8 +164,7 @@ local: &all
       - kind: ServiceAccount
         name: barman-cloud
         namespace: databases
-prod: *all
-test:
+test: &on
   - *base1
   - *base2
   - *base3
@@ -195,3 +194,4 @@ test:
       - kind: ServiceAccount
         name: tls-copy
         namespace: databases
+prod: *on

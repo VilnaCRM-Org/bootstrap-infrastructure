@@ -77,7 +77,7 @@ tests:
     asserts:
       - failedTemplate: {errorPattern: "names are fixed"}
   - it: hostPort mode without a hostPort fails the render
-    set: {edge: {mode: hostPort}}
+    set: {traefik.ports.web.http.middlewares: [drop-client-address@file], traefik.ports.websecure.http.middlewares: [drop-client-address@file], edge: {mode: hostPort}}
     asserts:
       - failedTemplate: {errorPattern: "needs traefik.ports.web.hostPort 80"}
   - it: hostPort mode on another port fails the render
@@ -101,7 +101,7 @@ tests:
     asserts:
       - failedTemplate: {errorPattern: "needs traefik.service.spec.type ClusterIP"}
   - it: serviceLB mode with a ClusterIP Service fails the render
-    set: {edge: {mode: serviceLB}}
+    set: {traefik.ports.web.http.middlewares: [drop-client-address@file], traefik.ports.websecure.http.middlewares: [drop-client-address@file], edge: {mode: serviceLB}}
     asserts:
       - failedTemplate: {errorPattern: "externalTrafficPolicy Local"}
   - it: serviceLB mode without the Local policy fails the render
@@ -130,7 +130,7 @@ tests:
   - it: a namespace that Traefik does not watch fails the render
     set: {gateway: {listeners: {app: {namespaces: [other]}}}}
     asserts:
-      - failedTemplate: {errorPattern: "kubernetesGateway.namespaces must be edge, holding-page, other, release-report, website"}
+      - failedTemplate: {errorPattern: "kubernetesGateway.namespaces must be api-gateway, edge, holding-page, other, release-report, website"}
   - it: no environment fails the render
     set: {environment: ""}
     asserts:
@@ -243,10 +243,11 @@ tests:
       - failedTemplate: {errorPattern: "ports.web must keep CF-Connecting-IP in edge.mode tunnel"}
   - it: the host of the API outside the tunnel fails while web keeps the client address
     values: [../values.yaml, ../values-prod.yaml, values/api-host.yaml, values/no-load.yaml, values/servicelb.yaml]
+    set: {traefik: {ports: {web: {http: {middlewares: [drop-forwarded@file]}}}}}
     asserts:
       - failedTemplate: {errorPattern: "ports.web must drop CF-Connecting-IP in edge.mode serviceLB"}
   - it: the host of the API outside the tunnel fails while websecure keeps the client address
     values: [../values.yaml, ../values-prod.yaml, values/api-host.yaml, values/no-load.yaml, values/hostport.yaml]
-    set: {traefik: {ports: {web: {http: {middlewares: [drop-client-address@file]}}}}}
+    set: {traefik: {ports: {websecure: {http: {middlewares: [drop-forwarded@file]}}}}}
     asserts:
       - failedTemplate: {errorPattern: "ports.websecure must drop CF-Connecting-IP in edge.mode hostPort"}

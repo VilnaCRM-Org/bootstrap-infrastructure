@@ -3,7 +3,7 @@
 | Question | Answer |
 | --- | --- |
 | Does every requirement have a story and a proof? | Yes, see [epics-stories.md](epics-stories.md) |
-| Does something else have to come first? | The pull requests #993 to #997. They change the same files of `logs`, `observability`, `databases`, `valkey`, `edge` and the digests, so this one is updated after them |
+| Does something else have to come first? | The pull requests #994 to #997 (#993 is merged in). They change the same files of `logs`, `observability`, `databases`, `valkey`, `edge` and the digests, so this one is updated after them |
 | New right in the cluster? | None. `platform/rbac` does not change |
 | Who must approve? | The owner of `/platform/`: four projects may now hold a PodDisruptionBudget (`databases`, `flags`, `logs`, `observability`) |
 | Can it be undone? | Yes, in two steps, because the projects change too: first everything but `platform/projects`, then that ([why](../../docs/observability.md#after-a-merge-that-also-changes-a-project)). Nothing with data changes in the first part |

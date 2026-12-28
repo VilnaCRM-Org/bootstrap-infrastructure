@@ -544,7 +544,7 @@ index ec1175b0..9ecfd19c 100644
 - **api-gateway-service, `tests/k3d/collector.yaml`:** copy `container_lines` of `platform/addons/logs/files/collect.yaml` again. The
   collector now keeps `decision_id`, `route_id`, `status` and `count`.
 - **`platform/addons/api-gateway-secrets`:** a Secret `iam-control-log-store` with the key `password` and the reader `iam-control`,
-  for prod only. In test there is no login.
+  for prod only. In test there is no login. Done with the platform parts of prod.
 
 ## What was proven, and what not
 

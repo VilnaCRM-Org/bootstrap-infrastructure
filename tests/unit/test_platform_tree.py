@@ -2669,7 +2669,7 @@ def test_the_controller_of_a_service_is_a_copy_of_the_first(
         want = renamed(load(ROOT, f"{ROLLOUTS}/values-{env}.yaml"), service)
         got = load(ROOT, f"{copy}/values-{env}.yaml")
         # The CRM is on in both live environments (docs/crm-launch.md, steps 6 and 10),
-        # user-service too, the gateway in test. Another service is off until its launch
+        # user-service and the gateway too. Another service is off until its launch
         # (docs/backend-launch.md).
         on = (service, env) in {
             ("crm", "test"),
@@ -2677,6 +2677,7 @@ def test_the_controller_of_a_service_is_a_copy_of_the_first(
             ("user-service", "test"),
             ("user-service", "prod"),
             ("api-gateway", "test"),
+            ("api-gateway", "prod"),
         }
         assert got == {**want, "enabled": on}, env
         spaces = load(ROOT, f"platform/addons/namespaces/values-{env}.yaml")
