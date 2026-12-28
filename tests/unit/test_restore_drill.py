@@ -519,6 +519,8 @@ def test_the_drill_repeats_what_the_databases_say() -> None:
 
 
 def test_a_drill_of_prod_never_compares() -> None:
-    """Without ``ageHours`` a drill connects to `pg` and gets a rule for it."""
+    """With ``compare`` a drill connects to `pg` and gets a rule for it."""
     values = yaml.safe_load((ADDONS / "restore-drill/values-prod.yaml").read_text())
-    assert all(d["ageHours"] > 0 for d in values["restoreDrill"]["drills"].values())
+    drills = values["restoreDrill"]["drills"].values()
+    assert drills
+    assert not any("compare" in drill for drill in drills)

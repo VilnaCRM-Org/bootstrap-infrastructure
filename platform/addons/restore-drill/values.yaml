@@ -3,14 +3,17 @@
 # `cluster` and `databases` repeat what that add-on says; a unit test keeps them equal.
 enabled: false
 namespace: databases
+# The admission policy comes before the Role and the CronJob.
+policyAnnotations:
+  argocd.argoproj.io/sync-wave: "-1"
 image:
   repository: docker.io/library/python
   tag: 3.14.10-alpine3.24
   digest: sha256:5862d971d1f0ae26b258cefa4e893556b1d3aba81bd2ff30888704ad378bab67
 restoreDrill:
-  # One CronJob for each entry. Without `ageHours` the newest state is restored and compared
-  # with `pg`. With it, the state of that many hours ago is restored, and only read,
-  # because nothing is left to compare it with.
+  # One CronJob for each entry. It restores the newest state and reads all of it. With
+  # `compare: true` it also reads `pg` and compares the two. With `ageHours` it restores the
+  # state of that many hours ago; that fails when nothing was written to `pg` since then.
   # Set per environment.
   drills: {}
   # A query for each database that must give `t`, in place of `SELECT true`.

@@ -114,6 +114,11 @@ tests:
     documentSelector: {path: metadata.name, value: restore-drill-source}
     asserts:
       - isKind: {of: NetworkPolicy}
+  - it: refuses to compare an old state
+    values: [restore-drill_on.yaml]
+    set: {restoreDrill.drills.latest.ageHours: 5}
+    asserts:
+      - failedTemplate: {errorPattern: cannot compare}
   - it: never reaches pg in prod
     values: [../values-prod.yaml]
     set: {enabled: true}
@@ -123,9 +128,17 @@ tests:
         documentIndex: 8
       - contains:
           path: spec.jobTemplate.spec.template.spec.initContainers[1].command
-          content: pg-drill-day-rw
+          content: pg-drill-latest-rw
+        documentIndex: 8
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].command
+          content: --alone
+        documentIndex: 8
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.initContainers[0].command
+          content: --age-hours=0
         documentIndex: 8
       - equal:
           path: spec.egress[0].to[0].podSelector.matchExpressions[0].values
-          value: [pg-drill-day]
+          value: [pg-drill-latest]
         documentIndex: 5

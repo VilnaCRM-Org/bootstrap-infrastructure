@@ -12,8 +12,8 @@ scratch cluster. It writes nothing to `pg` or to the backups, and it never resta
 
 | CronJob | Restores | Compares with |
 | --- | --- | --- |
-| `restore-drill-latest`, only in test | The newest state | `pg`: rows and a checksum of each table that did not change during the drill |
-| `restore-drill-day`, only in prod | The state 24 hours ago | Nothing. Every table must be readable |
+| `restore-drill-latest` in test | The newest state | `pg`: rows and a checksum of each table that did not change during the drill |
+| `restore-drill-latest` in prod | The newest state | Nothing. Every table must be readable |
 
 **In prod no step connects to `pg`.** The drill has no address of it, and no network rule opens the way. A unit test refuses a drill in prod that compares.
 
@@ -23,7 +23,7 @@ so it never pushes out another pod.
 It fails if a table is missing or different, or if a database has only busy tables and one came back empty, a database does not answer, the restored state is more than one WAL segment (16 MiB)
 behind, no table was found, or the scratch cluster cannot be made or deleted.
 
-Start it by hand, and read the result. In prod the name is `cronjob/restore-drill-day`:
+Start it by hand, and read the result:
 
 ```bash
 kubectl -n databases create job --from=cronjob/restore-drill-latest restore-drill-by-hand
@@ -63,19 +63,21 @@ answer.
 
 It has its own add-on, but works in the namespace `databases`, because the operator looks only there. `ADDON_FOREIGN_OBJECTS` names each of its
 objects, and `platform/rbac/restore-drill.yaml` pins its rights. It may create a scratch cluster and delete only its own, and it has no right on a Secret.
+Such a cluster could still mount a Secret or write into the archive, so the admission policy `vilna-restore-drill` allows only the scratch cluster of the
+chart. After an upgrade of the operator with a new default field the drill fails with `has a field that the drill does not use`: add the field to the list.
 
 1. Test: `enabled: true` in `platform/addons/restore-drill/values-test.yaml`, with the new digest in `platform/versions.yaml`. After the merge
    start it by hand as above. It must print `restore drill passed`. Write the date and the seconds into [Times](#times).
-2. Prod, only after step 1, and when `pg` has a base backup that is older than 24 hours: the same in `values-prod.yaml`. The three servers must be up,
-   because the scratch cluster needs room. Start `restore-drill-day` by hand once.
+2. Prod, only after step 1, and when `pg` has a completed base backup: the same in `values-prod.yaml`. The three servers must be up,
+   because the scratch cluster needs room. The copy lies on a disk that `pg` uses too, and nothing limits its size there. So each server
+   needs free space of three times the size of the databases: `df -h /var/lib/rancher` on each server. Start it by hand once.
 3. After 15 days of backups add a second drill for the end of the recovery window to `values-prod.yaml`, and `CronJob/databases/restore-drill-window` to
    `ADDON_FOREIGN_OBJECTS`: `window: {schedule: "17 4 * * 0", ageHours: 335}` (13 days and 23 hours).
-
-A password that was changed less than 24 hours ago fails the drill of prod: the copy still has the old one. Start it again a day later.
+   Only when the services write every day: PostgreSQL ends a restore to a time with an error when nothing was written after that time.
 
 The image, the settings and the databases of the drill repeat those of the add-on `databases`. A unit test fails when they differ, so change both.
 
-Way back: `enabled: false`. If a scratch cluster is left, delete it: `kubectl -n databases delete cluster pg-drill-latest`, in prod `pg-drill-day`. **Never `pg`.**
+Way back: `enabled: false`. If a scratch cluster is left, delete it: `kubectl -n databases delete cluster pg-drill-latest`. **Never `pg`.**
 
 **No alarm reaches a person yet.** A failed drill is a failed Job. The issue and the page come from the alert bridge, S9.11. Until
 then add an alert on `kube_job_status_failed` for these jobs or look every week.
@@ -87,7 +89,7 @@ prod on the test server. The safe default is that each cluster restores its own 
 
 | Time | Value |
 | --- | --- |
-| Restore of the newest state (RTO) | Not measured on a server. In the lab 40 to 90 seconds for about 50,000 rows |
+| Restore of the newest state (RTO) | Not measured on a server. In the lab 40 to 175 seconds for about 50,000 rows |
 | Age of the newest restored row (RPO) | Not measured on a server. `archive_timeout` allows one minute |
 
 ## What is proven

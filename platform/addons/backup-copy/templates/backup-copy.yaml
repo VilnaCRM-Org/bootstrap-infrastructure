@@ -18,6 +18,17 @@ data:
     {{- $.Files.Get (printf "files/%s" .) | nindent 4 }}
   {{- end }}
 ---
+# Nothing else may talk in this namespace.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  labels:
+    app.kubernetes.io/name: backup-copy
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
 # R2 has no fixed addresses; private ones are left out. Nothing may connect to the pod.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

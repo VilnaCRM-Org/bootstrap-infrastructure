@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import base64
-import os
 import sys
 from datetime import timedelta
 from pathlib import Path
@@ -216,50 +215,90 @@ def test_a_too_large_object_is_refused_before_its_download(
     assert not any(r.full_url.endswith("backups-pg/base") for r in fake.requests)
 
 
+DONE = b"begin_wal=1\nstatus=DONE\n"
+PRUNE = ["copy", "--bucket", "backups-pg", "--prune", "--go"]
+
+
+def _base(fake: FakeR2, day: str, *names: str, info: bytes = DONE) -> None:
+    """Put the files of one base backup into the bucket of the databases."""
+    for name in names or ("backup.info", "data.tar"):
+        fake.put("backups-pg", f"pg-19/base/{day}/{name}", info, fake.now)
+
+
 def test_prune_deletes_only_what_is_old_and_gone(
     fake: FakeR2, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """A copy goes 35 days after it was made, and only when its object is gone."""
     fake.put("backups-pg", "gone", b"1")
     fake.put("backups-pg", "stays", b"2")
-    command = ["copy", "--bucket", "backups-pg", "--prune", "--go"]
     fake.now = START + timedelta(days=1)
-    assert bc.main(command) == 0
+    _base(fake, "1")
+    assert bc.main(PRUNE) == 0
     del fake.buckets["backups-pg"]["gone"]
     fake.now += bc.KEEP
-    assert bc.main(command) == 0
-    assert len(fake.buckets[PG_COPY]) == 2
+    _base(fake, "2")
+    assert bc.main(PRUNE) == 0
+    assert len(fake.buckets[PG_COPY]) == 6
     fake.now += timedelta(seconds=1)
-    assert bc.main(command[:-1]) == 0
+    assert bc.main(PRUNE[:-1]) == 0
     assert "1 old copies of backups-pg, 0 not deleted" in capsys.readouterr().out
-    assert len(fake.buckets[PG_COPY]) == 2
+    assert len(fake.buckets[PG_COPY]) == 6
     # The lock of the bucket has the last word.
-    assert bc.main(command) == 1
+    assert bc.main(PRUNE) == 1
     assert "error: backups-pg/gone@" in capsys.readouterr().err
     fake.locked = set()
-    assert bc.main(command[:3] + command[4:]) == 0
-    assert len(fake.buckets[PG_COPY]) == 2
-    assert bc.main(command) == 0
-    (left,) = fake.buckets[PG_COPY]
-    assert left.startswith("backups-pg/stays@")
+    assert bc.main([*PRUNE[:3], "--go"]) == 0
+    assert len(fake.buckets[PG_COPY]) == 6
+    assert bc.main(PRUNE) == 0
+    assert len(fake.buckets[PG_COPY]) == 5
+    assert not any("/gone@" in name for name in fake.buckets[PG_COPY])
+
+
+@pytest.mark.parametrize("names", [(), ("backup.info",), ("data.tar",)])
+def test_no_copy_goes_while_the_base_backups_stand_still(
+    fake: FakeR2, capsys: pytest.CaptureFixture[str], names: tuple[str, ...]
+) -> None:
+    """Only the WAL files go on, so the old copy of the base is the last one."""
+    fake.locked = set()
+    _base(fake, "1")
+    assert bc.main(PRUNE) == 0
+    fake.buckets["backups-pg"].clear()
+    fake.now = START + timedelta(days=40)
+    fake.put("backups-pg", "pg-19/wals/1", b"9")
+    if names:
+        _base(fake, "2", *names)
+    else:
+        # Complete, and one second too old.
+        fake.now -= bc.BASE_AGE
+        _base(fake, "2")
+        fake.now += bc.BASE_AGE
+    assert bc.main(PRUNE) == 1
+    assert "no new base backup, so no copy may go" in capsys.readouterr().err
+    kept = [name for name in fake.buckets[PG_COPY] if "/base/1/" in name]
+    assert len(kept) == 2
+
+
+def test_a_failed_base_backup_does_not_count(
+    fake: FakeR2, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Barman also writes ``backup.info`` when it starts and when it fails."""
+    _base(fake, "1", info=b"status=FAILED\nerror=status=DONE\n")
+    assert bc.main(PRUNE) == 1
+    assert "no new base backup" in capsys.readouterr().err
 
 
 def test_nothing_is_pruned_after_a_failed_copy_or_from_an_empty_source(
     fake: FakeR2,
 ) -> None:
     """Whoever empties the bucket of the backups must not empty the copy with it."""
-    command = ["copy", "--bucket", "backups-pg", "--prune", "--go"]
     fake.put(PG_COPY, "backups-pg/old@1", b"1")
     fake.locked = set()
     fake.now = START + timedelta(days=99)
-    assert bc.main(command) == 1
-    source, locked = (bc.open_bucket(n, "COPY", os.environ) for n in bc.SOURCES[1:3])
-    with pytest.raises(r2.R2Error, match="no copy may go"):
-        bc.expired(source, locked, fake.now)
-    fake.put("backups-pg", "new", b"2")
-    fake.fail = lambda method, bucket, key: 500 if key == "new" else None
-    assert bc.main(command) == 1
-    assert list(fake.buckets[PG_COPY]) == ["backups-pg/old@1"]
+    assert bc.main(PRUNE) == 1
+    _base(fake, "1")
+    fake.fail = lambda method, bucket, key: 500 if key.endswith("data.tar") else None
+    assert bc.main(PRUNE) == 1
+    assert "backups-pg/old@1" in fake.buckets[PG_COPY]
 
 
 def test_the_locked_buckets_exist_and_the_databases_have_their_own() -> None:

@@ -3,4 +3,4 @@
 enabled: false
 restoreDrill:
   drills:
-    latest: {schedule: "17 2 * * 0"}
+    latest: {schedule: "17 2 * * 0", compare: true}

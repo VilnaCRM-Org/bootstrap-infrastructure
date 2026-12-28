@@ -37,6 +37,9 @@ secrets:
 # the add-on creates no Secret.
 sealed:
   admin: ""
+# An emptied value must not take the password away from the running brokers.
+sealedAnnotations:
+  argocd.argoproj.io/sync-options: Prune=false,Delete=false
 # Copies the Secret `secrets.tls` from `cert-manager` into this namespace. Off: a person or
 # the operator of the cluster creates it.
 tlsCopy:

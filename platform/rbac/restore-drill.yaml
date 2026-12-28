@@ -171,7 +171,7 @@ prod:
                   - key: cnpg.io/cluster
                     operator: In
                     values:
-                      - pg-drill-day
+                      - pg-drill-latest
           ports:
             - protocol: TCP
               port: 5432
@@ -193,7 +193,7 @@ prod:
                   - key: cnpg.io/cluster
                     operator: In
                     values:
-                      - pg-drill-day
+                      - pg-drill-latest
           ports:
             - protocol: TCP
               port: 5432
@@ -210,7 +210,7 @@ prod:
           - key: cnpg.io/cluster
             operator: In
             values:
-              - pg-drill-day
+              - pg-drill-latest
       policyTypes:
         - Ingress
         - Egress
@@ -261,7 +261,7 @@ prod:
         resources:
           - clusters
         resourceNames:
-          - pg-drill-day
+          - pg-drill-latest
         verbs:
           - get
           - delete

@@ -33,7 +33,8 @@ and cannot read, so with one bucket for both a pod that is broken into could rea
 token of the locked bucket.
 
 Every run also deletes the copies that are older than 35 days **and** whose object is gone from `backups-pg`. It deletes nothing after
-a failed copy or while `backups-pg` is empty. No rule of the bucket deletes anything.
+a failed copy, and nothing while `backups-pg` has no complete base backup of the last two days: the run then fails with
+`no new base backup, so no copy may go`, and the old copies stay. No rule of the bucket deletes anything.
 
 #### Owner steps
 

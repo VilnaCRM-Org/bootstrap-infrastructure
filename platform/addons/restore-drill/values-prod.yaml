@@ -1,6 +1,6 @@
-# Off until the drill of test has passed. In prod it only restores and reads the copy: with
-# `ageHours` no step connects to `pg`, and no rule lets the drill reach it.
+# Off until the drill of test has passed. In prod it only restores and reads the copy: without
+# `compare` no step connects to `pg`, and no rule lets the drill reach it.
 enabled: false
 restoreDrill:
   drills:
-    day: {schedule: "17 2 * * 0", ageHours: 24}
+    latest: {schedule: "17 2 * * 0"}

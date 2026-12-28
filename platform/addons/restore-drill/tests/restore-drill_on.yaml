@@ -1,2 +1,2 @@
 enabled: true
-restoreDrill: {drills: {latest: {schedule: "17 2 * * 0"}}}
+restoreDrill: {drills: {latest: {schedule: "17 2 * * 0", compare: true}}}

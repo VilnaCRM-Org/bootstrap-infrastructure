@@ -1,7 +1,8 @@
 """Keep a second copy of the backups in a locked bucket (S36.14, S36.13).
 
 copy     Write each object that has no copy yet to the locked bucket. With --prune also
-         delete the copies that are older than 35 days and whose object is gone.
+         delete the copies that are older than 35 days and whose object is gone, while
+         the databases have a base backup of the last two days.
 check    Fail when an object is older than an hour and has no copy.
 restore  Write the copies of one backup bucket into an empty bucket, with their
          first names; the newest copies that were made before a given time.
@@ -47,6 +48,8 @@ FORBIDDEN = 403
 MAX_LAG = datetime.timedelta(hours=1)
 # Longer than the 30 days of the lock and than the 14 days of the backups.
 KEEP = datetime.timedelta(days=35)
+# `pg` makes a base backup every day; without it the WAL files restore nothing.
+BASE_AGE = datetime.timedelta(days=2)
 
 
 def copy_name(bucket: str, item: r2.Item) -> str:
@@ -91,13 +94,31 @@ def copy(
     return len(left), failed
 
 
+def has_new_base(
+    source: r2.Bucket, items: Iterable[r2.Item], sse: str | None, now: datetime.datetime
+) -> bool:
+    """Say whether Barman finished a base backup in the last two days."""
+    found = [(PurePosixPath(item.key), item) for item in items]
+    data = {path.parent for path, _ in found if path.name.startswith("data.tar")}
+    for path, item in found:
+        new = now - item.modified < BASE_AGE and path.parent in data
+        if new and path.name == "backup.info":
+            with tempfile.TemporaryDirectory(prefix="backup-copy-") as folder:
+                info = Path(folder) / "info"
+                source.download(item, info, sse)
+                if "status=DONE" in info.read_text("utf-8").splitlines():
+                    return True
+    return False
+
+
 def expired(
-    source: r2.Bucket, locked: r2.Bucket, now: datetime.datetime
+    source: r2.Bucket, locked: r2.Bucket, sse: str | None, now: datetime.datetime
 ) -> list[r2.Item]:
     """Return the old copies of the versions that the source does not hold any more."""
-    names = {copy_name(source.name, item) for item in source.items()}
-    if not names:
-        raise r2.R2Error(f"{source.name} is empty, so no copy may go")
+    items = list(source.items())
+    if not has_new_base(source, items, sse, now):
+        raise r2.R2Error(f"{source.name} has no new base backup, so no copy may go")
+    names = {copy_name(source.name, item) for item in items}
     return [
         item
         for item in locked.items(f"{source.name}/")
@@ -105,9 +126,11 @@ def expired(
     ]
 
 
-def prune(source: r2.Bucket, locked: r2.Bucket, go: bool) -> tuple[int, int]:
+def prune(
+    source: r2.Bucket, locked: r2.Bucket, sse: str | None, go: bool
+) -> tuple[int, int]:
     """Delete the expired copies; one that stays does not stop the others."""
-    old = expired(source, locked, r2.utc_now())
+    old = expired(source, locked, sse, r2.utc_now())
     failed = 0
     for item in old if go else ():
         try:
@@ -266,7 +289,7 @@ def run_copies(
     count, failed = copy(source, locked, sse, args.go)
     print(f"{count} objects of {source.name} without a copy, {failed} failed")
     if args.prune and not failed:
-        count, failed = prune(source, locked, args.go)
+        count, failed = prune(source, locked, sse, args.go)
         print(f"{count} old copies of {source.name}, {failed} not deleted")
     return 1 if failed else 0
 

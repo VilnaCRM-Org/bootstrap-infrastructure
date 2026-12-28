@@ -6,7 +6,12 @@
 {{- end }}
 {{- $compares := false }}
 {{- range $drill.drills }}
-{{- if not .ageHours }}{{ $compares = true }}{{ end }}
+{{- if .compare }}
+{{- $compares = true }}
+{{- if .ageHours }}
+{{- fail "a drill with ageHours cannot compare: pg has moved on" }}
+{{- end }}
+{{- end }}
 {{- end }}
 {{- if not $names }}
 {{- fail "restoreDrill needs at least one entry in databases" }}
@@ -50,8 +55,8 @@ metadata:
     {{- include "restore-drill.labels" . | nindent 4 }}
 automountServiceAccountToken: false
 ---
-# `create` cannot name an object, so the pod could create any Cluster in this namespace. It
-# can read and delete only its own, and no Secret.
+# `create` cannot name an object, so the admission policy `vilna-restore-drill` limits what it
+# may create. It can read and delete only its own clusters, and no Secret.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -241,7 +246,7 @@ spec:
           # One after the other. They end with 0 also after a failure, so that the last one
           # always judges the drill and deletes the scratch cluster.
           initContainers:
-            {{- if not $entry.ageHours }}
+            {{- if $entry.compare }}
             {{- include "restore-drill.collect" (merge (dict "label" "source" "host" "pg-rw") $context) | nindent 12 }}
             {{- end }}
             - name: restore
@@ -258,7 +263,7 @@ spec:
                 - --settle-seconds={{ $drill.settleSeconds }}
                 - --minutes={{ $drill.restoreMinutes }}
             {{- include "restore-drill.collect" (merge (dict "label" "restored" "host" (printf "pg-drill-%s-rw" $kind)) $context) | nindent 12 }}
-            {{- if not $entry.ageHours }}
+            {{- if $entry.compare }}
             {{- include "restore-drill.collect" (merge (dict "label" "source-after" "host" "pg-rw") $context) | nindent 12 }}
             {{- end }}
           containers:
@@ -272,7 +277,7 @@ spec:
                 - verdict
                 - --work=/work
                 - --cluster=/app/cluster-{{ $kind }}.json
-                {{- if $entry.ageHours }}
+                {{- if not $entry.compare }}
                 - --alone
                 {{- end }}
                 {{- if $drill.report }}

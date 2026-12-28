@@ -143,6 +143,7 @@ ADDON_CLUSTER_KINDS: dict[str, frozenset[tuple[str, str]]] = {
     ),
     "replicator": frozenset({CLUSTER_KIND_ROLE, CLUSTER_KIND_BINDING}),
     "cluster-view": frozenset({CLUSTER_KIND_ROLE, CLUSTER_KIND_BINDING}),
+    "restore-drill": frozenset({CLUSTER_KIND_POLICY, CLUSTER_KIND_POLICY_BINDING}),
     "monitoring-crds": frozenset({CLUSTER_KIND_CRD}),
     "observability": frozenset({CLUSTER_KIND_CRD}),
     "admission-policies": frozenset(
@@ -288,7 +289,6 @@ ADDON_FOREIGN_OBJECTS: dict[str, frozenset[str]] = {
             "ConfigMap/databases/restore-drill",
             "ConfigMap/databases/restore-drill-smoke",
             "ServiceAccount/databases/restore-drill",
-            "CronJob/databases/restore-drill-day",
             "CronJob/databases/restore-drill-latest",
             "NetworkPolicy/databases/restore-drill",
             "NetworkPolicy/databases/restore-drill-cluster",

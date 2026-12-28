@@ -62,12 +62,14 @@ database has no equal table. Only unit tests cover that rule.
 ### The add-on beside the databases of prod, 2026-12-28
 
 Three k3s servers v1.34.13 in containers, the add-on `databases` with the values of prod (three instances, two operators, two plugin pods) and
-the add-on `restore-drill`. The same differences to the real one as above, and no Pooler. The target of the prod drill was 3 minutes ago in place of 24 hours.
+the add-on `restore-drill`. The same differences to the real one as above, and no Pooler.
 
 | Drill | Result |
 | --- | --- |
-| `restore-drill-latest` with the values of test | **Passed.** Restored in 90 s, part of it the load of an image by hand. 53,000 rows in 4 tables equal to the source |
-| `restore-drill-day` with the values of prod, 100 rows written after the target time | **Passed.** Restored in 70 s, `core` with 50,000 rows and without the 100 later ones. The logs of the three instances show no connection from the drill, and no instance restarted. The scratch cluster and its volume were gone afterwards |
+| The values of test: the copy is compared with `pg` | **Passed.** Restored in 90 s. 53,000 rows in 4 tables equal to the source |
+| The state of a few minutes ago, `ageHours`, 100 rows written after that time | **Passed.** `core` with 50,000 rows and without the 100 later ones |
+| The same again, when nothing had been written to `pg` since the target time | **Failed.** PostgreSQL ends such a restore with an error. A quiet database would fail every drill of this kind, so prod restores the newest state |
+| The values of prod: the newest state, only read, on an idle `pg` and with the admission policy `vilna-restore-drill` | **Passed.** Restored in 175 s, part of it the load of an image by hand. All 53,100 rows read. The logs of the three instances show no connection from the drill, no instance restarted, and the scratch cluster and its volume were gone afterwards |
 | A pod with the label of the prod drill calls `pg-rw` and `pg-r` | **Refused**, as it must be |
-
-The restore step of the scratch cluster was started again twice in the second drill before it passed. The kubelet does that by itself.
+| The account of the drill makes a cluster with one change: name, image, archive, priority, memory, a plugin, a mounted Secret, an annotation and others | **Refused**, 17 of 17. Its own cluster is allowed |
+| The CronJob of `backup-copy` against an S3 server | A second run copied nothing. The clean-up deleted only the copy of the object that was gone. Without a finished base backup of the last two days it ended with an error and deleted nothing |

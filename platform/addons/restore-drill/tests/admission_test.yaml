@@ -1,0 +1,32 @@
+suite: what the account of the drill may create
+templates: [templates/admission.yaml]
+release: {name: restore-drill, namespace: restore-drill}
+tests:
+  - it: renders nothing with the committed values
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: refuses, and judges only the account of the drill
+    values: [restore-drill_on.yaml]
+    asserts:
+      - hasDocuments: {count: 2}
+      - equal: {path: 'metadata.annotations["argocd.argoproj.io/sync-wave"]', value: "-1"}
+      - equal: {path: spec.failurePolicy, value: Fail}
+        documentIndex: 0
+      - equal:
+          path: "spec.matchConditions[0].expression"
+          value: request.userInfo.username == 'system:serviceaccount:databases:restore-drill'
+        documentIndex: 0
+      - equal: {path: spec.validationActions, value: [Deny]}
+        documentIndex: 1
+  - it: allows the names, the image and the backups of the rendered drills, and no more
+    values: [../values-prod.yaml]
+    set: {enabled: true}
+    documentIndex: 0
+    asserts:
+      - matchRegex: {path: "spec.validations[0].expression", pattern: 'in \["pg-drill-latest"\] && !has\(object\.metadata\.annotations\)'}
+      - notMatchRegex: {path: "spec.validations[1].expression", pattern: 'plugins|projectedVolumeTemplate|superuserSecret|managed|env"|Secret'}
+      - matchRegex: {path: "spec.validations[2].expression", pattern: 'imageName == "ghcr\.io/cloudnative-pg/postgresql:[^"]+@sha256:[0-9a-f]{64}"'}
+      - matchRegex: {path: "spec.validations[2].expression", pattern: 'priorityClassName == "vilna-batch"'}
+      - matchRegex: {path: "spec.validations[2].expression", pattern: 'resources == \{"limits":\{"memory":"1Gi"\},"requests":\{"cpu":"100m","memory":"512Mi"\}\}'}
+      - matchRegex: {path: "spec.validations[2].expression", pattern: 'parameters\["shared_buffers"\] == "256MB"'}
+      - matchRegex: {path: "spec.validations[3].expression", pattern: '\{"barmanObjectName":"pg","serverName":"pg-19"\}'}

@@ -17,6 +17,14 @@ spec:
       namespace: restore-drill
     - server: https://kubernetes.default.svc
       namespace: databases
+  # The policy that limits what the account of the drill may create.
+  clusterResourceWhitelist:
+    - group: admissionregistration.k8s.io
+      kind: ValidatingAdmissionPolicy
+      name: vilna-restore-drill
+    - group: admissionregistration.k8s.io
+      kind: ValidatingAdmissionPolicyBinding
+      name: vilna-restore-drill
   namespaceResourceWhitelist:
     - group: ''
       kind: ConfigMap
