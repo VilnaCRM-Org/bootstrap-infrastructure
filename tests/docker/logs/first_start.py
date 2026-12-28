@@ -140,16 +140,18 @@ def stored(port: str) -> int:
 def complete(port: str) -> bool:
     """Whether each pod of each node has each of its numbers once.
 
-    With the count alone a line that came twice would hide a missing one. The sum of the
-    numbers shows that, and needs no memory for the lines in the small store.
+    As many lines as numbers, and as many different numbers, leave no room for a missing
+    line. One pod at a time, so that the small store holds few numbers at once.
     """
-    query = """* | extract '"n": <number>,'"""
-    query += " | stats by (node, pod) count() n, sum(number) s"
-    found = {
-        (row["node"], row["pod"]): (row["n"], row["s"]) for row in ask(port, query)
-    }
-    right = (str(LINES), str(LINES * (LINES - 1) // 2))
-    return len(found) == NODES * PODS and set(found.values()) == {right}
+    right = {"n": str(LINES), "u": str(LINES), "low": "0", "high": str(LINES - 1)}
+    for pod in range(PODS):
+        query = f"""pod:="app-{pod}" | extract '"n": <number>,' | stats by (node)"""
+        query += " count() n, count_uniq(number) u, min(number) low, max(number) high"
+        found = {row.pop("node"): row for row in ask(port, query)}
+        if len(found) != NODES or any(row != right for row in found.values()):
+            print(f"lines of app-{pod}: {found}")
+            return False
+    return True
 
 
 def killed(names: list[str]) -> list[str]:
