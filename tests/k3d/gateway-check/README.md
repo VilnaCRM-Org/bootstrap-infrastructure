@@ -19,13 +19,13 @@ What stands for the real thing:
   released route file did not have that yet.
 - Both services trust the addresses of Docker instead of those of the pods.
 
-## Result on 2026-12-29
+## Result on 2026-12-28
 
 | Case | What is wrong in it | Result |
 | --- | --- | --- |
 | `good` | Nothing | Every step passes, no account is left |
 | `role-for-all` | The three calls need a role, as in the released route file | Both steps for the photo, `sign-out` and `old token after the sign-out` fail |
-| `open-rest` | `GET /api/users/{id}` is open at the gateway | `REST route without a role` fails |
+| `open-rest` | `GET /api/passkeys` is open at the gateway | `REST routes without a role` fails |
 | `open-path` | `/healthz` is on the list | `path outside the list` fails with 200 |
 | `wide-cors` | A foreign origin is allowed | `preflight of a foreign origin` fails |
 | `no-limit` | user-service allows 1,000 sign-ins in a minute | `request limit` fails |

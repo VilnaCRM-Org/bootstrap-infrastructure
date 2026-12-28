@@ -57,7 +57,7 @@ CASES: dict[str, tuple[str, ...]] = {
         "sign-out",
         "old token after the sign-out",
     ),
-    "open-rest": ("REST route without a role",),
+    "open-rest": ("REST routes without a role",),
     "open-path": ("path outside the list",),
     "wide-cors": ("preflight of a foreign origin",),
     "no-limit": ("request limit",),
@@ -299,7 +299,7 @@ def prove(stack: Stack, cases: list[str]) -> bool:
             operations = {(m, route["pathPattern"]) for m in route["methods"]}
             if case != "role-for-all" and operations <= WITHOUT_ROLE:
                 route["anonymous"] = True
-            if case == "open-rest" and ("GET", "/api/users/{id}") in operations:
+            if case == "open-rest" and ("GET", "/api/passkeys") in operations:
                 route["anonymous"] = True
         if case == "open-path":
             health = next(r for r in routes if r["pathPattern"] == "/api/health")

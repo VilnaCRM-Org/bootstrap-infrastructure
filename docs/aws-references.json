@@ -82,6 +82,14 @@
   {
     "kind": "in use",
     "paths": [
+      "tests/k3d/gateway-check/prove.py"
+    ],
+    "lines": "\"IAM_GATEWAY_ROUTER_URL\": \"\",$|\"vilnacrm-iam\"\\],$",
+    "reason": "A setting and a token audience of our own API gateway."
+  },
+  {
+    "kind": "in use",
+    "paths": [
       "scripts/contabo_reinstall.py",
       "scripts/contabo_stack.py",
       "scripts/contabo_state_backend.py",

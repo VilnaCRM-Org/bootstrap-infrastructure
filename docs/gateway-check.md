@@ -12,8 +12,8 @@ needs no public name.
 
 A new user has no role in the gateway, and there is no basic role at the launch (owner decision of 2026-12-29). So the gateway passes on
 only the calls that user-service judges alone: the anonymous ones, among them GraphQL, and `POST /api/signout` and `POST` and `DELETE`
-`/api/users/{id}/avatar`. Every other REST route answers 403, and the check expects that. **When signed-in users get a role later, change
-the step `REST route without a role` in the same release.**
+`/api/users/{id}/avatar`. Every other REST route answers 403; the check tries three of them. **When signed-in users get a role later, change
+the step `REST routes without a role` in the same release.**
 
 ## Steps
 
@@ -23,11 +23,11 @@ the step `REST route without a role` in the same release.**
 | `sign-up`, `confirmation mail`, `confirmation`, `sign-in` | Two new accounts with the token from the [mail catcher](backend-launch.md#the-mail-catcher): 201, a mail within 60 seconds, 200, 200 with a token |
 | `own account`, `other account` | The same question over `POST /api/graphql`, as the CRM asks it: the own id, and 403 of user-service for the other account |
 | `photo of the own account`, `photo of the other account` | `DELETE /api/users/{id}/avatar` 204 for the own one; `DELETE` and `POST` 403 of user-service for the other. The check never stores a photo |
-| `REST route without a role` | `GET /api/users/{id}` for the own account: 403 of the gateway |
+| `REST routes without a role` | `GET` for the own account, `/api/users` and `/api/passkeys`: 403 of the gateway |
 | `sign-out`, `old token after the sign-out` | `POST /api/signout` 204; after it the same token gets 401 over GraphQL and for the photo |
 | `no login on a closed route`, `no login on a route without a role` | 401 |
 | `path outside the list`, `method outside the list` | 404 for `/healthz`, which user-service would answer with 200, and 404 or 405 for `DELETE /version.json` |
-| `injection in a sign-in`, `injection in a path`, `path traversal`, `injection in GraphQL` | 400, 401, 403, 404 or 422, and over GraphQL no account; within 10 seconds, without a token or a text of the database |
+| `injection in a sign-in`, `injection in a path`, `path traversal`, `injection in GraphQL` | 400, 401, 403, 404 or 422; over GraphQL one of these or no such account; within 10 seconds, without a token or a text of the database |
 | `preflight of the app`, `preflight of a foreign origin` | Accepted for the origin of the app; 403 without `Access-Control-Allow-Origin` for another |
 | `request limit` | Sign-ins with a wrong password from one address: first 401, at last 429 |
 | `request limit spares others` | At the same moment another address gets 401 and not 429, and `/api/health` 204 |
@@ -50,8 +50,8 @@ the step `REST route without a role` in the same release.**
 
 In this order, each step with a pull request and the approval of its repository:
 
-1. user-service registers its routes in the gateway of test, with the three calls above open to users without a role. Before that, the steps
-   for the photo and the sign-out fail.
+1. user-service registers its routes in the gateway of test, with the three calls above open to users without a role. Without routes the
+   check ends at `health without a login`. While the three calls need a role, the steps for the photo and the sign-out fail.
 2. In `platform/tenancy/tenants/`, add `gateway-check` to `egress` of user-service, and `gateway-check` and `mail` to `egress` of
    api-gateway.
 3. Each service chart moves to library chart 0.15.0 and sets this in `values-test.yaml` only:

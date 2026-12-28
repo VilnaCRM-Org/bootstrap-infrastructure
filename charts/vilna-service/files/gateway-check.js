@@ -211,8 +211,12 @@ function accounts(first, second) {
     foreign.every((answer) => answer.status === 403 && !byGateway(answer)),
     foreign.map((answer) => (byGateway(answer) ? 'by the gateway' : answer.status)).join(', '),
   );
-  const rest = send('GET', iri(first.id), null, first.login);
-  judge('REST route without a role', rest.status === 403 && byGateway(rest), rest.status);
+  const rest = [iri(first.id), '/api/users', '/api/passkeys'].map((path) => send('GET', path, null, first.login));
+  judge(
+    'REST routes without a role',
+    rest.every((answer) => answer.status === 403 && byGateway(answer)),
+    rest.map((answer) => answer.status).join(', '),
+  );
   signOut(second);
 }
 
@@ -278,8 +282,11 @@ function injections(account) {
   refusedProbe('injection in a path', send('DELETE', path, null, login));
   refusedProbe('path traversal', send('DELETE', '/api/users/..%2f..%2fhealthz/avatar', null, login));
   const query = readAccount(slow, account);
-  const harmless = query.status === 200 && !member(query, 'data.user') && query.timings.duration < 10000;
-  judge('injection in GraphQL', harmless && !leaks(query), query.status);
+  // No error is fine as well: then there is no such account. A 500 can be broken SQL.
+  const status = refusal(query);
+  const refused = status === undefined || [400, 401, 403, 404, 422].includes(status);
+  const harmless = refused && query.status === 200 && !member(query, 'data.user') && !leaks(query);
+  judge('injection in GraphQL', harmless && query.timings.duration < 10000, status || query.status);
 }
 
 function preflights() {
