@@ -251,6 +251,25 @@ in `contains`, so an error page with status 200 fails.
 - Its requests count as visitors, one a minute for each address. That is far below what the
   [analysis of a canary](vilna-service-chart.md#visitors-are-judged-on-their-own) needs to judge visitors.
 
+### Links between the nodes
+
+`links.enabled`, on in test and prod, runs the blackbox exporter on each node. It opens a TCP connection to the API server of
+every node (`apiServer.cidrs`, port 6443) and sends nothing. In prod these are 9 ways: 6 between the nodes, and 3 inside one node to compare
+with. In prod `10.89.0.1` to `10.89.0.3` are `main-1` to `main-3`.
+
+It was built because about 1 percent of the new connections from `main-2` to `main-1` seemed to lose their first packet
+(2026-12-28). Linux repeats that packet after 1 second, and after 2 more, so a loss shows as a time of 1 or 3 seconds. A good
+connection takes about 1 ms. The part of the connections with a loss, for each way over a day:
+
+```promql
+avg_over_time((probe_duration_seconds{job="links"} > bool 0.9)[1d:30s])
+```
+
+- vmagent asks every 30 seconds, because the store keeps one sample for each 30 seconds. In prod both pods of vmagent ask, so
+  there are twice as many connections as samples.
+- There is no alert yet. First look at a week of numbers.
+- The NetworkPolicy lets it reach only these addresses, and only vmagent may ask it. It is not on the network of the host.
+
 ### Capacity
 
 `capacity.enabled` puts the [grow rule](runbooks/grow-rule.md) on live numbers (S38.11): the dashboard `Capacity` and `RequestsGrow`.
@@ -529,8 +548,9 @@ allowed host, so a visitor could read every path of the store and also delete it
 | node-exporter, each node | 16 MiB | 64 MiB | 16 MiB | 64 MiB |
 | Perses | 64 MiB | 256 MiB | 64 MiB | 256 MiB |
 | metrics-view (vmauth), two pods in prod | 16 MiB | 64 MiB | 32 MiB | 128 MiB |
-| blackbox exporter, off | (16 MiB) | (64 MiB) | (16 MiB) | (64 MiB) |
-| Total, three nodes in prod | 592 MiB | 1728 MiB | 928 MiB | 2752 MiB |
+| blackbox exporter of `links`, each node | 16 MiB | 64 MiB | 16 MiB | 64 MiB |
+| blackbox exporter of `probes`, off | (16 MiB) | (64 MiB) | (16 MiB) | (64 MiB) |
+| Total, three nodes in prod | 608 MiB | 1792 MiB | 976 MiB | 2944 MiB |
 
 `scripts/platform_budget.py check`, a part of `make test-platform-tenancy`, adds up what all
 add-ons and the quotas of the tenants request (S4.9). It fails, and names the add-on, when one
@@ -540,8 +560,8 @@ percent of the CPUs of the nodes that are left with one node down. On 2026-12-29
 
 | Cluster | Judged with | Memory requests | Memory if every limit is reached | CPU requests |
 | --- | --- | --- | --- | --- |
-| Test | its one node, 24 GB | 9.4 GB (39 percent) | 20.6 GB | 3.3 (42 percent) |
-| Prod | 2 of 3 nodes, 48 GB | 16.6 GB (35 percent) | 37.4 GB | 6.6 (42 percent) |
+| Test | its one node, 24 GB | 9.4 GB (39 percent) | 20.7 GB | 3.3 (42 percent) |
+| Prod | 2 of 3 nodes, 48 GB | 16.6 GB (35 percent) | 37.5 GB | 6.7 (42 percent) |
 
 These are the values in Git, not a measurement. Argo CD requests what it was measured to use on 2026-12-29:
 0.94 GB in prod with two pods of two of its parts, 0.69 GB in test. k3s and the system count

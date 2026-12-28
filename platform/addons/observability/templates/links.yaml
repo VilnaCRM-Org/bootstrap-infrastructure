@@ -1,0 +1,153 @@
+{{- if and .Values.enabled .Values.links.enabled }}
+{{- $modules := dict "api" (dict "prober" "tcp" "timeout" "8s" "tcp" (dict "preferred_ip_protocol" "ip4" "ip_protocol_fallback" false)) }}
+{{- $config := toYaml (dict "modules" $modules) }}
+{{- /* Of the shared rules only the last one, the API servers: this pod needs no DNS. */}}
+{{- $servers := include "platform.apiServerEgress" . | fromYamlArray | last }}
+{{- $port := (first $servers.ports).port }}
+# How long a new connection takes from each node to the API server of each node (docs/observability.md,
+# "Links between the nodes"). It sends nothing. Linux
+# repeats a first packet that is lost after 1 second, and after 2 more.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: links
+data:
+  config.yaml: |
+    {{- $config | nindent 4 }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: links
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: links
+  labels:
+    app.kubernetes.io/name: links
+spec:
+  clusterIP: None
+  selector:
+    app.kubernetes.io/name: links
+  ports:
+    - name: http
+      port: 9115
+      targetPort: http
+---
+# Not on the network of the host: a pod takes the same way as every client of the API.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: links
+  labels:
+    app.kubernetes.io/name: links
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: links
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: links
+      annotations:
+        vilna.io/config: {{ sha256sum $config }}
+    spec:
+      serviceAccountName: links
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: links
+          {{- with .Values.probes.image }}
+          image: {{ .repository }}:{{ .tag }}
+          {{- end }}
+          args: [--config.file=/etc/links/config.yaml]
+          ports:
+            - name: http
+              containerPort: 9115
+          livenessProbe:
+            httpGet:
+              path: /-/healthy
+              port: http
+            periodSeconds: 30
+            timeoutSeconds: 5
+          readinessProbe:
+            httpGet:
+              path: /-/healthy
+              port: http
+          resources:
+            {{- toYaml .Values.links.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: config
+              mountPath: /etc/links
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: links
+---
+# The exporter asks every address that it is given, so only vmagent may ask it, and it
+# reaches nothing but the API servers, not even the DNS.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: links
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: links
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "observability.podLabels" "vmagent" | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: 9115
+  egress:
+    {{- list $servers | toYaml | nindent 4 }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: links
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: links
+  endpoints:
+    {{- range .Values.apiServer.cidrs }}
+    {{- if not (hasSuffix "/32" .) }}
+    {{- fail (printf "links needs one address for each API server, and %q of apiServer.cidrs is a range" .) }}
+    {{- end }}
+    {{- $address := trimSuffix "/32" . }}
+    - port: http
+      path: /probe
+      interval: 30s
+      scrapeTimeout: 10s
+      params:
+        module: [api]
+        target: ["{{ $address }}:{{ $port }}"]
+      relabelings:
+        - sourceLabels: [__meta_kubernetes_pod_node_name]
+          targetLabel: node
+        - targetLabel: target
+          replacement: {{ $address }}
+      metricRelabelings:
+        - action: keep
+          sourceLabels: [__name__]
+          regex: probe_(success|duration_seconds)
+    {{- end }}
+{{- end }}

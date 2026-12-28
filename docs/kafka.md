@@ -373,6 +373,7 @@ Measured on 2026-12-24 on a GitHub runner ([run 51480668220](https://github.com/
 | One broker crashes while 6000 messages are written | 5989 acknowledged, 11 failed, **0 acknowledged messages lost**, 0 duplicates. Ready after 14.1 s, in sync 3.6 s later |
 | Two brokers stop | A write fails with `NotEnoughReplicasException`; writes work 11.6 s after the start of the two |
 | One broker loses its volume | In sync again after 17.5 s |
+| New limits replace all brokers, one by one, while a service writes (2026-12-29, [run 52395782579](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/runs/52395782579)) | All are new after 233 s. 48,978 messages acknowledged, **0 failed, 0 lost**, no pause above 0.5 s |
 | All brokers and volumes are lost | Topics, users and ACLs are back after 169.1 s, all 5991 messages after 208.5 s |
 
 **The 11 failed writes.** The drill writes with `kafka-verifiable-producer.sh`, which sets
@@ -382,6 +383,12 @@ leader fails at once; its delivery timeout of 180 s does not help. Five runs had
 it shows every write that a client has to repeat. It does not prove that the retries of a service
 hide a crash. None of the 11 was stored in this run: the topic held 5991 messages, the 5989 and
 one each from two other drills. That is not a guarantee, see [Events](#events).
+
+The rollout is another question: does a service notice it? So its producer has the settings of a normal
+one, `retries` and idempotence, and the drill allows no failed write. The first run still used the tool
+without repeats: 5 of 48,846 writes failed at a change of the leader, and writes never paused for more than
+0.25 s ([run 52388224682](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/runs/52388224682)). The CPU limit was not the cause: 4.5 CPUs are more than the 4 of that
+runner, so it could not slow a broker down there. For the same reason the drill does not prove the limit for prod.
 
 user-service (pull request 627) sets `acks=all` and idempotence, and its outbox sends an event
 again when a write fails. Its delivery timeout is 5 s, so a crash can still fail a write there.

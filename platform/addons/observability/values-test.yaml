@@ -69,6 +69,8 @@ dashboards:
   enabled: true
 view:
   enabled: true
+links:
+  enabled: true
 # Off (docs/observability.md, "Probes"). The texts are those of the uptime page.
 probes:
   targets:

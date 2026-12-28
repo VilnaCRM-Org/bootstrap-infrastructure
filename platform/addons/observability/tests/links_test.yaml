@@ -1,0 +1,71 @@
+suite: the links between the nodes
+release: {name: observability, namespace: observability}
+templates:
+  - templates/links.yaml
+  - templates/networkpolicy.yaml
+values: [../values.yaml, ../values-prod.yaml]
+tests:
+  - it: is off with the base values and in the local cluster
+    values: [../values-local.yaml]
+    set: {links.enabled: false}
+    asserts:
+      - {hasDocuments: {count: 0}, template: templates/links.yaml}
+      - {notMatchRegexRaw: {pattern: "port: 9115"}, template: templates/networkpolicy.yaml}
+  - it: every node asks the API server of every node, so 9 ways in prod
+    template: templates/links.yaml
+    documentSelector: {path: kind, value: ServiceMonitor}
+    asserts:
+      - lengthEqual: {path: spec.endpoints, count: 3}
+      - equal:
+          path: spec.endpoints[1]
+          value:
+            port: http
+            path: /probe
+            interval: 30s
+            scrapeTimeout: 10s
+            params: {module: [api], target: ["10.89.0.2:6443"]}
+            relabelings:
+              - {sourceLabels: [__meta_kubernetes_pod_node_name], targetLabel: node}
+              - {targetLabel: target, replacement: 10.89.0.2}
+            metricRelabelings:
+              - {action: keep, sourceLabels: [__name__], regex: probe_(success|duration_seconds)}
+  - it: waits longer than two lost packets take
+    template: templates/links.yaml
+    documentSelector: {path: kind, value: ConfigMap}
+    asserts:
+      - matchRegex: {path: 'data["config.yaml"]', pattern: "timeout: 8s"}
+  - it: admits vmagent alone and reaches only the API servers
+    template: templates/links.yaml
+    documentSelector: {path: kind, value: NetworkPolicy}
+    asserts:
+      - lengthEqual: {path: spec.ingress, count: 1}
+      - equal: {path: 'spec.ingress[0].from[0].podSelector.matchLabels["app.kubernetes.io/name"]', value: vmagent}
+      - equal:
+          path: spec.egress
+          value:
+            - to:
+                - ipBlock: {cidr: 10.89.0.1/32}
+                - ipBlock: {cidr: 10.89.0.2/32}
+                - ipBlock: {cidr: 10.89.0.3/32}
+              ports: [{protocol: TCP, port: 6443}]
+  - it: vmagent may ask it
+    template: templates/networkpolicy.yaml
+    documentSelector: {path: metadata.name, value: agent}
+    asserts:
+      - contains: {path: 'spec.egress[2].ports', content: {protocol: TCP, port: 9115}}
+  - it: has nothing of the host and no token
+    template: templates/links.yaml
+    documentSelector: {path: kind, value: DaemonSet}
+    asserts:
+      - notExists: {path: spec.template.spec.hostNetwork}
+      - notMatchRegexRaw: {pattern: hostPath}
+      - equal: {path: spec.template.spec.automountServiceAccountToken, value: false}
+      - equal: {path: spec.template.spec.securityContext.runAsNonRoot, value: true}
+      - equal:
+          path: spec.template.spec.containers[0].securityContext
+          value: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+  - it: refuses a range, which names no server
+    set: {apiServer.cidrs: [10.89.0.0/24]}
+    template: templates/links.yaml
+    asserts:
+      - failedTemplate: {errorPattern: links needs one address for each API server}

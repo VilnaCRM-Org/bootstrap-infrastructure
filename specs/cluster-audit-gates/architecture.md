@@ -92,7 +92,7 @@ Nobody merges it.
 
 | Pull request | Its files, with its entries in `platform/guardrails/reasons.yaml` and its digest in `platform/versions.yaml` |
 | --- | --- |
-| 1. Kafka | `platform/addons/kafka`, `docs/kafka.md`, the drill `kafka-rollout` |
+| 1. Kafka | `platform/addons/kafka`, `docs/kafka.md`, the drill `kafka-rollout`. Also the exporter that measures the links between the nodes (`platform/addons/observability`, `docs/observability.md`, its share in `scripts/platform_budget.py`), which restarts nothing that stores data |
 | 2. Valkey | `platform/addons/valkey`, `docs/valkey.md`, the drill `valkey-rollout` |
 | 3. PostgreSQL | `platform/addons/databases`, `docs/databases.md`, the drill `rollout` |
 

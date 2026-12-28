@@ -172,7 +172,7 @@ spec:
       rules:
         # Three failures in a row, so that one lost request tells nobody.
         - alert: ProbeFailing
-          expr: max by (probe) (probe_success{namespace="observability"}) == 0
+          expr: max by (probe) (probe_success{namespace="observability",probe!=""}) == 0
           for: 2m
           labels:
             severity: critical

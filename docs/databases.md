@@ -217,7 +217,7 @@ A new limit, a new image or a new version of the operator replaces the pods of a
 standbys, one at a time, then the primary. For the primary the chart sets `primaryUpdateMethod: switchover`:
 a standby that is new already takes over first. The default of the operator restarts the primary where it is.
 
-Measured on 2026-12-28 on a GitHub runner ([run 52388224528](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/runs/52388224528)):
+Measured on 2026-12-28 on a GitHub runner, and nearly the same in a second run ([run 52388224528](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/runs/52388224528), [the second](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/runs/52395782527)):
 three instances on three nodes, one Pooler pod, one row about every 0.1 seconds in a session of its own.
 
 | The primary | All instances are new after | Longest time without a row, `pg-rw` and `pg-pooler` | Failed | Confirmed rows that are lost |
