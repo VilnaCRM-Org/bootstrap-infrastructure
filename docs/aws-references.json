@@ -35,8 +35,8 @@
   {
     "kind": "in use",
     "paths": [
-      "charts/platform-logs/files/archive.yaml",
-      "charts/platform-logs/templates/collector.yaml"
+      "platform/addons/logs/files/archive.yaml",
+      "platform/addons/logs/templates/collector.yaml"
     ],
     "lines": "type: aws_s3$|name: AWS_(ACCESS_KEY_ID|SECRET_ACCESS_KEY)$",
     "reason": "Vector writes the archive of the logs to Cloudflare R2 through its S3 interface, and reads these names."
@@ -100,10 +100,13 @@
       "charts/vilna-platform/licences.yaml",
       "docs/platform-components.md",
       "local/k3d/cluster.yaml",
-      "tests/unit/test_component_languages.py"
+      "tests/unit/test_component_languages.py",
+      "docs/platform-tree.md",
+      "scripts/platform_tree.py",
+      "tests/unit/test_platform_tree_cluster.py"
     ],
-    "lines": "ecr-public\\.aws\\.com|# The public registry of AWS, where Argo CD gets Redis",
-    "reason": "A public mirror of the Redis image of Argo CD. It needs no account."
+    "lines": "ecr-public\\.aws\\.com|The public registry of AWS, where Argo CD gets Redis|\\bAWS_REGISTRY\\b|^ +then AWS\\. The containerd|test_k3d_asks_the_mirrors_before_aws",
+    "reason": "A public mirror of the Redis image of Argo CD, and the two others that a test cluster asks before it. It needs no account."
   },
   {
     "kind": "in use",

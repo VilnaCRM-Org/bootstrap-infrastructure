@@ -15,6 +15,7 @@ on:
       - scripts/_cluster_secrets_keys.py
       - scripts/platform_databases.py
       - scripts/platform_databases_e2e.py
+      - scripts/platform_local_data.py
       - scripts/platform_messaging_e2e.py
       - scripts/platform_secrets_e2e.py
       - scripts/platform_tree.py

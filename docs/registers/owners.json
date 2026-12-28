@@ -65,6 +65,7 @@
     "flags": "platform",
     "holding-page": "platform",
     "kafka": "platform",
+    "logs": "platform",
     "mail-test": "platform",
     "monitoring-crds": "platform",
     "namespaces": "platform",

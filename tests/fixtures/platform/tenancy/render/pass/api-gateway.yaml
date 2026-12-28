@@ -575,6 +575,23 @@ objects:
   - apiVersion: v1
     kind: ConfigMap
     metadata:
+      name: databases-ca
+      namespace: api-gateway-test
+    data:
+      ca.crt: |
+        -----BEGIN CERTIFICATE-----
+        MIIBejCCASCgAwIBAgIUYr/hhwP1kB8icWwg+XCFEtKG9x8wCgYIKoZIzj0EAwIw
+        GzEZMBcGA1UEAxMQdmlsbmFjcm0tdGVzdC1jYTAeFw0yNjEyMjcxNjA5MTdaFw0z
+        NjEyMjQxNjA5MTdaMBsxGTAXBgNVBAMTEHZpbG5hY3JtLXRlc3QtY2EwWTATBgcq
+        hkjOPQIBBggqhkjOPQMBBwNCAARwaiHwUOLDq/uPAPAt5JYUaVsZtGpATFcQ8sSl
+        leJjG9KDutwzW46r1yl14psez33+k9JLMO+sbQ2Eg2m7P/CFo0IwQDAOBgNVHQ8B
+        Af8EBAMCAqQwDwYDVR0TAQH/BAUwAwEB/zAdBgNVHQ4EFgQUBdBtCgMUm7n43Vxh
+        QFDv7/nc1oYwCgYIKoZIzj0EAwIDSAAwRQIgOq4+5TaSTKzoGMaktEcul9tvxg3s
+        onKmuah5d7ojgPcCIQC9VEXXZpN5Yz83Cj4ubL01ZCjvC5najqLEeuyv+5lYXA==
+        -----END CERTIFICATE-----
+  - apiVersion: v1
+    kind: ConfigMap
+    metadata:
       name: kafka-ca
       namespace: api-gateway-test
     data:

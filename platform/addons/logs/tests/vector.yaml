@@ -360,6 +360,51 @@ tests:
               assert_eq!(.source_net, "2001:db8::/32")
               assert!(!contains(encode_json(.), "MARKER"), encode_json(.))
               assert!(!contains(encode_json(.), "db8:1"), encode_json(.))
+  - name: a decision of the gateway keeps its ids and numbers, only in their form
+    inputs:
+      - insert_at: container_lines
+        type: log
+        log_fields:
+          file: /var/log/pods/api-gateway_iam-gateway-1_0a1b/iam-gateway/0.log
+          message: '2026-12-24T10:00:00Z stdout F {"audit_event":"audit.decision","decision_id":"0192F0C1-0000-7000-8000-000000000001","route_id":"MARKER","status":403,"count":"17","path":"/MARKER"}'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              assert_eq!(., {
+                "timestamp": t'2026-12-24T10:00:00Z', "kind": "gateway", "node": "node-test",
+                "namespace": "api-gateway", "pod": "iam-gateway-1", "container": "iam-gateway",
+                "stream": "stdout", "message": "audit.decision", "event": "audit.decision",
+                "decision_id": "0192f0c1-0000-7000-8000-000000000001", "status": 403, "count": 17
+              })
+  - name: a long number of the gateway does not go on
+    inputs:
+      - insert_at: container_lines
+        type: log
+        log_fields:
+          file: /var/log/pods/api-gateway_iam-gateway-1_0a1b/iam-gateway/0.log
+          message: '2026-12-24T10:00:00Z stdout F {"audit_event":"audit.decision","status":4915112345678,"count":203011377}'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              assert_eq!(.event, "audit.decision")
+              assert!(!exists(.status) && !exists(.count))
+  - name: an address in the hexadecimal form of IPv6 is cut
+    inputs:
+      - insert_at: container_lines
+        type: log
+        log_fields:
+          file: /var/log/pods/website_web-1_0a1b/web/0.log
+          message: '2026-12-24T10:00:00Z stdout F client ::ffff:cb00:714d and [::FFFF:cb00:714d]:80 done'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              assert_eq!(.message, "client ::ffff:x and [::ffff:x]:80 done")
   - name: another namespace cannot write a sign-in event
     inputs:
       - insert_at: container_lines
@@ -609,6 +654,19 @@ tests:
             source: |-
               assert!(!contains(encode_json(.), "marker", case_sensitive: false), encode_json(.))
               assert!(contains(string!(.message), "the copy has no table"))
+  - name: "database: the reason why the certificate was not copied stays readable"
+    inputs:
+      - insert_at: container_lines
+        type: log
+        log_fields:
+          file: /var/log/pods/databases_tls-copy-now-x_0a1b/tls-copy/0.log
+          message: '2026-12-26T10:00:00Z stderr F tls-copy: GET /api/v1/namespaces/cert-manager/secrets/pg-server-tls: status 403'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              assert!(contains(string!(.message), "pg-server-tls: status 403"), encode_json(.))
   - name: "database: a line of the operator stays"
     inputs:
       - insert_at: container_lines

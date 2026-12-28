@@ -70,6 +70,7 @@ EXCLUDED = {
     "databases": "the databases of our own backend services",
     "holding-page": "only for our own domains",
     "mail-test": "a mail catcher only for our own test cluster",
+    "logs": "the log store of our own clusters; its collector reads files of the node",
     "release-report": "shows our own release automation what runs",
     "status-page": "only for our own test cluster",
     "valkey": "the cache of our own backend services",

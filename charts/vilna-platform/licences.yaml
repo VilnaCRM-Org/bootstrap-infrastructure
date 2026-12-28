@@ -46,6 +46,9 @@ images:
   ghcr.io/cloudnative-pg/pgbouncer: {licence: ISC, bundle: false, reason: "Databases of our own backend services"}
   ghcr.io/cloudnative-pg/plugin-barman-cloud: {licence: Apache-2.0, bundle: false, reason: "Databases of our own backend services"}
   ghcr.io/cloudnative-pg/plugin-barman-cloud-sidecar: {licence: Apache-2.0 AND GPL-3.0-only, bundle: false, reason: "Databases of our own backend services; it contains Barman"}
+  ghcr.io/vectordotdev/vector: {licence: MPL-2.0, bundle: false, reason: "Log store of our own clusters"}
+  quay.io/victoriametrics/victoria-logs: {licence: Apache-2.0, bundle: false, reason: "Log store of our own clusters"}
+  docker.io/victoriametrics/vmauth: {licence: Apache-2.0, bundle: false, reason: "Log store of our own clusters"}
 # Definitions without an image.
 charts:
   gateway-api: {licence: Apache-2.0, bundle: true}
@@ -79,6 +82,8 @@ languages:
     - docker.io/victoriametrics/vmagent
     - docker.io/victoriametrics/vmalert
     - docker.io/victoriametrics/vmalert-tool
+    - docker.io/victoriametrics/vmauth
+    - quay.io/victoriametrics/victoria-logs
     - ghcr.io/argoproj-labs/rollouts-plugin-trafficrouter-gatewayapi
     - ghcr.io/sigstore/policy-controller/policy-controller
     - ghcr.io/cloudnative-pg/cloudnative-pg
@@ -89,6 +94,7 @@ languages:
     - registry.k8s.io/kube-state-metrics/kube-state-metrics
   Rust:
     - ghcr.io/static-web-server/static-web-server
+    - ghcr.io/vectordotdev/vector
   C:
     - ghcr.io/cloudnative-pg/pgbouncer
     - ghcr.io/cloudnative-pg/postgresql

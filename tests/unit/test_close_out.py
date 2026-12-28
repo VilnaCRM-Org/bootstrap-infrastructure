@@ -296,7 +296,7 @@ def test_an_open_entry_and_an_unused_one_are_findings(tmp_path: Path) -> None:
 
 OWN_IDENTITY = (
     "iam-control and iam-gateway",
-    "read-iam-valkey, iam_runtime",
+    "read-iam-valkey, iam_runtime and iam-owner",
     "iam.events.v1, iam.policy.state.v1 and iam-database-ca",
     "the users iam-*",
 )

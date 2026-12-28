@@ -1,6 +1,5 @@
-# Project of the add-on Application `logs` for the day it is turned on
-# (docs/edge-and-logs.md). It moves to platform/projects then. No cluster-scoped kind, no
-# role and no plain Secret.
+# Project of the add-on Application `logs` (docs/edge-and-logs.md). No cluster-scoped kind,
+# no role and no plain Secret.
 apiVersion: argoproj.io/v1alpha1
 kind: AppProject
 metadata:
