@@ -2,7 +2,7 @@
 
 What the platform has ready for `user-service`, `notification-service`, `api-gateway` and `core-service`, what each of
 them still needs and from whom, and the order in which they are switched on in the test cluster. Everything here is
-**switched off**, except for the stores (databases, Kafka and Valkey) in test and prod, user-service in test, and there for user-service its controller of Argo Rollouts, its metrics, its entry on the status page, the mail catcher and the release report. In prod Sealed Secrets, cert-manager and the controller and metrics of user-service are on, but the service is not. For user-service it also lists [what prod needs](#user-service-to-prod); for the other three prod comes later.
+**switched off**, except for the stores (databases, Kafka and Valkey) in test and prod, user-service in test, and there for user-service its controller of Argo Rollouts, its metrics, its entry on the status page, the mail catcher and the release report. For the gateway its controller, its [rights](#rights-at-the-kubernetes-api), the Roles for its secrets, its two database logins and the log store are on in test, but the service is not. In prod Sealed Secrets, cert-manager and the controller and metrics of user-service are on, but the service is not. For user-service it also lists [what prod needs](#user-service-to-prod); for the other three prod comes later.
 
 - **Owner** is `@Kravalg`. **Claude** prepares pull requests and checks from outside; the owner merges.
 - The needs were read on 2026-12-25 from `main` of user-service (`5c71305`, `docs/platform.md`), api-gateway-service
@@ -43,7 +43,7 @@ with the public keys of the tokens. Its namespace has a route, and Traefik v3.8.
 routes. The owner accepted that only while no Secret is there ([ADR-52](edge.md#access-of-traefik)). Taking this right from
 Traefik does not work: without it, it loads no route at all.
 
-**The owner chose option 1 on 2026-12-26.** Its platform side is ready and off. Options 2 and 3 are not built.
+**The owner chose option 1 on 2026-12-26.** Its platform side is on in test, without a sealed value yet, and off in prod. Options 2 and 3 are not built.
 
 | Option | How | Risk and cost |
 | --- | --- | --- |
@@ -114,7 +114,7 @@ State: **ready** = in this repository, off; **ready, off** = the same, and it ne
 | Need | Who delivers it | State |
 | --- | --- | --- |
 | Tenant, namespaces, quota, network policies | Platform | ready |
-| Own Argo Rollouts controller | Platform | user-service: on in test and prod. The others: ready, `argo-rollouts-<service>` |
+| Own Argo Rollouts controller | Platform | user-service: on in test and prod. api-gateway: on in test. The others: ready, `argo-rollouts-<service>` |
 | Chart in `deploy/chart`, signed image and chart | The service | api-gateway-service and core-service have a complete chart. So has user-service in its open pull request. **Templates named `.yaml.txt` do render:** Helm renders every file in `templates/` except `NOTES.txt` and those that begin with `_` (tried with the pinned v3.22.1 and with v4.3.2). So the name keeps nothing off; only a value does. No chart of the four is public in the registry on 2026-12-27 |
 | Publishing switched on: `USER_SERVICE_PUBLISH_ENABLED`, `NOTIFICATION_SERVICE_PUBLISH_ENABLED`, `CORE_SERVICE_PUBLISH_ENABLED`, `API_GATEWAY_PUBLISH_ENABLED`, the environment `publish` with its signing key | Owner | open |
 | Values sealed for the cluster, with `kubeseal`. The checks of user-service and core-service stop the publishing while a placeholder is left | Owner, after Sealed Secrets runs | open |
