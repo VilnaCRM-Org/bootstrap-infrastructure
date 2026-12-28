@@ -92,7 +92,9 @@ A backend may read the client address when all of these hold (owner, 2026-12-26;
 - it reads only `CF-Connecting-IP`, never `X-Real-IP` or `X-Forwarded-For`;
 - the edge runs in tunnel mode, where its NetworkPolicy admits only the connector;
 - the NetworkPolicy of the backend admits only the Traefik pods;
-- a request without the header has no client address. It never falls back to another header;
+- a request without the header has no client address. It never falls back to another header, and it still counts against a
+  limit that all such requests share: `Connection: CF-Connecting-IP` makes Traefik drop the header, so a client may be able to
+  hide its address;
 - the proof in its environment has passed ([Prove the client address](#prove-the-client-address-of-the-gateway)).
 
 Traefik v3.8.3 has no built-in way to copy one header into another. So the edge does not write the header: it keeps
@@ -108,6 +110,7 @@ What a backend gets:
 | Aliases such as `X_Real_IP` | Dropped (`aliasHeadersStrategy: delete`). |
 | `Forwarded` | Dropped by the entry point middleware `drop-forwarded`, for every route. |
 | `CF-Connecting-IP` through the tunnel | Passed on. Cloudflare sets it; that it replaces a client-sent value through the real tunnel is still to be proven. |
+| `True-Client-IP` | Passed on as the client sent it. No backend may read it. |
 | `CF-Connecting-IP` from a load pod | Dropped where the listener `api` exists. Aliases such as `CF_Connecting_IP` are dropped at every entry point. |
 
 The trust rests on the edge NetworkPolicy: in tunnel mode
