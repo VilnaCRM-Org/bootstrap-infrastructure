@@ -16,6 +16,10 @@ spec:
     - server: https://kubernetes.default.svc
       namespace: release-report
     - server: https://kubernetes.default.svc
+      namespace: api-gateway
+    - server: https://kubernetes.default.svc
+      namespace: api-gateway-test
+    - server: https://kubernetes.default.svc
       namespace: user-service
     - server: https://kubernetes.default.svc
       namespace: user-service-test

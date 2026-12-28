@@ -4,10 +4,15 @@
 enabled: false
 # test or prod: a part of the report and of the names of the Applications.
 environment: ""
-# Services to report on, each with its own Role in its namespace. Each one must also be in
+# Services to report on, by the name of the repository, which is also the name of the image
+# and of the report. Each has its own Role in its namespace. Each one must also be in
 # ADDON_EXTRA_NAMESPACES, the project, platform/rbac/release-report.yaml and
 # argo-cd.releaseReport.applications of the add-on argocd.
 services: []
+# The tenant of a service whose repository has another name. It names the namespace and the
+# Application (REPOSITORIES in scripts/release_pr.py; a unit test compares them).
+tenants:
+  api-gateway-service: api-gateway
 # The public host that carries the reports, and the listener of the Gateway `edge` for it.
 host: ""
 gateway:

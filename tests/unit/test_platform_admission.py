@@ -667,13 +667,16 @@ def test_sealed_secrets_is_bound_where_its_rbac_puts_it() -> None:
         and item["name"]
         not in ("argo-rollouts-workloads", "edge-traefik", "gateway-endpointslices")
     }
-    backends = {f"{name}{end}" for name in pt.SEALED_SERVICES for end in ("", "-test")}
+    ends = ("", "-test")
+    backends = {f"{name}{end}" for name in pt.SEALED_SERVICES for end in ends}
     measured = {*backends, "api-gateway", "api-gateway-test"}
     assert {name: set(item) for name, item in bindings.items()} == {
         "sealed-secrets/sealed-secrets-controller": backends,
         "observability/victoria-metrics-operator": measured,
         "observability/vmagent": measured,
-        "release-report/release-report": {"user-service", "user-service-test"},
+        "release-report/release-report": {
+            f"{name}{end}" for name in ("api-gateway", "user-service") for end in ends
+        },
     }
     # Traefik reads the Secrets of the route namespaces, so none is unsealed there, and
     # it may be bound nowhere else.
