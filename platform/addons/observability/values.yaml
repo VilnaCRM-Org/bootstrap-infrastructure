@@ -214,9 +214,9 @@ probes:
       memory: 64Mi
 
 # The grow rule on live numbers (S38.11, docs/runbooks/grow-rule.md): what all pods request
-# against the nodes that are left when one is lost, and how long a disk takes to flush. It
-# needs a ClusterRole that lists the pods of every namespace, which the project of this
-# add-on refuses today: an owner decision.
+# against the nodes that are left when one is lost. It needs a ClusterRole that lists the
+# pods of every namespace, which the project of this add-on refuses today: an owner
+# decision. The time that a disk takes to flush is measured without it.
 capacity:
   enabled: false
   memoryShare: 0.6
