@@ -1,0 +1,12 @@
+# Configuration of vmauth for iam-control. `%{...}` is read from the environment of the
+# pod. The filter is {namespace="<namespace>",container="iam-gateway"}; every line of the
+# store has both as labels of its stream, and only the collector writes them.
+users:
+  - username: iam-control
+    password: "%{PROXY_PASSWORD}"
+    url_map:
+      - src_paths: [/select/logsql/query]
+        url_prefix: http://victoria-logs:9428/?extra_stream_filters=%7Bnamespace%3D%22${NAMESPACE}%22%2Ccontainer%3D%22iam-gateway%22%7D
+      # iam-control is ready only while the store answers here.
+      - src_paths: [/health]
+        url_prefix: http://victoria-logs:9428

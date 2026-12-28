@@ -1,6 +1,7 @@
 suite: logs
 values: [../values.yaml, ../values-prod.yaml]
-set: {enabled: true}
+# Without the proxy unless a test turns it on, also after the owner has turned it on in prod.
+set: {enabled: true, proxy.enabled: false, proxy.encryptedPassword: ""}
 release: {name: logs, namespace: logs}
 tests:
   - it: renders nothing with the values of the chart
@@ -45,12 +46,40 @@ tests:
       - equal: {path: "spec.template.spec.containers[0].volumeMounts[1]", value: {name: pods, mountPath: /var/log/pods, readOnly: true}}
       - equal: {path: "spec.template.spec.containers[0].volumeMounts[2]", value: {name: audit, mountPath: /var/log/kubernetes/audit, readOnly: true}}
       - lengthEqual: {path: "spec.template.spec.containers[0].env", count: 1}
+  # The namespace is privileged for the collector, so Pod Security stops none of these.
+  - it: only the collector has directories of the node, and nothing has more rights over it
+    templates: [templates/collector.yaml, templates/store.yaml, templates/gateway-proxy.yaml, templates/edge-blocks.yaml]
+    set: &all {proxy.enabled: true, proxy.encryptedPassword: AgD, blocks: {enabled: true, zoneId: 0123456789abcdef0123456789abcdef, encryptedToken: AgE}}
+    asserts:
+      - notExists: {path: $..privileged}
+      - notExists: {path: $..add}
+      - notExists: {path: $..hostPort}
+      - notExists: {path: $..hostNetwork}
+      - notExists: {path: $..hostPID}
+      - notExists: {path: $..hostIPC}
+      - notExists: {path: $..hostPath}
+        template: templates/store.yaml
+      - notExists: {path: $..hostPath}
+        template: templates/gateway-proxy.yaml
+      - notExists: {path: $..hostPath}
+        template: templates/edge-blocks.yaml
+  - it: every other pod runs without root and without a right
+    templates: [templates/store.yaml, templates/gateway-proxy.yaml, templates/edge-blocks.yaml]
+    documentSelector: {path: spec.template.spec.containers, matchMany: true, skipEmptyTemplates: true}
+    set: *all
+    asserts:
+      - equal: {path: spec.template.spec.securityContext.runAsNonRoot, value: true}
+      - lengthEqual: {path: spec.template.spec.containers, count: 1}
+      - notExists: {path: spec.template.spec.initContainers}
+      - equal:
+          path: "spec.template.spec.containers[0].securityContext"
+          value: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
   - it: without the archive nothing leaves the cluster
     template: templates/networkpolicy.yaml
     documentSelector: {path: metadata.name, value: vector}
     asserts:
       - lengthEqual: {path: spec.egress, count: 2}
-      - notMatchRegexRaw: {pattern: ipBlock}
+      - notExists: {path: $..ipBlock}
   - it: the archive needs the address of the account
     template: templates/store.yaml
     set: {archive.enabled: true}
@@ -94,15 +123,105 @@ tests:
       - contains: {path: "spec.template.spec.containers[0].args", content: "-pprofAuthKey=file:///proc/sys/kernel/random/uuid"}
   - it: without its switch no policy names the gateway
     template: templates/networkpolicy.yaml
+    documentSelector: {path: metadata.name, value: victoria-logs}
+    asserts:
+      - equal:
+          path: spec.ingress
+          value:
+            - from:
+                - podSelector: {matchLabels: {app.kubernetes.io/name: vector, app.kubernetes.io/instance: logs}}
+                - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: observability}}
+                  podSelector: {matchLabels: {app.kubernetes.io/name: vmagent, app.kubernetes.io/instance: metrics, managed-by: vm-operator}}
+              ports: [{protocol: TCP, port: 9428}]
+  # The owner wants a proxy with a login in prod (docs/edge-and-logs.md). Do not remove this.
+  - it: in prod no pod of the gateway reaches the store itself, also with the proxy
+    template: templates/networkpolicy.yaml
+    documentSelector: {path: metadata.name, value: victoria-logs}
+    set: &proxy {proxy: {enabled: true, encryptedPassword: AgD}}
+    asserts:
+      - equal:
+          path: spec.ingress
+          value:
+            - from:
+                - podSelector: {matchLabels: {app.kubernetes.io/name: vector, app.kubernetes.io/instance: logs}}
+                - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: observability}}
+                  podSelector: {matchLabels: {app.kubernetes.io/name: vmagent, app.kubernetes.io/instance: metrics, managed-by: vm-operator}}
+                - podSelector: {matchLabels: {app.kubernetes.io/name: victoria-logs-gateway, app.kubernetes.io/instance: logs}}
+              ports: [{protocol: TCP, port: 9428}]
+  - it: with the proxy only the three policies of the add-on select its pods
+    template: templates/networkpolicy.yaml
+    set: *proxy
     asserts:
       - hasDocuments: {count: 3}
-      - notMatchRegexRaw: {pattern: gateway}
-  # The owner wants a proxy with a login in prod (docs/edge-and-logs.md). Do not remove this.
-  - it: in prod the gateway has no way to the store
-    template: templates/networkpolicy.yaml
-    values: [../values-prod.yaml]
+  - it: the way without a login cannot be on next to the proxy
+    template: templates/store.yaml
+    set: {gateway: {enabled: true}, proxy: {enabled: true}}
     asserts:
-      - notMatchRegexRaw: {pattern: gateway}
+      - failedTemplate: {errorPattern: "must stay off next to the proxy"}
+  - it: test opens the store for iam-control only and has no proxy
+    values: [../values.yaml, ../values-test.yaml]
+    templates: [templates/networkpolicy.yaml, templates/gateway-proxy.yaml]
+    asserts:
+      - hasDocuments: {count: 4}
+        template: templates/networkpolicy.yaml
+      - hasDocuments: {count: 0}
+        template: templates/gateway-proxy.yaml
+  - it: without its switch there is no proxy
+    template: templates/gateway-proxy.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: the proxy needs its sealed password
+    template: templates/gateway-proxy.yaml
+    set: {proxy: {enabled: true}}
+    asserts:
+      - failedTemplate: {errorPattern: "proxy.encryptedPassword is required"}
+  - it: the proxy shows the lines of a gateway only
+    template: templates/store.yaml
+    set: {proxy: {enabled: true, namespace: 'crm"}'}}
+    asserts:
+      - failedTemplate: {errorPattern: "proxy.namespace must be"}
+  - it: the proxy takes one login, two addresses and only the lines of iam-gateway
+    template: templates/gateway-proxy.yaml
+    documentSelector: {path: kind, value: ConfigMap}
+    set: *proxy
+    asserts:
+      - matchRegex:
+          path: 'data["auth.yaml"]'
+          pattern: 'http://victoria-logs:9428/\?extra_stream_filters=%7Bnamespace%3D%22api-gateway%22%2Ccontainer%3D%22iam-gateway%22%7D\n'
+      - notMatchRegex: {path: 'data["auth.yaml"]', pattern: "AgD|NAMESPACE"}
+  - it: the proxy runs without root, a capability or a token, and gets its password from the Secret
+    template: templates/gateway-proxy.yaml
+    documentSelector: {path: kind, value: Deployment}
+    set: *proxy
+    asserts:
+      - equal: {path: spec.template.spec.automountServiceAccountToken, value: false}
+      - equal: {path: spec.template.spec.securityContext.runAsNonRoot, value: true}
+      - equal:
+          path: "spec.template.spec.containers[0].securityContext"
+          value: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+      - equal:
+          path: "spec.template.spec.containers[0].env"
+          value: [{name: PROXY_PASSWORD, valueFrom: {secretKeyRef: {name: victoria-logs-gateway-login, key: password}}}]
+  - it: only iam-control reaches the proxy, and the proxy only the store
+    template: templates/gateway-proxy.yaml
+    documentSelector: {path: kind, value: NetworkPolicy}
+    set: *proxy
+    asserts:
+      - equal:
+          path: spec.ingress
+          value:
+            - from:
+                - namespaceSelector:
+                    matchLabels: {kubernetes.io/metadata.name: api-gateway}
+                  podSelector:
+                    matchLabels: {app.kubernetes.io/name: iam-control}
+              ports: [{protocol: TCP, port: 9428}]
+      - lengthEqual: {path: spec.egress, count: 2}
+      - equal:
+          path: "spec.egress[1]"
+          value:
+            to: [{podSelector: {matchLabels: {app.kubernetes.io/name: victoria-logs, app.kubernetes.io/instance: logs}}}]
+            ports: [{protocol: TCP, port: 9428}]
   - it: with its switch only iam-control in test reaches the store
     template: templates/networkpolicy.yaml
     documentSelector: {path: metadata.name, value: victoria-logs-gateway}
