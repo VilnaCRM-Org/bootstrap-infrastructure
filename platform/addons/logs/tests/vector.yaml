@@ -3,7 +3,7 @@
 tests:
   - name: an access line keeps host, status, trace id and country, and nothing else
     inputs:
-      - insert_at: container_lines
+      - insert_at: container_parts
         type: log
         log_fields:
           file: /var/log/pods/edge_traefik-7d9_0a1b/traefik/0.log
@@ -23,7 +23,7 @@ tests:
               })
   - name: a program line keeps its trace id and loses credentials and addresses
     inputs:
-      - insert_at: container_lines
+      - insert_at: container_parts
         type: log
         log_fields:
           file: /var/log/pods/crm-test_crm-1_0a1b/crm/0.log
@@ -46,7 +46,7 @@ tests:
               true
   - name: plain text loses credentials and addresses too
     inputs:
-      - insert_at: container_lines
+      - insert_at: container_parts
         type: log
         log_fields:
           file: /var/log/pods/website_web-1_0a1b/web/3.log
@@ -66,7 +66,7 @@ tests:
               true
   - name: "cut: quoted keys of Python and Node"
     inputs:
-      - insert_at: container_lines
+      - insert_at: container_parts
         type: log
         log_fields:
           file: /var/log/pods/website_web-1_0a1b/web/3.log
@@ -79,7 +79,7 @@ tests:
               assert!(!contains(string!(.message), "marker", case_sensitive: false), string!(.message))
   - name: "cut: a cookie header"
     inputs:
-      - insert_at: container_lines
+      - insert_at: container_parts
         type: log
         log_fields:
           file: /var/log/pods/website_web-1_0a1b/web/3.log
@@ -87,7 +87,7 @@ tests:
     outputs: *cut
   - name: "cut: header lists in JSON"
     inputs:
-      - insert_at: container_lines
+      - insert_at: container_parts
         type: log
         log_fields:
           file: /var/log/pods/website_web-1_0a1b/web/3.log
@@ -95,7 +95,7 @@ tests:
     outputs: *cut
   - name: "cut: a token scheme"
     inputs:
-      - insert_at: container_lines
+      - insert_at: container_parts
         type: log
         log_fields:
           file: /var/log/pods/website_web-1_0a1b/web/3.log
@@ -103,7 +103,7 @@ tests:
     outputs: *cut
   - name: "cut: a quoted token scheme"
     inputs:
-      - insert_at: container_lines
+      - insert_at: container_parts
         type: log
         log_fields:
           file: /var/log/pods/website_web-1_0a1b/web/3.log
@@ -111,7 +111,7 @@ tests:
     outputs: *cut
   - name: "cut: a PHP array"
     inputs:
-      - insert_at: container_lines
+      - insert_at: container_parts
         type: log
         log_fields:
           file: /var/log/pods/website_web-1_0a1b/web/3.log
@@ -119,7 +119,7 @@ tests:
     outputs: *cut
   - name: "cut: an escaped database address"
     inputs:
-      - insert_at: container_lines
+      - insert_at: container_parts
         type: log
         log_fields:
           file: /var/log/pods/website_web-1_0a1b/web/3.log
@@ -127,7 +127,7 @@ tests:
     outputs: *cut
   - name: "cut: a mail address in a URL"
     inputs:
-      - insert_at: container_lines
+      - insert_at: container_parts
         type: log
         log_fields:
           file: /var/log/pods/website_web-1_0a1b/web/3.log
@@ -135,7 +135,7 @@ tests:
     outputs: *cut
   - name: "cut: a value with a space"
     inputs:
-      - insert_at: container_lines
+      - insert_at: container_parts
         type: log
         log_fields:
           file: /var/log/pods/website_web-1_0a1b/web/3.log
@@ -143,7 +143,7 @@ tests:
     outputs: *cut
   - name: "cut: an option of a command"
     inputs:
-      - insert_at: container_lines
+      - insert_at: container_parts
         type: log
         log_fields:
           file: /var/log/pods/website_web-1_0a1b/web/3.log
@@ -151,7 +151,7 @@ tests:
     outputs: *cut
   - name: "cut: keys with a known prefix"
     inputs:
-      - insert_at: container_lines
+      - insert_at: container_parts
         type: log
         log_fields:
           file: /var/log/pods/website_web-1_0a1b/web/3.log
@@ -159,7 +159,7 @@ tests:
     outputs: *cut
   - name: "cut: an object as value"
     inputs:
-      - insert_at: container_lines
+      - insert_at: container_parts
         type: log
         log_fields:
           file: /var/log/pods/website_web-1_0a1b/web/3.log
@@ -167,7 +167,7 @@ tests:
     outputs: *cut
   - name: "cut: session ids"
     inputs:
-      - insert_at: container_lines
+      - insert_at: container_parts
         type: log
         log_fields:
           file: /var/log/pods/website_web-1_0a1b/web/3.log
@@ -175,7 +175,7 @@ tests:
     outputs: *cut
   - name: "cut: mail settings of Node"
     inputs:
-      - insert_at: container_lines
+      - insert_at: container_parts
         type: log
         log_fields:
           file: /var/log/pods/website_web-1_0a1b/web/3.log
@@ -183,7 +183,7 @@ tests:
     outputs: *cut
   - name: "cut: mail settings without quotes"
     inputs:
-      - insert_at: container_lines
+      - insert_at: container_parts
         type: log
         log_fields:
           file: /var/log/pods/website_web-1_0a1b/web/3.log
@@ -191,7 +191,7 @@ tests:
     outputs: *cut
   - name: "cut: named keys"
     inputs:
-      - insert_at: container_lines
+      - insert_at: container_parts
         type: log
         log_fields:
           file: /var/log/pods/website_web-1_0a1b/web/3.log
@@ -199,7 +199,7 @@ tests:
     outputs: *cut
   - name: an ordinary line stays as it is
     inputs:
-      - insert_at: container_lines
+      - insert_at: container_parts
         type: log
         log_fields:
           file: /var/log/pods/website_web-1_0a1b/web/3.log
@@ -213,7 +213,7 @@ tests:
               assert!(!exists(.level))
   - name: an access line drops texts of a client that do not look right
     inputs:
-      - insert_at: container_lines
+      - insert_at: container_parts
         type: log
         log_fields:
           file: /var/log/pods/edge_traefik-7d9_0a1b/traefik/0.log
@@ -228,7 +228,7 @@ tests:
               assert!(!exists(.host) && !exists(.method) && !exists(.trace_id) && !exists(.country))
   - name: a program in another namespace cannot pass for an access line
     inputs:
-      - insert_at: container_lines
+      - insert_at: container_parts
         type: log
         log_fields:
           file: /var/log/pods/crm_traefik-1_0a1b/traefik/0.log
@@ -293,7 +293,7 @@ tests:
     no_outputs_from: [audit_lines]
   - name: a blocked request keeps rule and country, with the time of Cloudflare
     inputs:
-      - insert_at: container_lines
+      - insert_at: container_parts
         type: log
         log_fields:
           file: /var/log/pods/logs_edge-blocks-7d9_0a1b/edge-blocks/0.log
@@ -313,7 +313,7 @@ tests:
               })
   - name: another pod cannot write a block line
     inputs:
-      - insert_at: container_lines
+      - insert_at: container_parts
         type: log
         log_fields:
           file: /var/log/pods/website_edge-blocks-7d9_0a1b/edge-blocks/0.log
@@ -325,7 +325,7 @@ tests:
             source: assert_eq!(.kind, "app")
   - name: a sign-in event keeps the fields of the contract only, each in its form
     inputs:
-      - insert_at: container_lines
+      - insert_at: container_parts
         type: log
         log_fields:
           file: /var/log/pods/user-service-test_u-1_0a1b/php/0.log
@@ -345,7 +345,7 @@ tests:
               })
   - name: a gateway decision loses every value in another form
     inputs:
-      - insert_at: container_lines
+      - insert_at: container_parts
         type: log
         log_fields:
           file: /var/log/pods/api-gateway_g-1_0a1b/gateway/0.log
@@ -362,7 +362,7 @@ tests:
               assert!(!contains(encode_json(.), "db8:1"), encode_json(.))
   - name: a decision of the gateway keeps its ids and numbers, only in their form
     inputs:
-      - insert_at: container_lines
+      - insert_at: container_parts
         type: log
         log_fields:
           file: /var/log/pods/api-gateway_iam-gateway-1_0a1b/iam-gateway/0.log
@@ -380,7 +380,7 @@ tests:
               })
   - name: a long number of the gateway does not go on
     inputs:
-      - insert_at: container_lines
+      - insert_at: container_parts
         type: log
         log_fields:
           file: /var/log/pods/api-gateway_iam-gateway-1_0a1b/iam-gateway/0.log
@@ -394,7 +394,7 @@ tests:
               assert!(!exists(.status) && !exists(.count))
   - name: an address in the hexadecimal form of IPv6 is cut
     inputs:
-      - insert_at: container_lines
+      - insert_at: container_parts
         type: log
         log_fields:
           file: /var/log/pods/website_web-1_0a1b/web/0.log
@@ -407,7 +407,7 @@ tests:
               assert_eq!(.message, "client ::ffff:x and [::ffff:x]:80 done")
   - name: another namespace cannot write a sign-in event
     inputs:
-      - insert_at: container_lines
+      - insert_at: container_parts
         type: log
         log_fields:
           file: /var/log/pods/website_web-1_0a1b/web/0.log
@@ -419,7 +419,7 @@ tests:
             source: assert_eq!(.kind, "app")
   - name: "cut: the password of a role in SQL"
     inputs:
-      - insert_at: container_lines
+      - insert_at: container_parts
         type: log
         log_fields:
           file: /var/log/pods/databases_pg-1_0a1b/postgres/0.log
@@ -437,7 +437,7 @@ tests:
             source: assert_eq!(.kind, "auth")
   - name: "cut: other forms of a password in SQL"
     inputs:
-      - insert_at: container_lines
+      - insert_at: container_parts
         type: log
         log_fields:
           file: /var/log/pods/databases_pg-1_0a1b/postgres/0.log
@@ -445,7 +445,7 @@ tests:
     outputs: *cut
   - name: "cut: an escape string of a password in SQL"
     inputs:
-      - insert_at: container_lines
+      - insert_at: container_parts
         type: log
         log_fields:
           file: /var/log/pods/databases_pg-1_0a1b/postgres/0.log
@@ -453,7 +453,7 @@ tests:
     outputs: *cut
   - name: a value of another type does not get into the archive
     inputs:
-      - insert_at: container_lines
+      - insert_at: container_parts
         type: log
         log_fields:
           file: /var/log/pods/logs_edge-blocks-7d9_0a1b/edge-blocks/0.log
@@ -467,7 +467,7 @@ tests:
               assert!(!contains(encode_json(.), "MARKER"), encode_json(.))
   - name: another type in an access line does not get into the archive
     inputs:
-      - insert_at: container_lines
+      - insert_at: container_parts
         type: log
         log_fields:
           file: /var/log/pods/edge_traefik-7d9_0a1b/traefik/0.log
@@ -481,7 +481,7 @@ tests:
               assert!(!contains(encode_json(.), "MARKER"), encode_json(.))
   - name: an IPv4 address in its IPv6 form keeps its network
     inputs:
-      - insert_at: container_lines
+      - insert_at: container_parts
         type: log
         log_fields:
           file: /var/log/pods/user-service_u-1_0a1b/php/0.log
@@ -507,7 +507,7 @@ tests:
             source: assert_eq!(.path, "/api/v1/namespaces/crm/services/crm:80/%...")
   - name: "cut: a password on the next line of a statement in JSON"
     inputs:
-      - insert_at: container_lines
+      - insert_at: container_parts
         type: log
         log_fields:
           file: /var/log/pods/databases_pg-1_0a1b/postgres/0.log
@@ -515,7 +515,7 @@ tests:
     outputs: *cut
   - name: a number that is missing stays missing
     inputs:
-      - insert_at: container_lines
+      - insert_at: container_parts
         type: log
         log_fields:
           file: /var/log/pods/logs_edge-blocks-7d9_0a1b/edge-blocks/0.log
@@ -529,7 +529,7 @@ tests:
               assert!(!exists(.status) && !exists(.requests), encode_json(.))
   - name: a line with an empty audit event stays a line of the program
     inputs:
-      - insert_at: container_lines
+      - insert_at: container_parts
         type: log
         log_fields:
           file: /var/log/pods/api-gateway_iam-gateway-1_0a1b/gateway/0.log
@@ -543,7 +543,7 @@ tests:
               assert!(contains(string!(.message), "started"))
   - name: "database: the detail of an error goes"
     inputs:
-      - insert_at: container_lines
+      - insert_at: container_parts
         type: log
         log_fields:
           file: /var/log/pods/databases_pg-1_0a1b/postgres/0.log
@@ -558,7 +558,7 @@ tests:
               assert_eq!([.sql_state, .user, .database, .level], ["23505", "users", "users", "error"])
   - name: "database: a slow statement keeps only its time"
     inputs:
-      - insert_at: container_lines
+      - insert_at: container_parts
         type: log
         log_fields:
           file: /var/log/pods/databases_pg-1_0a1b/postgres/0.log
@@ -572,7 +572,7 @@ tests:
               assert_eq!([.message, .duration_ms, .command], ["postgres duration", 612.5, "INSERT"])
   - name: "database: a role change keeps no password"
     inputs:
-      - insert_at: container_lines
+      - insert_at: container_parts
         type: log
         log_fields:
           file: /var/log/pods/databases_pg-1_0a1b/postgres/0.log
@@ -586,7 +586,7 @@ tests:
               assert_eq!([.message, .command], ["postgres statement", "ALTER ROLE"])
   - name: "database: a value in quotes before any colon goes"
     inputs:
-      - insert_at: container_lines
+      - insert_at: container_parts
         type: log
         log_fields:
           file: /var/log/pods/databases_pg-1_0a1b/postgres/0.log
@@ -600,7 +600,7 @@ tests:
               assert_eq!(.message, "postgres value [cut] is out of range for type integer")
   - name: "database: a part of a line that is too long goes"
     inputs:
-      - insert_at: container_lines
+      - insert_at: container_parts
         type: log
         log_fields:
           file: /var/log/pods/databases_pg-1_0a1b/postgres/0.log
@@ -614,7 +614,7 @@ tests:
               assert_eq!(.message, "postgres ")
   - name: "database: a quote inside a value does not let it through"
     inputs:
-      - insert_at: container_lines
+      - insert_at: container_parts
         type: log
         log_fields:
           file: /var/log/pods/databases_pg-1_0a1b/postgres/0.log
@@ -628,7 +628,7 @@ tests:
               assert_eq!(.message, "postgres invalid value [cut]")
   - name: "database: a quote without its end takes the rest"
     inputs:
-      - insert_at: container_lines
+      - insert_at: container_parts
         type: log
         log_fields:
           file: /var/log/pods/databases_pg-1_0a1b/postgres/0.log
@@ -642,7 +642,7 @@ tests:
               assert_eq!(.message, "postgres unterminated string at [cut]")
   - name: "database: the verdict of the restore drill stays readable"
     inputs:
-      - insert_at: container_lines
+      - insert_at: container_parts
         type: log
         log_fields:
           file: /var/log/pods/databases_restore-drill-1_0a1b/verdict/0.log
@@ -656,7 +656,7 @@ tests:
               assert!(contains(string!(.message), "the copy has no table"))
   - name: "database: a container copy is no exception, the backup copy has its own namespace"
     inputs:
-      - insert_at: container_lines
+      - insert_at: container_parts
         type: log
         log_fields:
           file: /var/log/pods/databases_copy-1_0a1b/copy/0.log
@@ -669,7 +669,7 @@ tests:
               assert!(!contains(encode_json(.), "marker", case_sensitive: false), encode_json(.))
   - name: "database: the reason why the certificate was not copied stays readable"
     inputs:
-      - insert_at: container_lines
+      - insert_at: container_parts
         type: log
         log_fields:
           file: /var/log/pods/databases_tls-copy-now-x_0a1b/tls-copy/0.log
@@ -682,7 +682,7 @@ tests:
               assert!(contains(string!(.message), "pg-server-tls: status 403"), encode_json(.))
   - name: "database: a line of the operator stays"
     inputs:
-      - insert_at: container_lines
+      - insert_at: container_parts
         type: log
         log_fields:
           file: /var/log/pods/databases_pg-1_0a1b/postgres/0.log

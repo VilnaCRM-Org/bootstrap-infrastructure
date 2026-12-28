@@ -169,7 +169,7 @@ VECTOR_IMAGE = ghcr.io/vectordotdev/vector:0.63.0-distroless-static@sha256:44d58
 PLATFORM_LOGS = platform/addons/logs
 FLAG_EVENTS = charts/flag-events
 
-.PHONY: test-platform-logs test-platform-logs-start test-platform-metrics-view test-flag-events
+.PHONY: test-platform-logs test-platform-logs-start test-platform-logs-split test-platform-logs-reader test-platform-metrics-view test-flag-events
 .PHONY: test-platform-tree test-platform-tenancy test-platform-cluster
 test-platform-tree: ## Check the platform tree offline (PT001-PT014, PT017), size the database connections and run its unit tests at 100% coverage.
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_tree.py check
@@ -182,7 +182,7 @@ test-platform-tree: ## Check the platform tree offline (PT001-PT014, PT017), siz
 
 test-platform-logs: ## Run the pipeline and the alerts of the add-on logs in Vector and vmalert-tool, without a network.
 	docker run --rm --network none -e VECTOR_NODE_NAME=node-test -v "$(CURDIR)/$(PLATFORM_LOGS):/logs:ro" \
-		$(VECTOR_IMAGE) test /logs/files/collect.yaml /logs/files/archive.yaml /logs/tests/vector.yaml
+		$(VECTOR_IMAGE) test /logs/files/collect.yaml /logs/files/archive.yaml /logs/tests/vector.yaml /logs/tests/masking.yaml
 	docker run --rm --network none -v "$(CURDIR)/$(PLATFORM_LOGS):/logs:ro" \
 		-v "$(CURDIR)/tests/fixtures/platform/logs/token:/etc/cloudflare:ro" \
 		$(VECTOR_IMAGE) test /logs/files/blocks.yaml /logs/tests/blocks.yaml
@@ -195,6 +195,12 @@ test-platform-logs-start: ## Start the add-on logs on three made-up nodes full o
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./tests/docker/logs/first_start.py \
 		--helm $(PLATFORM_TENANCY_TOOLS)/bin/helm --rendered $(OBSERVABILITY_RULES)/logs-first-start.json
 	python3 ./tests/docker/logs/first_start.py --rendered $(OBSERVABILITY_RULES)/logs-first-start.json
+
+test-platform-logs-split: ## Give the collector of the add-on logs lines in pieces, too long and without an end: a marker comes out, never a part of the text.
+	python3 ./tests/docker/logs/split_lines.py
+
+test-platform-logs-reader: ## Ask for log lines through the proxy of the readers, with the pinned store and proxy: only masked lines come back.
+	python3 ./tests/docker/logs/reader.py
 
 test-platform-metrics-view: ## Ask the metrics through the proxy of the cluster view, with the pinned store and proxy: queries pass, writes and deletes do not.
 	python3 ./tests/docker/metrics-view/paths.py
@@ -209,6 +215,8 @@ test-flag-events: ## Run the pipeline and the alerts of the prepared chart flag-
 test-platform-tenancy: ## Render and check the tenancy chart and catalog (TN001-TN017) with the pinned helm, on the repository and the fixture catalog, and the Argo CD render priority (PT013) and the Prometheus operator CRDs (PT016); unit-test every add-on chart that has a tests directory with helm-unittest, and the observability and flags rules with vmalert-tool; test the proxy of the uptime page in its image; check that every metric of the alerts and dashboards is collected and that the requests fit the memory budget; check the enabled edge render (ED001-ED012).
 	$(MAKE) test-platform-logs
 	$(MAKE) test-platform-logs-start
+	$(MAKE) test-platform-logs-split
+	$(MAKE) test-platform-logs-reader
 	$(MAKE) test-platform-metrics-view
 	$(MAKE) test-flag-events
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_versions.py install-tools \

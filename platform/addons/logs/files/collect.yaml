@@ -32,15 +32,87 @@ sources:
     type: internal_metrics
     scrape_interval_secs: 30
 transforms:
-  container_lines:
+  # The container runtime cuts a line at 16 KiB and marks each piece but the last with P. The
+  # rules below must see the whole line, or a password on a cut goes through as two halves.
+  container_parts:
     type: remap
     inputs: [containers]
     drop_on_error: true
     drop_on_abort: true
     source: |-
-      path = parse_regex!(.file, r'/pods/(?P<namespace>[^_/]+)_(?P<pod>[^_/]+)_[^/]+/(?P<container>[^/]+)/[^/]+$')
       line = parse_regex!(.message, r'^(?P<time>\S+) (?P<stream>stdout|stderr) (?P<part>[FP]) (?P<text>(?s).*)$')
-      text = line.text
+      . = {"file": .file, "time": line.time, "stream": line.stream, "part": line.part, "text": line.text}
+  # Joins the pieces of a line of up to 1 MiB. A longer line, or one without its end after 30
+  # seconds, is not judged by halves: its text is withheld, also all that still comes up to
+  # the end of the line, and a marker says so. The key has no suffix of a rotated file, because
+  # the runtime may change the file between two pieces.
+  container_whole:
+    type: lua
+    version: "2"
+    inputs: [container_parts]
+    hooks:
+      process: process
+    timers:
+      - interval_seconds: 5
+        handler: expire
+    source: |-
+      local LIMIT = 1048576
+      local WAIT = 30
+      local lines = {}
+
+      local function withhold(line, reason, emit)
+        line.texts = nil
+        line.event.log.text = ""
+        line.event.log.withheld = reason
+        emit(line.event)
+        line.event = nil
+      end
+
+      function process(event, emit)
+        local log = event.log
+        local key = string.gsub(log.file, "%.log%..*$", ".log") .. " " .. log.stream
+        local line = lines[key]
+        if line == nil then
+          if log.part == "F" then
+            emit(event)
+            return
+          end
+          line = {event = event, texts = {}, size = 0}
+          lines[key] = line
+        end
+        line.at = os.time()
+        if line.texts then
+          table.insert(line.texts, log.text)
+          line.size = line.size + #log.text
+          if line.size > LIMIT then withhold(line, "too long", emit) end
+        end
+        if log.part == "F" then
+          lines[key] = nil
+          if line.texts then
+            line.event.log.text = table.concat(line.texts)
+            emit(line.event)
+          end
+        end
+      end
+
+      function expire(emit)
+        for _, line in pairs(lines) do
+          if line.texts and os.time() - line.at >= WAIT then withhold(line, "no end", emit) end
+        end
+      end
+  # Everything that a container wrote passes here, and nothing else reaches a sink
+  # (tests/unit/test_log_masking.py). `mask` is the version of the rules for `app` lines. The
+  # readers of files/reader.yaml see only lines of the version that they name, so raise it
+  # in both files when a rule is added: older lines in the store are then closed to them.
+  container_lines:
+    type: remap
+    inputs: [container_whole]
+    drop_on_error: true
+    drop_on_abort: true
+    source: |-
+      path = parse_regex!(.file, r'/pods/(?P<namespace>[^_/]+)_(?P<pod>[^_/]+)_[^/]+/(?P<container>[^/]+)/[^/]+$')
+      line = {"time": string!(.time), "stream": string!(.stream)}
+      text = string!(.text)
       record = {
         "kind": "app",
         "timestamp": parse_timestamp!(line.time, "%+"),
@@ -51,7 +123,9 @@ transforms:
         "stream": line.stream
       }
       entry = object(parse_json(text) ?? null) ?? {}
-      if path.namespace == "edge" && path.container == "traefik" && exists(entry.RequestHost) {
+      if exists(.withheld) {
+        record.message = "[withheld: " + string!(.withheld) + "]"
+      } else if path.namespace == "edge" && path.container == "traefik" && exists(entry.RequestHost) {
         # An access line. Only these fields go on, whatever Traefik writes: no path, no
         # query string, no client address, no header but the two of Cloudflare.
         record.kind = "edge"
@@ -153,31 +227,54 @@ transforms:
           found = parse_regex(text, r'(?i)\b(?:trace_?id|cf-?ray)"?\s*[=:]\s*"?(?P<id>[0-9a-fA-F]{16,32})\b') ?? {}
           trace = to_string(found.id)
         }
-        if match(trace, r'^[0-9a-zA-Z-]{8,64}$') { record.trace_id = trace }
+        if match(trace, r'^[0-9a-zA-Z-]{8,36}$') { record.trace_id = trace }
         text = replace(text, r'-----BEGIN [A-Z ]*PRIVATE KEY-----.*', "[key]")
-        text = replace(text, r'^[A-Za-z0-9+/]{40,}={0,2}$', "[key]")
+        # A key over several lines: its full lines, and the last one when it ends with `=`.
+        text = replace(text, r'^\s*(?:[A-Za-z0-9+/]{40,}={0,2}|[A-Za-z0-9+/]{2,}={1,2})\s*$', "[key]")
         text = replace(text, r'\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]*)?', "[token]")
         text = replace(text, r'(?i)\b(?:bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,}', "[token]")
         text = replace(text, r'\b(?:gh[opsur]_|github_pat_|glpat-|hvs\.|xox[abpr]-|xapp-|[rs]k_(?:live|test)_|sk-(?:ant|proj)-|npm_|whsec_|dop_v1_|AIza|SG\.|AKIA|ASIA)[A-Za-z0-9_.-]{8,}', "[token]")
         text = replace(text, r'(?P<scheme>[a-z][a-z0-9+.-]*:(?:\\?/){2})[^\s/@"]+@', "${scheme}[login]@")
         text = replace(text, r'(?i)(?P<name>[?&](?:code|key|otp|sig)=)[^\s&"\x27]+', "${name}[secret]")
         text = replace(text, r'(?i)(?P<name>--?[a-z-]*(?:password|token|secret|api-?key)[a-z-]*)\s+[^\s=:]\S*', "${name} [secret]")
+        # The digest of a password, and every SHA-256: user-service names a cache key after
+        # the digest of a mail address and stores tokens as one. Of the digest of an image
+        # 12 digits stay, enough to find it.
+        text = replace(text, r'\$(?:argon2[a-z]{0,2}|2[abxy]|apr1|pbkdf2[a-z0-9-]*|scrypt|[156]|y)\$[^\s"\x27\\]+', "[hash]")
+        text = replace(text, r'(?i)@sha256:(?P<id>[0-9a-f]{12})[0-9a-f]{52}\b', "@sha256:${id}")
+        text = replace(text, r'(?i)[0-9a-f]{64,}', "[hash]")
+        # A session without a field of its own: `session <id>`, `/sessions/<id>`.
+        text = replace(text, r'(?i)(?P<name>\bsessions?\\?["\x27]?(?:\s*(?:=>|[=:/])\s*|\s+)\\?["\x27]?)[0-9a-f-]{32,36}\b', "${name}[secret]")
         # SQL: CREATE ROLE x PASSWORD '...', also E'...', U&'...' and $$...$$
         text = replace(text, r'(?i)(?P<name>\bpassword(?:\s|\\[nrt])+)(?:E|U&|U\\u0026)?(?:\\?[\x27"$]|\\u0027).*', "${name}[secret]")
         # A header with several values, outside quotes: everything up to the end goes.
         text = replace(text, r'(?i)(?P<name>[a-z0-9_-]*(?:cookie|authorization)[a-z0-9_-]*\s*(?:=>|[=:])\s*)[^\s"\x27\\\[{].*', "${name}[secret]")
+        # Pairs of a header list: ["cookie","..."] and {"name":"cookie","value":"..."}.
+        text = replace(text, r'(?i)(?P<name>["\x27][a-z0-9_-]*(?:cookie|authorization|token|secret|passw(?:or)?d|api[_-]?key|session)[a-z0-9_-]*\\?["\x27]\s*,\s*(?:\\?["\x27]value\\?["\x27]\s*:\s*)?)(?:\\".*?\\"|"(?:[^"\\]|\\.)*"|\x27(?:[^\x27\\]|\\.)*\x27|\[[^\]]*\]?)', "${name}[secret]")
+        # Values that often hold spaces: names, numbers in groups, pass phrases. Without quotes such a
+        # value goes on up to the next key, one of ; | & } " or the end. A match takes the next
+        # key with it, so the second round cuts what stands behind that one.
+        for_each([1, 2]) -> |_i, _round| {
+          text = replace(text, r'(?i)(?P<name>[a-z0-9_-]*(?:passw(?:or)?d|passphrase|pwd|phone|msisdn|mobile|(?:first|last|full|middle|sur)_?name|initials|birth_?(?:day|date)|date_?of_?birth|passport|iban|ssn|cvv|cvc|card_?(?:number|no))[a-z0-9_-]*\\?["\x27]?\]?\s*(?:=>|[=:])\s*)(?:\[(?:"(?:[^"\\]|\\.)*"|\x27(?:[^\x27\\]|\\.)*\x27|[^\]"\x27])*\]|\{[^{}]*\}|"(?:[^"\\]|\\.)*"|\x27(?:[^\x27\\]|\\.)*\x27|\\".*?\\"|[\[{"\x27].*|(?:\\u[0-9a-f]{4}|\\/|[^\s\\;|&}"\x27\[{,])(?:\\u[0-9a-f]{4}|\\/|[^\\;|&}"\n])*?(?P<next>[\s,]+\\?["\x27]?[a-z0-9_.-]+\\?["\x27]?\s*(?:=>|[=:])|\\[nrt"\x27\\]|[;|&}"\n]|$))', "${name}[secret]${next}")
+        }
         # The value is a list, an object, a text in quotes, or one word. A nested
         # object, or a list or a text without its end, goes up to the end of the line.
         text = replace(text, r'(?i)(?P<name>[a-z0-9_-]*(?:passw(?:or)?d|passphrase|pwd|_pass|\b(?:pass|sid|otp|csrf)\b|(?:private|encryption|enc|signing|master|jwt|app)[_-]?key|secret|token|api[_-]?key|access[_-]?key|authorization|cookie|credential|signature|session_?id|sessid)[a-z0-9_-]*\\?["\x27]?\]?\s*(?:=>|[=:])\s*)(?:\[(?:"(?:[^"\\]|\\.)*"|\x27(?:[^\x27\\]|\\.)*\x27|[^\]"\x27])*\]|\{[^{}]*\}|"(?:[^"\\]|\\.)*"|\x27(?:[^\x27\\]|\\.)*\x27|\\".*?\\"|[\[{"\x27\\].*|[^\s,;&}"\x27]+)', "${name}[secret]")
         text = replace(text, r'(?i)\b[a-z0-9._%+-]+(?:@|%40|\\u0040)[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z][a-z0-9-]*\b', "[mail]")
-        text = replace(text, r'\b(?P<net>(?:\d{1,3}\.){2})\d{1,3}\.\d{1,3}\b', "${net}x.x")
+        # A phone number in the international form. Without the plus it looks like any number.
+        text = replace(text, r'\+[1-9](?:[ ().-]{0,2}\d){7,14}\b', "[phone]")
+        # Every address but 10.x and 127.x: those are pods, Services, nodes and the program
+        # itself, and an incident needs them. No visitor has one.
+        text = replace(text, r'(?P<net>(?:\b|_)(?:\d|0\d{1,2}|1[1-9]|[2-9]\d|1[013-9]\d|12[0-689]|[2-9]\d{2})\.\d{1,3}\.)\d{1,3}\.\d{1,3}\b', "${net}x.x")
         text = replace(text, r'(?i)::ffff:[0-9a-f]{1,4}:[0-9a-f]{1,4}\b', "::ffff:x")
         text = replace(text, r'(?i)\b(?P<net>[0-9a-f]{3,4}:):[0-9a-f:]+', "${net}x")
         text = replace(text, r'(?i)\b(?P<net>[0-9a-f]{1,4}:[0-9a-f]{1,4}:)(?:[0-9a-f]{0,4}:){1,5}[0-9a-f]{0,4}', "${net}x")
-        record.message = text
+        # The store refuses a line above 256 KiB.
+        record.message = truncate(text, 100000, "...")
         level = downcase(to_string(entry.level) ?? "")
         if match(level, r'^[a-z]{1,16}$') { record.level = level }
       }
+      if record.kind == "app" { record.mask = "1" }
       . = compact(record)
   audit_lines:
     type: remap
@@ -220,7 +317,7 @@ sinks:
   store:
     type: http
     inputs: [container_lines, audit_lines]
-    uri: http://victoria-logs:9428/insert/jsonline?_msg_field=message&_time_field=timestamp&_stream_fields=kind,namespace,container,node
+    uri: http://victoria-logs:9428/insert/jsonline?_msg_field=message&_time_field=timestamp&_stream_fields=kind,namespace,container,node,mask
     encoding:
       codec: json
     framing:

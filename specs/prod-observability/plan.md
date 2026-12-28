@@ -78,6 +78,22 @@ for the GitHub team `infra-admins`, with a session of 8 hours.
 
 Rejected: Grafana, one more program with users and a database, and its licence is AGPL; opening the store itself, which has no login; a `kubectl` tunnel, which needs `cluster-admin`.
 
+## E. Masked logs for people and agents
+
+A second pull request on top of this one. The owner decided on 2026-12-28: agents may read the logs of the applications in prod, read only, with tokens, IP addresses and
+mail addresses hidden, and the code and CI must prevent leaks.
+
+| Part | What | State after the merge |
+| --- | --- | --- |
+| E1 | The collector masks every namespace before storing, and joins lines that the runtime cut at 16 KiB. Without that, a password on the cut passed as two halves | On in both clusters |
+| E2 | Pod logs in the cluster view stay closed for every namespace: Radar cannot mask them and reads no log store ([table](../../docs/kube-access.md#logs)) | Closed, with a check |
+| E3 | A reader proxy with a login, behind the login of the view, for masked lines of programs only | Built, off until the owner seals a password |
+| E4 | CI sends a record of each kind through the real collector, and refuses a way to logs that goes around the masking | On |
+
+Client addresses keep 16 bits (IPv6: 32), as before. The review of the services asked for 24 and 48. The shorter form hides more, and no question so far needed the longer one.
+
+Order: masking is live first. The reader enforces it: it shows only lines with the version of the rules that it names.
+
 ## Decisions of the owner that stay open
 
 None of them is in this pull request.

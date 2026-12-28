@@ -59,7 +59,7 @@ the same list.
 | Closed | Why |
 | --- | --- |
 | Secrets, exec, attach, port-forward, proxy, impersonation, tokens, every write | They give a credential or a way to change something |
-| **Pod logs** | A program can write a token, a header or a visitor's IP address into its log. The status page redacts even event lines, and nothing redacts a log on its way to an agent |
+| **Pod logs** | Kubernetes hands them out as the program wrote them, and Radar cannot mask them. The masked copy is open instead, see [Logs](#logs) |
 | **ConfigMaps** | Those of our charts are in git. The others are written by controllers at run time, and nobody reviews what they hold |
 | vmalertmanagers | The object holds the raw configuration of the alert routes, the usual place of a webhook address |
 | sealedsecrets, challenges, serviceaccounts, roles, helmcharts, leases | In git, or not needed for a diagnosis |
@@ -70,13 +70,81 @@ What the rights cannot close: a pod spec shows the literal values of its environ
 quote an error text. The specs come from this public repository and from the public charts of the services, so no literal secret may be in either. Everything that an agent reads goes to the provider of
 its model. Kubernetes also gives every account its defaults: the list of API kinds, the version, and the question "may I".
 
-`platform/rbac/cluster-view.yaml` pins the rights (PT015), and `tests/unit/test_cluster_view.py` refuses a wildcard, a
+`platform/rbac/cluster-view.yaml` pins the rights (PT015), `tests/unit/test_log_masking.py` refuses a right to pod logs, and `tests/unit/test_cluster_view.py` refuses a wildcard, a
 subresource, a write verb and the closed kinds.
 
 The nodes are on the list although k3s copies its own configuration into their annotation `k3s.io/node-args`. The pinned
 k3s v1.34.13+k3s1 writes `********` there for every secret that our bootstrap sets: the cluster token and both S3 keys of the etcd
 snapshots. This is read from its source. On the test node the owner saw both S3 keys hidden on 2026-12-25. A member looks at every node first
 ([step 4](cloudflare-access.md#cluster-view)). A unit test fails when the k3s version or the secrets change.
+
+### Logs
+
+**Prepared, not open.** The owner decided on 2026-12-28 that AI agents may read the logs of the applications in prod, read only, with
+tokens, IP addresses and mail addresses hidden: "Of course, prevent such leaks in logs through the code and ci checks". And: "We don't
+allow strictly to log any sensitive information".
+
+There are two copies of a line, and only one is masked:
+
+| Copy | Masked | Who reads it |
+| --- | --- | --- |
+| Pod logs in Kubernetes, what Radar shows as "Logs" | No. Radar v1.23.1 reads them from the Kubernetes API only. It has no rules for them in the browser, only a few patterns for agents, without addresses and mail addresses, and it cannot read a log store | Nobody |
+| Log store, 3 days in prod | Yes, by the collector on the node, before a line is stored ([what is cut](edge-and-logs.md#what-the-logs-hold)) | `log-reader`, at `/logs/` of the host of the view |
+
+**Which namespaces.** Raw pod logs are open for none:
+
+| Namespace | Raw pod logs | Why | Masked store |
+| --- | --- | --- | --- |
+| website, CRM | Closed | The output is clean by a review of the code on 2026-12-28. Their log settings must be pinned first, and that release must replace every pod | Yes |
+| user-service, api-gateway | Closed | They wrote full client addresses and digests. The fixes are on their way in their repositories | Yes |
+| Every platform namespace: edge, cloudflared, databases, kafka, valkey, kube-system and so on | Closed | Nobody reviewed the output of these programs | Yes |
+
+To open one, its row goes into `CLEAN_LOGS` of `tests/unit/test_log_masking.py` with the reviewed release, together with a Role for `pods/log` in this
+one namespace. Kubernetes also shows the lines of the container before the current one, so every pod must be of that release or later.
+
+**The reader** `victoria-logs-reader` is a vmauth in the namespace `logs`. It takes one login, answers `query`, `hits` and `stats_query`, and joins
+the filter `{kind="app",mask="1"}` to every question. So it never shows the audit log or the sign-in events, and never a line from
+before the current masking rules. That makes the order safe: whoever opens the way too early sees nothing. `make test-platform-logs-reader` proves it with the real programs.
+
+#### Open the way
+
+Four steps, prod first. The first needs the owner, because nobody else may see the password.
+
+1. **Owner:** make the password and seal it, on your own computer, in the folder with `sealing-prod.crt`, the public certificate of prod
+   ([Platform tree](platform-tree.md)). The last command prints one long text, which is not secret:
+
+   ```bash
+   mkdir -p ~/.config/vilna-logs && chmod 700 ~/.config/vilna-logs
+   (umask 077; openssl rand -hex 32 | tr -d '\n' > ~/.config/vilna-logs/password)
+   kubeseal --raw --scope strict --namespace logs --name victoria-logs-reader-login --cert sealing-prod.crt --from-file=$HOME/.config/vilna-logs/password; echo
+   ```
+
+2. One pull request: `reader.enabled: true` and `reader.encryptedPassword` in the add-on `logs`, `clusterView.logs: true` in the add-on `cloudflared`, with both
+   digests. A test refuses one without the other.
+3. After the sync, one pull request with `logs: true` under `clusterView` in `pulumi/clusters/Pulumi.main.yaml`, and `/pulumi` as for
+   [the view](cloudflare-access.md#cluster-view). It adds a path to the host of the view, with the same login and team.
+4. Check: without a login the address leads to Cloudflare, with it and without the password the answer is 401, and with both a query for the last 5 minutes gives lines.
+
+Test has no reader yet: Sealed Secrets may not write into `logs` there. That is the same new right that prod has (`sealed-secrets-unseal`).
+
+#### Read the lines
+
+The login of Cloudflare Access is personal and lasts 8 hours. The configuration file keeps the password out of the command line. The owner writes it once:
+
+```bash
+(umask 077; printf 'user = "log-reader:%s"\n' "$(cat ~/.config/vilna-logs/password)" > ~/.config/vilna-logs/curlrc)
+```
+
+```bash
+cloudflared access login https://cluster.vilnacrm.com
+cloudflared access curl https://cluster.vilnacrm.com/logs/select/logsql/query --config ~/.config/vilna-logs/curlrc \
+  --data-urlencode 'query=_time:15m {namespace="user-service"} error | sort by (_time) | limit 200'
+```
+
+**Close it:** `clusterView.logs: false` in the add-on `cloudflared` and `reader.enabled: false` in `logs`, with both digests. A new password closes it for everybody who has the old one.
+
+What stays: no pattern knows every secret, so a program must not log one. A name in a sentence, a phone number without a plus and a token in an unknown
+form pass. A user id, a UUID, stays readable on purpose. Everything that an agent reads goes to the provider of its model.
 
 ### Metrics in the view
 

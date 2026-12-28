@@ -1,0 +1,1588 @@
+# One case for each kind of sensitive data, as JSON and as plain text, for the namespaces that
+# differ (make test-platform-logs). tests/unit/test_log_masking.py holds the list of kinds and
+# fails when a case is missing. Every value is made up; MARK is a part that must not come out.
+tests:
+  - name: 'mask jwt: json'
+    inputs:
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout F {"level":"error","trace_id":"4bf92f3577b34da6a3ce929d0e0e4736","message":"query failed","info":"got eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJNQVJLIn0.TUFSSw"}'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              text = encode_json(.)
+              assert_eq!(.mask, "1")
+              assert!(!contains(text, s'eyJ'), text)
+              assert!(!contains(text, s'TUFSSw'), text)
+              assert!(contains(text, s'query failed'), text)
+              assert!(contains(text, s'4bf92f3577b34da6a3ce929d0e0e4736'), text)
+              true
+  - name: 'mask jwt: text'
+    inputs:
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout F query failed trace_id=4bf92f3577b34da6a3ce929d0e0e4736 got eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJNQVJLIn0.TUFSSw from peer'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              text = encode_json(.)
+              assert_eq!(.mask, "1")
+              assert!(!contains(text, s'eyJ'), text)
+              assert!(!contains(text, s'TUFSSw'), text)
+              assert!(contains(text, s'query failed'), text)
+              assert!(contains(text, s'4bf92f3577b34da6a3ce929d0e0e4736'), text)
+              assert!(contains(text, s'from peer'), text)
+              true
+  - name: 'mask token: json'
+    inputs:
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout F {"level":"error","trace_id":"4bf92f3577b34da6a3ce929d0e0e4736","message":"query failed","refresh_token":"MARK-1","info":"ghp_MARKMARKMARK"}'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              text = encode_json(.)
+              assert_eq!(.mask, "1")
+              assert!(!contains(text, s'MARK'), text)
+              assert!(contains(text, s'query failed'), text)
+              assert!(contains(text, s'4bf92f3577b34da6a3ce929d0e0e4736'), text)
+              true
+  - name: 'mask token: text'
+    inputs:
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout F query failed trace_id=4bf92f3577b34da6a3ce929d0e0e4736 refreshToken=MARK-1 ghp_MARKMARKMARK done'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              text = encode_json(.)
+              assert_eq!(.mask, "1")
+              assert!(!contains(text, s'MARK'), text)
+              assert!(contains(text, s'query failed'), text)
+              assert!(contains(text, s'4bf92f3577b34da6a3ce929d0e0e4736'), text)
+              assert!(contains(text, s'done'), text)
+              true
+  - name: 'mask authorization header: json'
+    inputs:
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout F {"level":"error","trace_id":"4bf92f3577b34da6a3ce929d0e0e4736","message":"query failed","headers":{"Authorization":"Bearer MARKMARKMARK"}}'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              text = encode_json(.)
+              assert_eq!(.mask, "1")
+              assert!(!contains(text, s'MARK'), text)
+              assert!(contains(text, s'query failed'), text)
+              assert!(contains(text, s'4bf92f3577b34da6a3ce929d0e0e4736'), text)
+              true
+  - name: 'mask authorization header: text'
+    inputs:
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout F query failed trace_id=4bf92f3577b34da6a3ce929d0e0e4736 authorization: Bearer MARKMARKMARK'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              text = encode_json(.)
+              assert_eq!(.mask, "1")
+              assert!(!contains(text, s'MARK'), text)
+              assert!(contains(text, s'query failed'), text)
+              assert!(contains(text, s'4bf92f3577b34da6a3ce929d0e0e4736'), text)
+              true
+  - name: 'mask cookie header: json'
+    inputs:
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout F {"level":"error","trace_id":"4bf92f3577b34da6a3ce929d0e0e4736","message":"query failed","headers":[["cookie","__Host-auth=MARK; a=MARK"]],"cookie":"__Host-auth=MARK"}'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              text = encode_json(.)
+              assert_eq!(.mask, "1")
+              assert!(!contains(text, s'MARK'), text)
+              assert!(contains(text, s'query failed'), text)
+              assert!(contains(text, s'4bf92f3577b34da6a3ce929d0e0e4736'), text)
+              true
+  - name: 'mask cookie header: text'
+    inputs:
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout F query failed trace_id=4bf92f3577b34da6a3ce929d0e0e4736 Set-Cookie: __Host-auth_token=MARK; Path=/; HttpOnly'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              text = encode_json(.)
+              assert_eq!(.mask, "1")
+              assert!(!contains(text, s'MARK'), text)
+              assert!(contains(text, s'query failed'), text)
+              assert!(contains(text, s'4bf92f3577b34da6a3ce929d0e0e4736'), text)
+              true
+  - name: 'mask header list: names and values'
+    inputs:
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout F {"message":"sent","headers":[{"name":"Authorization","value":"MARK"},{"name":"set-cookie","value":"a=MARK; b=\"MARK\""}],"raw":"[\"x-api-key\",\"MARK\"]"}'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              text = encode_json(.)
+              assert_eq!(.mask, "1")
+              assert!(!contains(text, s'MARK'), text)
+              assert!(contains(text, s'sent'), text)
+              assert!(contains(text, s'Authorization'), text)
+              true
+  - name: 'mask password: json'
+    inputs:
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout F {"level":"error","trace_id":"4bf92f3577b34da6a3ce929d0e0e4736","message":"query failed","password":"MARK x","db_password":"MARK"}'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              text = encode_json(.)
+              assert_eq!(.mask, "1")
+              assert!(!contains(text, s'MARK'), text)
+              assert!(!contains(text, s'two'), text)
+              assert!(contains(text, s'query failed'), text)
+              assert!(contains(text, s'4bf92f3577b34da6a3ce929d0e0e4736'), text)
+              true
+  - name: 'mask password: text'
+    inputs:
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout F query failed trace_id=4bf92f3577b34da6a3ce929d0e0e4736 --password MARK db_password=MARK two MARK; done'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              text = encode_json(.)
+              assert_eq!(.mask, "1")
+              assert!(!contains(text, s'MARK'), text)
+              assert!(!contains(text, s'two'), text)
+              assert!(contains(text, s'query failed'), text)
+              assert!(contains(text, s'4bf92f3577b34da6a3ce929d0e0e4736'), text)
+              assert!(contains(text, s'done'), text)
+              true
+  - name: 'mask credentials in a url: json'
+    inputs:
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout F {"level":"error","trace_id":"4bf92f3577b34da6a3ce929d0e0e4736","message":"query failed","dsn":"postgres://app:MARK@pg-rw.databases:5432/app"}'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              text = encode_json(.)
+              assert_eq!(.mask, "1")
+              assert!(!contains(text, s'MARK'), text)
+              assert!(contains(text, s'query failed'), text)
+              assert!(contains(text, s'4bf92f3577b34da6a3ce929d0e0e4736'), text)
+              true
+  - name: 'mask credentials in a url: text'
+    inputs:
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout F query failed trace_id=4bf92f3577b34da6a3ce929d0e0e4736 redis://default:MARK@valkey:6379/0 refused'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              text = encode_json(.)
+              assert_eq!(.mask, "1")
+              assert!(!contains(text, s'MARK'), text)
+              assert!(contains(text, s'query failed'), text)
+              assert!(contains(text, s'4bf92f3577b34da6a3ce929d0e0e4736'), text)
+              assert!(contains(text, s'valkey:6379/0 refused'), text)
+              true
+  - name: 'mask private key: json'
+    inputs:
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout F {"level":"error","trace_id":"4bf92f3577b34da6a3ce929d0e0e4736","message":"query failed","pem":"-----BEGIN EC PRIVATE KEY-----\nMARK\n-----END EC PRIVATE KEY-----"}'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              text = encode_json(.)
+              assert_eq!(.mask, "1")
+              assert!(!contains(text, s'MARK'), text)
+              assert!(contains(text, s'query failed'), text)
+              assert!(contains(text, s'4bf92f3577b34da6a3ce929d0e0e4736'), text)
+              true
+  - name: 'mask private key: text'
+    inputs:
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout F query failed trace_id=4bf92f3577b34da6a3ce929d0e0e4736 -----BEGIN PRIVATE KEY----- MARK -----END PRIVATE KEY-----'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              text = encode_json(.)
+              assert_eq!(.mask, "1")
+              assert!(!contains(text, s'MARK'), text)
+              assert!(contains(text, s'query failed'), text)
+              assert!(contains(text, s'4bf92f3577b34da6a3ce929d0e0e4736'), text)
+              true
+  - name: 'mask mail address: json'
+    inputs:
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout F {"level":"error","trace_id":"4bf92f3577b34da6a3ce929d0e0e4736","message":"query failed","to":"jane.mark+x@example.test"}'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              text = encode_json(.)
+              assert_eq!(.mask, "1")
+              assert!(!contains(text, s'jane'), text)
+              assert!(contains(text, s'query failed'), text)
+              assert!(contains(text, s'4bf92f3577b34da6a3ce929d0e0e4736'), text)
+              true
+  - name: 'mask mail address: text'
+    inputs:
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout F query failed trace_id=4bf92f3577b34da6a3ce929d0e0e4736 to jane.mark@example.test and jane.mark%40example.test done'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              text = encode_json(.)
+              assert_eq!(.mask, "1")
+              assert!(!contains(text, s'jane'), text)
+              assert!(contains(text, s'query failed'), text)
+              assert!(contains(text, s'4bf92f3577b34da6a3ce929d0e0e4736'), text)
+              assert!(contains(text, s'done'), text)
+              true
+  - name: 'mask phone number: json'
+    inputs:
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout F {"level":"error","trace_id":"4bf92f3577b34da6a3ce929d0e0e4736","message":"query failed","phone":"0171 555 0199","info":"call +49 171 5550199"}'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              text = encode_json(.)
+              assert_eq!(.mask, "1")
+              assert!(!contains(text, s'0199'), text)
+              assert!(!contains(text, s'5550'), text)
+              assert!(!contains(text, s'555-'), text)
+              assert!(!contains(text, s'0501234'), text)
+              assert!(contains(text, s'query failed'), text)
+              assert!(contains(text, s'4bf92f3577b34da6a3ce929d0e0e4736'), text)
+              true
+  - name: 'mask phone number: text'
+    inputs:
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout F query failed trace_id=4bf92f3577b34da6a3ce929d0e0e4736 call +49 (171) 555-0199 or +380501234567 done'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              text = encode_json(.)
+              assert_eq!(.mask, "1")
+              assert!(!contains(text, s'0199'), text)
+              assert!(!contains(text, s'5550'), text)
+              assert!(!contains(text, s'555-'), text)
+              assert!(!contains(text, s'0501234'), text)
+              assert!(contains(text, s'query failed'), text)
+              assert!(contains(text, s'4bf92f3577b34da6a3ce929d0e0e4736'), text)
+              assert!(contains(text, s'done'), text)
+              true
+  - name: 'mask name of a person: json'
+    inputs:
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout F {"level":"error","trace_id":"4bf92f3577b34da6a3ce929d0e0e4736","message":"query failed","first_name":"MARK","initials":"MARK Doe","birthDate":"1990-01-01"}'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              text = encode_json(.)
+              assert_eq!(.mask, "1")
+              assert!(!contains(text, s'Jane'), text)
+              assert!(!contains(text, s'Doe'), text)
+              assert!(!contains(text, s'1990'), text)
+              assert!(!contains(text, s'Mark'), text)
+              assert!(contains(text, s'query failed'), text)
+              assert!(contains(text, s'4bf92f3577b34da6a3ce929d0e0e4736'), text)
+              true
+  - name: 'mask name of a person: text'
+    inputs:
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout F query failed trace_id=4bf92f3577b34da6a3ce929d0e0e4736 full_name=Jane Doe birth_date=1990-01-01 last_name=O''Mark Doe role=admin'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              text = encode_json(.)
+              assert_eq!(.mask, "1")
+              assert!(!contains(text, s'Jane'), text)
+              assert!(!contains(text, s'Doe'), text)
+              assert!(!contains(text, s'1990'), text)
+              assert!(!contains(text, s'Mark'), text)
+              assert!(contains(text, s'query failed'), text)
+              assert!(contains(text, s'4bf92f3577b34da6a3ce929d0e0e4736'), text)
+              assert!(contains(text, s'role=admin'), text)
+              true
+  - name: 'mask passport or bank card: json'
+    inputs:
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout F {"level":"error","trace_id":"4bf92f3577b34da6a3ce929d0e0e4736","message":"query failed","card_number":"4111 1111 1111 1111","iban":"DE89 3704 0044","passport_no":123456789,"n":7}'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              text = encode_json(.)
+              assert_eq!(.mask, "1")
+              assert!(!contains(text, s'1111'), text)
+              assert!(!contains(text, s'3704'), text)
+              assert!(!contains(text, s'123456'), text)
+              assert!(contains(text, s'query failed'), text)
+              assert!(contains(text, s'4bf92f3577b34da6a3ce929d0e0e4736'), text)
+              true
+  - name: 'mask passport or bank card: text'
+    inputs:
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout F query failed trace_id=4bf92f3577b34da6a3ce929d0e0e4736 card_number=4111 1111 1111 1111 iban: DE89 3704 0044, passport: AB 123456 status=500'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              text = encode_json(.)
+              assert_eq!(.mask, "1")
+              assert!(!contains(text, s'1111'), text)
+              assert!(!contains(text, s'3704'), text)
+              assert!(!contains(text, s'123456'), text)
+              assert!(contains(text, s'query failed'), text)
+              assert!(contains(text, s'4bf92f3577b34da6a3ce929d0e0e4736'), text)
+              assert!(contains(text, s'status=500'), text)
+              true
+  - name: 'mask client address: json'
+    inputs:
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout F {"level":"error","trace_id":"4bf92f3577b34da6a3ce929d0e0e4736","message":"query failed","client_ip":"203.0.113.9","peer":"[2001:db8:1:2:3:4:5:6]:443"}'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              text = encode_json(.)
+              assert_eq!(.mask, "1")
+              assert!(!contains(text, s'113.9'), text)
+              assert!(!contains(text, s'100.77'), text)
+              assert!(!contains(text, s'3:4:5'), text)
+              assert!(contains(text, s'query failed'), text)
+              assert!(contains(text, s'4bf92f3577b34da6a3ce929d0e0e4736'), text)
+              true
+  - name: 'mask client address: text'
+    inputs:
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout F query failed trace_id=4bf92f3577b34da6a3ce929d0e0e4736 from 203.0.113.9:4711, key rl_198.51.100.77 and 2001:db8:1:2:3:4:5:6 done'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              text = encode_json(.)
+              assert_eq!(.mask, "1")
+              assert!(!contains(text, s'113.9'), text)
+              assert!(!contains(text, s'100.77'), text)
+              assert!(!contains(text, s'3:4:5'), text)
+              assert!(contains(text, s'query failed'), text)
+              assert!(contains(text, s'4bf92f3577b34da6a3ce929d0e0e4736'), text)
+              assert!(contains(text, s'203.0.x.x:4711'), text)
+              assert!(contains(text, s'2001:db8:x'), text)
+              assert!(contains(text, s'done'), text)
+              true
+  - name: 'mask session id: json'
+    inputs:
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout F {"level":"error","trace_id":"4bf92f3577b34da6a3ce929d0e0e4736","message":"query failed","session_id":"0192f0c1-0000-7000-8000-00000000MARK","sid":"MARK"}'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              text = encode_json(.)
+              assert_eq!(.mask, "1")
+              assert!(!contains(text, s'MARK'), text)
+              assert!(!contains(text, s'0192f0c1'), text)
+              assert!(contains(text, s'query failed'), text)
+              assert!(contains(text, s'4bf92f3577b34da6a3ce929d0e0e4736'), text)
+              true
+  - name: 'mask session id: text'
+    inputs:
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout F query failed trace_id=4bf92f3577b34da6a3ce929d0e0e4736 session 0192f0c1-0000-7000-8000-0000000000aa at /sessions/0192f0c1-0000-7000-8000-0000000000bb gone'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              text = encode_json(.)
+              assert_eq!(.mask, "1")
+              assert!(!contains(text, s'MARK'), text)
+              assert!(!contains(text, s'0192f0c1'), text)
+              assert!(contains(text, s'query failed'), text)
+              assert!(contains(text, s'4bf92f3577b34da6a3ce929d0e0e4736'), text)
+              assert!(contains(text, s'gone'), text)
+              true
+  - name: 'mask credential digest: json'
+    inputs:
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout F {"level":"error","trace_id":"4bf92f3577b34da6a3ce929d0e0e4736","message":"query failed","info":"$argon2id$v=19$m=65536,t=2,p=1$MARK$MARK","token_hash":"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"}'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              text = encode_json(.)
+              assert_eq!(.mask, "1")
+              assert!(!contains(text, s'MARK'), text)
+              assert!(!contains(text, s'argon2id'), text)
+              assert!(!contains(text, s'9f86d081'), text)
+              assert!(contains(text, s'query failed'), text)
+              assert!(contains(text, s'4bf92f3577b34da6a3ce929d0e0e4736'), text)
+              true
+  - name: 'mask credential digest: text'
+    inputs:
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout F query failed trace_id=4bf92f3577b34da6a3ce929d0e0e4736 digest 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08 and $2y$12$MARKMARKMARK done'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              text = encode_json(.)
+              assert_eq!(.mask, "1")
+              assert!(!contains(text, s'MARK'), text)
+              assert!(!contains(text, s'argon2id'), text)
+              assert!(!contains(text, s'9f86d081'), text)
+              assert!(contains(text, s'query failed'), text)
+              assert!(contains(text, s'4bf92f3577b34da6a3ce929d0e0e4736'), text)
+              assert!(contains(text, s'done'), text)
+              true
+  - name: 'mask sha-256 of a mail address: json'
+    inputs:
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout F {"level":"error","trace_id":"4bf92f3577b34da6a3ce929d0e0e4736","message":"query failed","key":"user.email.9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"}'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              text = encode_json(.)
+              assert_eq!(.mask, "1")
+              assert!(!contains(text, s'9f86d081'), text)
+              assert!(contains(text, s'query failed'), text)
+              assert!(contains(text, s'4bf92f3577b34da6a3ce929d0e0e4736'), text)
+              true
+  - name: 'mask sha-256 of a mail address: text'
+    inputs:
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout F query failed trace_id=4bf92f3577b34da6a3ce929d0e0e4736 GET user.email.9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08 signin_gen_9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08: timeout'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              text = encode_json(.)
+              assert_eq!(.mask, "1")
+              assert!(!contains(text, s'9f86d081'), text)
+              assert!(contains(text, s'query failed'), text)
+              assert!(contains(text, s'4bf92f3577b34da6a3ce929d0e0e4736'), text)
+              assert!(contains(text, s'user.email.'), text)
+              assert!(contains(text, s'signin_gen_'), text)
+              assert!(contains(text, s': timeout'), text)
+              true
+  - name: 'mask secret in a query: json'
+    inputs:
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout F {"level":"error","trace_id":"4bf92f3577b34da6a3ce929d0e0e4736","message":"query failed","url":"/reset?code=MARK&token=MARK&page=2"}'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              text = encode_json(.)
+              assert_eq!(.mask, "1")
+              assert!(!contains(text, s'MARK'), text)
+              assert!(contains(text, s'query failed'), text)
+              assert!(contains(text, s'4bf92f3577b34da6a3ce929d0e0e4736'), text)
+              true
+  - name: 'mask secret in a query: text'
+    inputs:
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout F query failed trace_id=4bf92f3577b34da6a3ce929d0e0e4736 GET /reset?code=MARK&token=MARK&page=2 500'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              text = encode_json(.)
+              assert_eq!(.mask, "1")
+              assert!(!contains(text, s'MARK'), text)
+              assert!(contains(text, s'query failed'), text)
+              assert!(contains(text, s'4bf92f3577b34da6a3ce929d0e0e4736'), text)
+              assert!(contains(text, s'page=2'), text)
+              assert!(contains(text, s'500'), text)
+              true
+  - name: 'mask spaces: a name at the end'
+    inputs:
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout F query failed full_name=Jane Doe'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              text = encode_json(.)
+              assert_eq!(.mask, "1")
+              assert!(!contains(text, s'Jane'), text)
+              assert!(!contains(text, s'Doe'), text)
+              assert!(contains(text, s'query failed full_name='), text)
+              true
+  - name: 'mask spaces: a national phone number'
+    inputs:
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout F query failed phone: 0171 555 0199'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              text = encode_json(.)
+              assert_eq!(.mask, "1")
+              assert!(!contains(text, s'0171'), text)
+              assert!(!contains(text, s'555'), text)
+              assert!(!contains(text, s'0199'), text)
+              assert!(contains(text, s'query failed phone: '), text)
+              true
+  - name: 'mask spaces: a card number'
+    inputs:
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout F query failed card_number=4111 1111 1111 1111'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              text = encode_json(.)
+              assert_eq!(.mask, "1")
+              assert!(!contains(text, s'1111'), text)
+              assert!(contains(text, s'card_number='), text)
+              true
+  - name: 'mask spaces: keys side by side'
+    inputs:
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout F first_name=Jane Ann last_name=Doe Roe middle_name=Kim Lee phone=0171 555 user_id=7'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              text = encode_json(.)
+              assert_eq!(.mask, "1")
+              assert!(!contains(text, s'Jane'), text)
+              assert!(!contains(text, s'Ann'), text)
+              assert!(!contains(text, s'Doe'), text)
+              assert!(!contains(text, s'Roe'), text)
+              assert!(!contains(text, s'Kim'), text)
+              assert!(!contains(text, s'Lee'), text)
+              assert!(!contains(text, s'0171'), text)
+              assert!(!contains(text, s'555'), text)
+              assert!(contains(text, s'user_id=7'), text)
+              true
+  - name: 'mask spaces: a name inside a JSON text'
+    inputs:
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout F {"message":"full_name=Jane Doe","code":7,"note":"phone: 0171 555","ok":true}'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              text = encode_json(.)
+              assert_eq!(.mask, "1")
+              assert!(!contains(text, s'Jane'), text)
+              assert!(!contains(text, s'Doe'), text)
+              assert!(!contains(text, s'0171'), text)
+              assert!(!contains(text, s'555'), text)
+              assert!(contains(text, s'code'), text)
+              assert!(contains(text, s'true'), text)
+              true
+  - name: 'mask spaces: a name with a comma or an escape'
+    inputs:
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout F full_name=Doe, Jane | first_name=J\u00fcrgen Doe; done'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              text = encode_json(.)
+              assert_eq!(.mask, "1")
+              assert!(!contains(text, s'Doe'), text)
+              assert!(!contains(text, s'Jane'), text)
+              assert!(!contains(text, s'rgen'), text)
+              assert!(contains(text, s'done'), text)
+              true
+  - name: 'mask cut line: a password on the cut of the runtime'
+    inputs:
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout P {"message":"query failed","password":"MA'
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout P RK-ONE'
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout F MARK-TWO","trace_id":"4bf92f3577b34da6a3ce929d0e0e4736"}'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              text = encode_json(.)
+              assert_eq!(.mask, "1")
+              assert!(!contains(text, s'MA'), text)
+              assert!(!contains(text, s'RK-ONE'), text)
+              assert!(!contains(text, s'MARK'), text)
+              assert!(contains(text, s'query failed'), text)
+              assert!(contains(text, s'4bf92f3577b34da6a3ce929d0e0e4736'), text)
+              true
+  - name: 'mask cut line: a token on the cut in plain text'
+    inputs:
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout P query failed eyJhbGciOiJSUzI1NiJ9.eyJz'
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout F dWIiOiJNQVJLIn0.TUFSSw done'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              text = encode_json(.)
+              assert_eq!(.mask, "1")
+              assert!(!contains(text, s'dWIi'), text)
+              assert!(!contains(text, s'TUFSSw'), text)
+              assert!(contains(text, s'query failed'), text)
+              assert!(contains(text, s'done'), text)
+              true
+  - name: 'mask cut line: a line of more than 64 pieces is joined and masked'
+    inputs:
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout P {"message":"query failed","password":"'
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout P MARK'
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout P MARK'
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout P MARK'
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout P MARK'
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout P MARK'
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout P MARK'
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout P MARK'
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout P MARK'
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout P MARK'
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout P MARK'
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout P MARK'
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout P MARK'
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout P MARK'
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout P MARK'
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout P MARK'
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout P MARK'
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout P MARK'
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout P MARK'
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout P MARK'
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout P MARK'
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout P MARK'
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout P MARK'
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout P MARK'
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout P MARK'
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout P MARK'
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout P MARK'
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout P MARK'
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout P MARK'
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout P MARK'
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout P MARK'
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout P MARK'
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout P MARK'
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout P MARK'
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout P MARK'
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout P MARK'
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout P MARK'
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout P MARK'
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout P MARK'
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout P MARK'
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout P MARK'
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout P MARK'
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout P MARK'
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout P MARK'
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout P MARK'
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout P MARK'
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout P MARK'
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout P MARK'
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout P MARK'
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout P MARK'
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout P MARK'
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout P MARK'
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout P MARK'
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout P MARK'
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout P MARK'
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout P MARK'
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout P MARK'
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout P MARK'
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout P MARK'
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout P MARK'
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout P MARK'
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout P MARK'
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout P MARK'
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout P MARK'
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout P MARK'
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout P MARK'
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout P MARK'
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout P MARK'
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout P MARK'
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout P MARK'
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout P MARK'
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout F "}'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              text = encode_json(.)
+              assert_eq!(.mask, "1")
+              assert!(!contains(text, s'MARK'), text)
+              assert!(contains(text, s'query failed'), text)
+              true
+  - name: 'mask key over several lines: the first line'
+    inputs:
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout F -----BEGIN PRIVATE KEY-----'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              text = encode_json(.)
+              assert_eq!(.mask, "1")
+              assert!(!contains(text, s'MARK'), text)
+              assert!(!contains(text, s'MIGH'), text)
+              assert!(!contains(text, s'PRIVATE'), text)
+              assert!(contains(text, s'[key]'), text)
+              true
+  - name: 'mask key over several lines: the middle line'
+    inputs:
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout F MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgMARKMARKMARKMARK'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              text = encode_json(.)
+              assert_eq!(.mask, "1")
+              assert!(!contains(text, s'MARK'), text)
+              assert!(!contains(text, s'MIGH'), text)
+              assert!(!contains(text, s'PRIVATE'), text)
+              assert!(contains(text, s'[key]'), text)
+              true
+  - name: 'mask key over several lines: the last line'
+    inputs:
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout F     MARKMARKMARKMARKMA=='
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              text = encode_json(.)
+              assert_eq!(.mask, "1")
+              assert!(!contains(text, s'MARK'), text)
+              assert!(!contains(text, s'MIGH'), text)
+              assert!(!contains(text, s'PRIVATE'), text)
+              assert!(contains(text, s'[key]'), text)
+              true
+  - name: 'mask stack trace: a line keeps its place and loses the address'
+    inputs:
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stderr F     at login (/app/src/auth.rs:42:7) user=jane@example.test'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              text = encode_json(.)
+              assert_eq!(.mask, "1")
+              assert!(!contains(text, s'jane'), text)
+              assert!(contains(text, s'    at login (/app/src/auth.rs:42:7) user='), text)
+              true
+  - name: 'mask in edge'
+    inputs:
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/edge_traefik-7d9_0a1b/traefik/0.log
+          message: '2026-12-28T10:00:00Z stdout F WARN client=203.0.113.9 user=jane@example.test token=MARK timeout'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              text = encode_json(.)
+              assert_eq!(.mask, "1")
+              assert!(!contains(text, s'113.9'), text)
+              assert!(!contains(text, s'jane'), text)
+              assert!(!contains(text, s'MARK'), text)
+              assert!(contains(text, s'WARN client=203.0.x.x'), text)
+              assert!(contains(text, s'timeout'), text)
+              true
+  - name: 'mask in cloudflared'
+    inputs:
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/cloudflared_cloudflared-7d9_0a1b/cloudflared/0.log
+          message: '2026-12-28T10:00:00Z stdout F WARN client=203.0.113.9 user=jane@example.test token=MARK timeout'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              text = encode_json(.)
+              assert_eq!(.mask, "1")
+              assert!(!contains(text, s'113.9'), text)
+              assert!(!contains(text, s'jane'), text)
+              assert!(!contains(text, s'MARK'), text)
+              assert!(contains(text, s'WARN client=203.0.x.x'), text)
+              assert!(contains(text, s'timeout'), text)
+              true
+  - name: 'mask in kafka'
+    inputs:
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/kafka_kafka-0_0a1b/kafka/0.log
+          message: '2026-12-28T10:00:00Z stdout F WARN client=203.0.113.9 user=jane@example.test token=MARK timeout'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              text = encode_json(.)
+              assert_eq!(.mask, "1")
+              assert!(!contains(text, s'113.9'), text)
+              assert!(!contains(text, s'jane'), text)
+              assert!(!contains(text, s'MARK'), text)
+              assert!(contains(text, s'WARN client=203.0.x.x'), text)
+              assert!(contains(text, s'timeout'), text)
+              true
+  - name: 'mask in valkey'
+    inputs:
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/valkey_valkey-0_0a1b/valkey/0.log
+          message: '2026-12-28T10:00:00Z stdout F WARN client=203.0.113.9 user=jane@example.test token=MARK timeout'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              text = encode_json(.)
+              assert_eq!(.mask, "1")
+              assert!(!contains(text, s'113.9'), text)
+              assert!(!contains(text, s'jane'), text)
+              assert!(!contains(text, s'MARK'), text)
+              assert!(contains(text, s'WARN client=203.0.x.x'), text)
+              assert!(contains(text, s'timeout'), text)
+              true
+  - name: 'mask in kube-system'
+    inputs:
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/kube-system_coredns-5b7_0a1b/coredns/0.log
+          message: '2026-12-28T10:00:00Z stdout F WARN client=203.0.113.9 user=jane@example.test token=MARK timeout'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              text = encode_json(.)
+              assert_eq!(.mask, "1")
+              assert!(!contains(text, s'113.9'), text)
+              assert!(!contains(text, s'jane'), text)
+              assert!(!contains(text, s'MARK'), text)
+              assert!(contains(text, s'WARN client=203.0.x.x'), text)
+              assert!(contains(text, s'timeout'), text)
+              true
+  - name: 'mask in api-gateway'
+    inputs:
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/api-gateway_iam-gateway-1_0a1b/iam-gateway/0.log
+          message: '2026-12-28T10:00:00Z stdout F WARN client=203.0.113.9 user=jane@example.test token=MARK timeout'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              text = encode_json(.)
+              assert_eq!(.mask, "1")
+              assert!(!contains(text, s'113.9'), text)
+              assert!(!contains(text, s'jane'), text)
+              assert!(!contains(text, s'MARK'), text)
+              assert!(contains(text, s'WARN client=203.0.x.x'), text)
+              assert!(contains(text, s'timeout'), text)
+              true
+  - name: 'mask in new-service'
+    inputs:
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/new-service_web-1_0a1b/web/0.log
+          message: '2026-12-28T10:00:00Z stdout F WARN client=203.0.113.9 user=jane@example.test token=MARK timeout'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              text = encode_json(.)
+              assert_eq!(.mask, "1")
+              assert!(!contains(text, s'113.9'), text)
+              assert!(!contains(text, s'jane'), text)
+              assert!(!contains(text, s'MARK'), text)
+              assert!(contains(text, s'WARN client=203.0.x.x'), text)
+              assert!(contains(text, s'timeout'), text)
+              true
+  - name: 'keep the text of an error'
+    inputs:
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout F ERROR sqlx::pool: timed out waiting for an open connection after 5.003s (os error 110)'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              text = encode_json(.)
+              assert_eq!(.mask, "1")
+              assert!(!contains(text, s'[secret]'), text)
+              assert!(!contains(text, s'[hash]'), text)
+              assert!(!contains(text, s'[token]'), text)
+              assert!(!contains(text, s'[phone]'), text)
+              assert!(!contains(text, s'x.x'), text)
+              assert!(!contains(text, s'[mail]'), text)
+              assert!(!contains(text, s'[key]'), text)
+              assert!(contains(text, s'ERROR sqlx::pool: timed out waiting for an open connection after 5.003s (os error 110)'), text)
+              true
+  - name: 'keep addresses of pods, nodes and the program'
+    inputs:
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout F dial tcp 10.42.1.17:5432: connect refused, node 10.89.0.2, via 127.0.0.1:8080 and 10.43.0.10:53'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              text = encode_json(.)
+              assert_eq!(.mask, "1")
+              assert!(!contains(text, s'[secret]'), text)
+              assert!(!contains(text, s'[hash]'), text)
+              assert!(!contains(text, s'[token]'), text)
+              assert!(!contains(text, s'[phone]'), text)
+              assert!(!contains(text, s'x.x'), text)
+              assert!(!contains(text, s'[mail]'), text)
+              assert!(!contains(text, s'[key]'), text)
+              assert!(contains(text, s'dial tcp 10.42.1.17:5432: connect refused, node 10.89.0.2, via 127.0.0.1:8080 and 10.43.0.10:53'), text)
+              true
+  - name: 'keep ids and times'
+    inputs:
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout F trace_id=4bf92f3577b34da6a3ce929d0e0e4736 span=00f067aa0ba902b7 pod user-service-web-56fccf575d-abcde at 2026-12-28T10:00:00.123456789+04:00 rev e96bf6878c0a1b2c3d4e5f60718293a4b5c6d7e8'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              text = encode_json(.)
+              assert_eq!(.mask, "1")
+              assert!(!contains(text, s'[secret]'), text)
+              assert!(!contains(text, s'[hash]'), text)
+              assert!(!contains(text, s'[token]'), text)
+              assert!(!contains(text, s'[phone]'), text)
+              assert!(!contains(text, s'x.x'), text)
+              assert!(!contains(text, s'[mail]'), text)
+              assert!(!contains(text, s'[key]'), text)
+              assert!(contains(text, s'trace_id=4bf92f3577b34da6a3ce929d0e0e4736 span=00f067aa0ba902b7 pod user-service-web-56fccf575d-abcde at 2026-12-28T10:00:00.123456789+04:00 rev e96bf6878c0a1b2c3d4e5f60718293a4b5c6d7e8'), text)
+              true
+  - name: 'keep the short digest of an image'
+    inputs:
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout F pull ghcr.io/x/user-service@sha256:9f86d081884c failed'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              text = encode_json(.)
+              assert_eq!(.mask, "1")
+              assert!(!contains(text, s'[secret]'), text)
+              assert!(!contains(text, s'[hash]'), text)
+              assert!(!contains(text, s'[token]'), text)
+              assert!(!contains(text, s'[phone]'), text)
+              assert!(!contains(text, s'x.x'), text)
+              assert!(!contains(text, s'[mail]'), text)
+              assert!(!contains(text, s'[key]'), text)
+              assert!(contains(text, s'pull ghcr.io/x/user-service@sha256:9f86d081884c failed'), text)
+              true
+  - name: 'keep numbers'
+    inputs:
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout F offset 1766912345678 +100 lag 12 +1 day, 3 of 5 brokers, version 1.23.1, 99.95 %'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              text = encode_json(.)
+              assert_eq!(.mask, "1")
+              assert!(!contains(text, s'[secret]'), text)
+              assert!(!contains(text, s'[hash]'), text)
+              assert!(!contains(text, s'[token]'), text)
+              assert!(!contains(text, s'[phone]'), text)
+              assert!(!contains(text, s'x.x'), text)
+              assert!(!contains(text, s'[mail]'), text)
+              assert!(!contains(text, s'[key]'), text)
+              assert!(contains(text, s'offset 1766912345678 +100 lag 12 +1 day, 3 of 5 brokers, version 1.23.1, 99.95 %'), text)
+              true
+  - name: 'keep names of settings without a value'
+    inputs:
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout F the token is expired, the session has ended, password reset sent, phone verified'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              text = encode_json(.)
+              assert_eq!(.mask, "1")
+              assert!(!contains(text, s'[secret]'), text)
+              assert!(!contains(text, s'[hash]'), text)
+              assert!(!contains(text, s'[token]'), text)
+              assert!(!contains(text, s'[phone]'), text)
+              assert!(!contains(text, s'x.x'), text)
+              assert!(!contains(text, s'[mail]'), text)
+              assert!(!contains(text, s'[key]'), text)
+              assert!(contains(text, s'the token is expired, the session has ended, password reset sent, phone verified'), text)
+              true
+  - name: 'keep 12 digits of the digest of an image'
+    inputs:
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout F pull ghcr.io/x/user-service@sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08 failed'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              text = encode_json(.)
+              assert_eq!(.mask, "1")
+              assert!(!contains(text, s'7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08'), text)
+              assert!(contains(text, s'user-service@sha256:9f86d081884c failed'), text)
+              true
+  - name: 'keep neighbours of 10.x hidden'
+    inputs:
+      - insert_at: container_parts
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_user-service-web-6d6_0a1b/user-service/0.log
+          message: '2026-12-28T10:00:00Z stdout F a 110.1.2.3 b 100.10.1.2 c 11.10.3.4 d 128.0.0.1 e 126.1.1.1 f 172.16.5.4 g 210.10.9.8'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              text = encode_json(.)
+              assert_eq!(.mask, "1")
+              assert!(!contains(text, s'.2.3'), text)
+              assert!(!contains(text, s'.1.2 '), text)
+              assert!(!contains(text, s'.3.4'), text)
+              assert!(!contains(text, s'.0.1 '), text)
+              assert!(!contains(text, s'.1.1 '), text)
+              assert!(!contains(text, s'.5.4'), text)
+              assert!(!contains(text, s'.9.8'), text)
+              assert!(contains(text, s'110.1.x.x'), text)
+              assert!(contains(text, s'100.10.x.x'), text)
+              assert!(contains(text, s'11.10.x.x'), text)
+              assert!(contains(text, s'128.0.x.x'), text)
+              assert!(contains(text, s'126.1.x.x'), text)
+              assert!(contains(text, s'172.16.x.x'), text)
+              assert!(contains(text, s'210.10.x.x'), text)
+              true

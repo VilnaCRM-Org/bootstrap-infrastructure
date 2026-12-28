@@ -220,9 +220,21 @@ the key.
 
 - The trace id of an edge line is the ray id of Cloudflare (`CF-Ray`), which a visitor sees on
   an error page of Cloudflare. A backend has to log it, or its own `trace_id`, to be found by it.
-- The collector cuts known forms of passwords, tokens, keys, mail addresses and logins out of
-  `app` lines, and shortens addresses to `203.0.x.x` or `2001:db8:x`. No pattern knows every
+- The collector masks `app` lines of every namespace before they are stored: passwords, tokens, keys, `Authorization` and
+  `Cookie` headers, logins in addresses, mail addresses, phone numbers with a plus, fields with the name of a person,
+  a passport or a bank card, session ids,
+  digests of credentials and every SHA-256. Client addresses become `203.0.x.x` or `2001:db8:x`. No pattern knows every
   secret, so a program must not log one. `app` lines never go to the archive.
+- What an incident needs stays: the text of an error, trace ids, UUIDs, pod names, `10.x` and `127.x` addresses, which are only pods, Services,
+  nodes and the program itself, and the first 12 digits of an image digest.
+- `make test-platform-logs` sends a made-up record of each kind through the configuration that is deployed, and fails when one comes out.
+  `tests/unit/test_log_masking.py` fails when a kind loses its record or when something goes around the rules.
+- A line above 1 MiB, or one whose end does not come within 30 seconds, is not judged by halves. It becomes `[withheld: too long]` or `[withheld: no end]`,
+  and the rest of it is dropped too (`make test-platform-logs-split`). One case is left: when the collector itself restarts in the middle of a line above 16 KiB, it judges
+  the rest alone.
+- A name, a number in groups or a pass phrase without quotes is cut up to the next key, one of `; | & } "`, or the end of the line. So the text behind it can be missing.
+- `mask` is the version of these rules. After a new rule raise it in `files/collect.yaml` and `files/reader.yaml`: lines from before stay in the store until they
+  expire, but no [reader](kube-access.md#logs) sees them.
 - Two copies on the node itself are not filtered: the files of the containers under
   `/var/log/pods`, as today, and the audit file. The audit file holds the address of the API
   client and the command line of `kubectl exec`. Only root of the node can read it.
@@ -262,13 +274,13 @@ on the top level, from the namespaces `api-gateway` (kind `gateway`) and `user-s
 | `trace_id` | 32 hexadecimal digits, or the ray id |
 | `source_address` | one full address without a port; the line keeps only `203.0.0.0/16` or `2001:db8::/32` as `source_net` |
 
-The writers must keep three rules, because the container runtime cuts a line at 16 KiB and the
-collector judges each piece alone:
+The writers must keep three rules. The container runtime cuts a line at 16 KiB, and the collector joins the pieces again. Of a line
+above 1 MiB, or without its end after 30 seconds, only a marker with the pod and the time is stored:
 
 - In these namespaces a program prints only JSON with escaped texts. A program that prints a text
   of a client raw lets that client write an audit line of its own.
 - A value that a client chooses is shortened to 200 characters before it is logged.
-- An audit line stays below 8 KiB. A line above 16 KiB does **not** reach the archive.
+- An audit line stays below 8 KiB. A line above 1 MiB does **not** reach the archive.
 
 ## Memory and disk
 
@@ -280,6 +292,7 @@ Measured on one machine with the images and the configuration of this repository
 | Reader of the blocks, one pod | 56 MiB | 64 MiB with 2000 events in each answer | 64 MiB | 128 MiB |
 | VictoriaLogs, one pod | 10 to 28 MiB | 156 MiB | 96 MiB | 256 MiB |
 | Proxy of prod (`vmauth`), one pod | 5 MiB | not measured | 16 MiB | 64 MiB |
+| Reader (`vmauth`), one pod, off | not measured | not measured | 16 MiB | 64 MiB |
 | Audit log in the API server | no difference seen (420 to 465 MiB with and without) | not measured | none | none |
 | Access log in Traefik | no difference seen (18 to 20 MiB) | not measured | none | none |
 | Rules at Cloudflare | none | none | none | none |

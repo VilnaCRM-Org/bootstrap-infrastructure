@@ -105,4 +105,17 @@ spec:
         - protocol: TCP
           port: 8080
     {{- end }}
+    {{- if and .Values.clusterView.enabled .Values.clusterView.logs }}
+    # The masked log lines (docs/kube-access.md, "Logs"): the proxy with a login, never the store.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: logs
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: victoria-logs-reader
+      ports:
+        - protocol: TCP
+          port: 9428
+    {{- end }}
 {{- end }}

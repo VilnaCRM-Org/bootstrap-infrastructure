@@ -974,6 +974,32 @@ def test_the_cluster_view_is_a_login_first_and_a_route_only_with_serve(
     assert declared == {key: value.inputs for key, value in expected.items()}
 
 
+def test_the_log_lines_are_a_path_of_the_view_with_the_same_login(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The first match counts, so the path stands before the host as a whole."""
+    settings = _settings(clusterView=_view(logs=True), **REAL_SETTINGS)
+    guard = _guard(monkeypatch)
+    rec = _run(monkeypatch, settings, stack="prod")
+    configs = rec.of("ZeroTrustTunnelCloudflaredConfig")
+    logs, view, last = configs["zt-config-main-ingress"]["config"]["ingresses"]
+    assert (logs["path"], logs["service"]) == (
+        guard.ZT_LOGS_PATH,
+        guard.ZT_LOGS_SERVICE,
+    )
+    assert "path" not in view and last == CATCH_ALL
+    assert logs["hostname"] == view["hostname"]
+    assert logs["origin_request"] == view["origin_request"]
+    assert logs["origin_request"]["access"]["required"] is True
+    expected = guard.zero_trust_expected(_guard_config(guard, "main", settings))
+    key = (guard.ZT_TUNNEL_CONFIG_TYPE, "zt-config-main-ingress")
+    declared = _camel_inputs([logs, view, last])
+    slots = (guard.ZT_LOGS_AUDIENCE_SLOT, guard.ZT_VIEW_AUDIENCE_SLOT)
+    for rule, slot in zip(declared, slots, strict=False):
+        rule["originRequest"]["access"]["audTags"] = [slot]
+    assert expected[key].inputs["config"]["ingresses"] == declared
+
+
 def test_only_the_cluster_view_has_the_login_for_agents(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1045,6 +1071,7 @@ def test_the_cluster_view_is_off_unless_it_is_a_true_boolean(
         (_view(enabled=False, teamDomain=1), "must be <team>"),
         (_view(enabled=False), "serve requires enabled"),
         (_view(enabled="true"), "serve requires enabled"),
+        (_view(serve=False, logs=True), "logs requires serve"),
     ],
 )
 def test_the_cluster_view_is_refused_by_the_program_and_the_guard(
