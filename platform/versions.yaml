@@ -307,7 +307,7 @@ addons:
       path: platform/addons/databases
       # renovate: datasource=helm registryUrl=https://cloudnative-pg.github.io/charts depName=cloudnative-pg addon=databases
       version: 0.30.0
-      digest: sha256:7e9889def28e6fd5672ab22404c3a5b1855124449f27e340c80be4e1f26dd190
+      digest: sha256:c42a8d6211ea005738b939463b9af30521c30aff0866b7390cf94dd6268efa01
     # CloudNativePG 1.31.0, the youngest part.
     released: 2026-12-10
     adopted: 2026-12-24
@@ -535,7 +535,7 @@ addons:
       path: platform/addons/logs
       upstream: false
       version: 0.1.0
-      digest: sha256:3cf9e892ddca652978297f0b17542307c69338f78f566f0890d4760f4a7ae1ea
+      digest: sha256:afb9e45d7781f8f8ea04ef958966ff6226996bf22b14106629a48d78e4a89109
     released: 2026-11-30
     adopted: 2026-12-27
     images:
@@ -674,7 +674,7 @@ addons:
       path: platform/addons/api-gateway-secrets
       upstream: false
       version: 0.1.0
-      digest: sha256:e959a29f72600dc0896621a6f0100efe7537d0117383344705e63fec8f4acf03
+      digest: sha256:9c42799dda2b528acf74f8f1b990318c02b2505c6a5839757cc16846d40f55c3
     # Own chart without images; released is the date of the pinned Kubernetes
     # 1.34.13, the only upstream it depends on.
     released: 2026-10-28
@@ -726,7 +726,7 @@ addons:
       path: platform/addons/valkey
       upstream: false
       version: 0.1.0
-      digest: sha256:f189467b3bd62bcf3cda1529381d19c118f743f3dc75396a3815e36cccb76c17
+      digest: sha256:b962db1baffcee62eb3ac2f9eb1345ff2312c358af678a6bf5ae0603918a38b1
     released: 2026-12-13
     adopted: 2026-12-27
     images:
