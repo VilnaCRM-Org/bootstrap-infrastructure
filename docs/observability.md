@@ -486,15 +486,15 @@ allowed host, so a visitor could read every path of the store and also delete it
 add-ons and the quotas of the tenants request (S4.9). It fails, and names the add-on, when one
 requests more than its share of the plan, when an add-on brings pods of a kind that it cannot
 count, such as a CronJob, or when the sum is above 60 percent of the memory or 70
-percent of the CPUs of the nodes that are left with one node down. On 2026-12-24:
+percent of the CPUs of the nodes that are left with one node down. On 2026-12-28:
 
 | Cluster | Judged with | Memory requests | Memory if every limit is reached | CPU requests |
 | --- | --- | --- | --- | --- |
-| Test | its one node, 24 GB | 5.1 GB (21 percent) | 9.0 GB | 1.5 (18 percent) |
-| Prod | 2 of 3 nodes, 48 GB | 6.4 GB (13 percent) | 12.4 GB | 2.7 (17 percent) |
+| Test | its one node, 24 GB | 9.1 GB (38 percent) | 20.6 GB | 3.3 (42 percent) |
+| Prod | 2 of 3 nodes, 48 GB | 14.2 GB (30 percent) | 32.5 GB | 5.4 (34 percent) |
 
-These are the values in Git, not a measurement. Argo CD sets no request and no limit, so it counts
-with the 0.45 GB of the plan and no CPU, and nothing would stop it from using more. k3s and the system count
+These are the values in Git, not a measurement. Argo CD requests what its 0.45 GB of the plan allow, but
+used about 0.58 GB in prod on 2026-12-28. Its limits stop it from taking a whole node. k3s and the system count
 with estimates of their memory only: 2.35 GB for test and 1.03 GB for each node of prod. A few add-ons request more
 than the plan gave them, first of all Argo Rollouts with 268 MB instead of 70 MB. The check allows
 what is set now, and the comment at `SHARES` in the script names each of them.
