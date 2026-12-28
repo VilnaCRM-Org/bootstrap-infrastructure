@@ -169,7 +169,7 @@ VECTOR_IMAGE = ghcr.io/vectordotdev/vector:0.63.0-distroless-static@sha256:44d58
 PLATFORM_LOGS = platform/addons/logs
 FLAG_EVENTS = charts/flag-events
 
-.PHONY: test-platform-logs test-platform-logs-start test-platform-logs-split test-platform-logs-reader test-platform-metrics-view test-flag-events
+.PHONY: test-platform-logs test-platform-logs-start test-platform-logs-split test-platform-logs-safe platform-log-names test-platform-logs-reader test-platform-metrics-view test-flag-events
 .PHONY: test-platform-tree test-platform-tenancy test-platform-cluster
 test-platform-tree: ## Check the platform tree offline (PT001-PT014, PT017), size the database connections and run its unit tests at 100% coverage.
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_tree.py check
@@ -184,8 +184,10 @@ test-platform-logs: ## Run the pipeline and the alerts of the add-on logs in Vec
 	mkdir -p $(OBSERVABILITY_RULES)
 	python3 ./tests/docker/logs/masking_cases.py > $(OBSERVABILITY_RULES)/masking.json
 	python3 ./tests/docker/logs/masking_compare.py
+	python3 ./tests/docker/logs/worst_lines.py
 	docker run --rm --network none -e VECTOR_NODE_NAME=node-test -v "$(CURDIR)/$(PLATFORM_LOGS):/logs:ro" \
 		-v "$(CURDIR)/$(OBSERVABILITY_RULES)/masking.json:/masking.json:ro" \
+		-v "$(CURDIR)/$(PLATFORM_LOGS)/files/names.csv:/etc/vector/names.csv:ro" \
 		$(VECTOR_IMAGE) test /logs/files/collect.yaml /logs/files/archive.yaml /logs/tests/vector.yaml /masking.json
 	docker run --rm --network none -v "$(CURDIR)/$(PLATFORM_LOGS):/logs:ro" \
 		-v "$(CURDIR)/tests/fixtures/platform/logs/token:/etc/cloudflare:ro" \
@@ -203,7 +205,17 @@ test-platform-logs-start: ## Start the add-on logs on three made-up nodes full o
 test-platform-logs-split: ## Give the collector of the add-on logs lines in pieces, also over a new file and a restart: a marker comes out, never a part of the text.
 	python3 ./tests/docker/logs/split_lines.py
 
-test-platform-logs-reader: ## Ask for log lines through the proxy of the readers, with the pinned store and proxy: only masked lines come back.
+test-platform-logs-safe: ## Send lines with secrets that no masking rule finds through the collector: the record for readers holds nothing of their text.
+	python3 ./tests/docker/logs/safe_lines.py
+
+platform-log-names: ## Make the list of names that a safe log record may hold, from the source of the services on main. Needs the network.
+	rm -rf .artifacts/log-names
+	mkdir -p .artifacts/log-names
+	for name in user-service api-gateway-service; do \
+		git clone --quiet --depth 1 --no-checkout "https://github.com/VilnaCRM-Org/$$name" ".artifacts/log-names/$$name" || exit 1; done
+	python3 ./scripts/platform_log_names.py .artifacts/log-names/user-service .artifacts/log-names/api-gateway-service
+
+test-platform-logs-reader: ## Ask for log lines through the proxy of the readers, with the pinned store and proxy: only safe records come back.
 	python3 ./tests/docker/logs/reader.py
 
 test-platform-metrics-view: ## Ask the metrics through the proxy of the cluster view, with the pinned store and proxy: queries pass, writes and deletes do not.
@@ -220,6 +232,7 @@ test-platform-tenancy: ## Render and check the tenancy chart and catalog (TN001-
 	$(MAKE) test-platform-logs
 	$(MAKE) test-platform-logs-start
 	$(MAKE) test-platform-logs-split
+	$(MAKE) test-platform-logs-safe
 	$(MAKE) test-platform-logs-reader
 	$(MAKE) test-platform-metrics-view
 	$(MAKE) test-flag-events

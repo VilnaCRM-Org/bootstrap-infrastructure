@@ -31,6 +31,8 @@ FAILED = "query failed"
 KEY_MARK = "[key]"
 SECRET_MARK = "[secret]"
 HOST = "x.test"
+# The field behind the hidden one, as it stands in the record.
+AFTER_IT = 'n\\":7'
 MASKS = ("secret", "hash", "token", "phone", "mail", "key")
 
 # Kind, the fields of the JSON record, the plain text, what must go, what must stay.
@@ -319,7 +321,31 @@ LINES: tuple[Line, ...] = (
         "mask a key that comes twice",
         '{"password":"MARK","password":null,"n":7}',
         ["MARK"],
-        ['n\\":7'],
+        [AFTER_IT],
+    ),
+    (
+        "mask limits: a long list behind a name",
+        json.dumps({"a": ["pwd", *["MARK"] * 99], "n": 7}),
+        ["MARK"],
+        ["pwd", AFTER_IT],
+    ),
+    (
+        "mask limits: an object with many keys and one name",
+        json.dumps({"a": {**{f"k{n}": "MARK" for n in range(70)}, "pwd": 1}, "n": 7}),
+        ["MARK"],
+        ['a\\":\\"[secret]', AFTER_IT],
+    ),
+    (
+        "mask limits: an object with many names",
+        json.dumps({"a": {f"pwd{n}": "MARK" for n in range(20)}, "n": 7}),
+        ["MARK"],
+        ['a\\":\\"[secret]', AFTER_IT],
+    ),
+    (
+        "mask limits: too many values",
+        json.dumps({"a": ["MARK"] * 1100, "pwd": 1}),
+        ["MARK"],
+        ["[withheld: too many values]"],
     ),
     (
         "keep neighbours of 10.x hidden",
@@ -629,6 +655,13 @@ def cases() -> list[Any]:
     checks.append(f"assert!(contains(text, {quoted('203.0.x.x')}), text)")
     name = "keep a decision of the gateway, which iam-control reads back"
     found.append(case(name, sent, PODS[5], checks))
+    # Both are labels next to the masked text, so no free text may get there.
+    for form, trace in (("a word", "MARKMARK12"), ("a UUID", f"{UUID}01")):
+        text = json.dumps({"trace_id": trace, "level": "MARKER", "message": FAILED})
+        checks = ["assert!(!exists(.trace_id) && !exists(.level))"]
+        found.append(
+            case(f"drop a trace id or level that is {form}", text, USER_POD, checks)
+        )
     return found
 
 

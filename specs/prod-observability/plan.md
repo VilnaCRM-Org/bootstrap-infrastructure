@@ -89,7 +89,7 @@ mail addresses hidden, and the code and CI must prevent leaks.
 | --- | --- | --- |
 | E1 | The collector masks every namespace before storing, and withholds a line that the runtime cut at 16 KiB. Without that, a password on the cut passed as two halves | On in both clusters |
 | E2 | Pod logs in the cluster view stay closed for every namespace: Radar cannot mask them and reads no log store ([table](../../docs/kube-access.md#logs)) | Closed, with a check |
-| E3 | A reader proxy with a login, behind the login of the view, for masked lines of programs only | Built, off until the owner seals a password |
+| E3 | A second, safe record of each application line from known parts only, and a reader proxy with a login, behind the login of the view, for that record alone | Built, off until the owner seals a password |
 | E4 | CI sends a record of each kind through the real collector, and refuses a way to logs that goes around the masking | On |
 
 Client addresses keep 16 bits (IPv6: 32), as before. The review of the services asked for 24 and 48. The shorter form hides more, and no question so far needed the longer one.
@@ -97,7 +97,10 @@ Client addresses keep 16 bits (IPv6: 32), as before. The review of the services 
 The rules fail closed. Five rounds of review each found a new way to write a value that a rule for the end of a value did not know. So no rule looks for the end:
 a key in JSON loses its whole value, and a text loses everything behind the name of a secret. The price is text behind such a name in an error line.
 
-Order: masking is live first. The reader enforces it: it shows only lines with the version of the rules that it names.
+The security review then showed that rules for names never end. So the masking stays for what is stored, and readers get an allow-list: the safe record has no text
+of the program. Next step, not built: constant messages from a reviewed list, one service at a time.
+
+Order: masking is live first. The reader enforces it: it shows only records with the version of the rules that it names.
 
 ## Decisions of the owner that stay open
 

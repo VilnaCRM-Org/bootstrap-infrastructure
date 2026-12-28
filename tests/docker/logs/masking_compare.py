@@ -29,9 +29,16 @@ INSIDE = re.compile(r"\b(?:10|127)(?:\.\d{1,3}){3}\b")
 EMPTY = ("null", "true", "false")
 
 
-def rules() -> str:
-    """The program of container_lines, without a parser for YAML."""
-    text = CONFIG.read_text(encoding="utf-8").split("\n  container_lines:\n")[1]
+def pinned() -> str:
+    """The image of the collector."""
+    makefile = (ROOT / "Makefile").read_text(encoding="utf-8")
+    ((image),) = re.findall(r"^VECTOR_IMAGE = (\S+)$", makefile, re.MULTILINE)
+    return image
+
+
+def rules(step: str = "container_lines") -> str:
+    """The program of one step, without a parser for YAML."""
+    text = CONFIG.read_text(encoding="utf-8").split(f"\n  {step}:\n")[1]
     block = text.split("    source: |-\n")[1]
     lines = []
     for line in block.splitlines():
@@ -71,8 +78,7 @@ def words(text: str) -> Counter[str]:
 
 def main() -> int:
     """Compare, and print the lines that show too much."""
-    makefile = (ROOT / "Makefile").read_text(encoding="utf-8")
-    ((image),) = re.findall(r"^VECTOR_IMAGE = (\S+)$", makefile, re.MULTILINE)
+    image = pinned()
     listed = [
         case["inputs"][0]["log_fields"]["message"].removeprefix(HEAD)
         for case in cases()

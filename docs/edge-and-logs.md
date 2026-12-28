@@ -216,7 +216,8 @@ the key.
 | `audit` | time, user, verb, object, status, program name; the change itself for RBAC, network policies, admission rules, Argo CD projects and namespaces | content of a Secret, ConfigMap or token, command line of `kubectl exec`, addresses |
 | `block` | time, host, method, status, country, ray id, action, rule id, ruleset id, source of the rule | path, query string, client address, body, user agent |
 | `gateway`, `auth` | the fields of the [contract below](#audit-lines-of-the-gateway-and-of-user-service) | everything else |
-| `app` | the line of the program, its trace id and level | see below |
+| `app` | the masked line of the program, its trace id and level. **Not approved for reading**, see below | see below |
+| `safe` | for the applications only, a second record of each line: time, namespace, pod, container, stream, level, HTTP status, duration, trace id or ray id, module, file and line in the source | any text of the program, not even masked |
 
 - The trace id of an edge line is the ray id of Cloudflare (`CF-Ray`), which a visitor sees on
   an error page of Cloudflare. A backend has to log it, or its own `trace_id`, to be found by it.
@@ -224,6 +225,11 @@ the key.
   `Cookie` headers, logins in addresses, mail addresses, phone numbers with a plus, fields with the name of a person,
   a passport or a bank card, session ids, digests of credentials and every SHA-256. Client addresses become `203.0.x.x` or `2001:db8:x`. No pattern knows every
   secret, so a program must not log one. `app` lines never go to the archive.
+- **Nobody may read the masked text.** These pass the rules, and a review showed each: a name with a space (`API key: x`), a value that is a plain word
+  behind a name without a sign (`password is x`), the arguments of a stack trace, a value without any name (a row of a database, a card number, a value on the next line),
+  a name in another alphabet, and every encoding (base64, hex, a list of bytes). Readers get the [`safe` record](kube-access.md#logs) only.
+- One line cannot hold the collector. A list above 64 items, an object above 64 keys or with more than 16 names goes as a whole, and a line with more than 1000 values
+  becomes `[withheld: too many values]`. `tests/docker/logs/worst_lines.py` measures the worst shapes of 16 KB.
 - What an incident needs stays: the text of an error, trace ids, UUIDs, pod names, `10.x` and `127.x` addresses, which are only pods, Services,
   nodes and the program itself, and the first 12 digits of an image digest.
 - `make test-platform-logs` sends a made-up record of each kind through the configuration that is deployed, and fails when one comes out.
@@ -242,8 +248,8 @@ the key.
 - The fields of a line that went through these rules are in the order of the alphabet.
 - 6000 random lines with secrets in changing signs, quotes and up to three levels of escapes go through the rules, and none may bring its secret out. The seed is
   fixed, so a failure can be repeated. `tests/docker/logs/masking_compare.py` also runs the rules that were live before on the same lines: what they hid must stay hidden.
-- `mask` is the version of these rules. After a new rule raise it in `files/collect.yaml` and `files/reader.yaml`: lines from before stay in the store until they
-  expire, but no [reader](kube-access.md#logs) sees them.
+- `mask` is the version of the rules for both records. After a new rule raise it in `files/collect.yaml` and `files/reader.yaml`, and add its digest to `RULES` in
+  `tests/unit/test_log_masking.py`, which fails otherwise. Lines from before stay in the store until they expire, but no [reader](kube-access.md#logs) sees them.
 - Two copies on the node itself are not filtered: the files of the containers under
   `/var/log/pods`, as today, and the audit file. The audit file holds the address of the API
   client and the command line of `kubectl exec`. Only root of the node can read it.
@@ -418,6 +424,12 @@ What to know in test:
 - **It can also remove old lines and stop the store, only by writing a lot** (both seen in a container). Above the disk
   limit the store deletes its oldest day, and lines dated tomorrow count too. A fast stream of large pushes took it over its
   256 MiB of memory within seconds. No alert names either case, and `LogStoreDown` can miss a store that keeps restarting.
+
+- **It could forge records**, also `safe` ones, which a reader or an agent would then believe. No reader exists in test today.
+
+Proposal, not built: turn on the proxy of prod in test too (`proxy.enabled: true`, `gateway.enabled: false`) and point `accessLog.queryUrl` of the gateway to it.
+Its two addresses cannot write, so all three points above go. It needs the right of Sealed Secrets to write into `logs` in test, as in prod, and a password from
+the owner, so it needs the owner's yes. Do it before a reader opens in test.
 
 In both:
 

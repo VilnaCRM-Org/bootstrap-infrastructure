@@ -1,5 +1,5 @@
 {{- if and .Values.enabled .Values.reader.enabled }}
-# The way of people and AI agents to the masked lines (docs/kube-access.md, "Logs"). They come
+# The way of people and AI agents to the safe records of the applications (docs/kube-access.md, "Logs"). They come
 # from the connector, behind the login of Cloudflare Access, and need this login as well.
 apiVersion: v1
 kind: ConfigMap

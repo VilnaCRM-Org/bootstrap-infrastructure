@@ -128,6 +128,7 @@ def run(folder: Path, image: str) -> None:
     argv = ["run", "--detach", "--name", NAME, "--network", "none", "--volume"]
     argv += [f"{folder}/pods:/var/log/pods:ro", "--volume"]
     argv += [f"{CONFIG}:/etc/vector/collect.yaml:ro", "--volume"]
+    argv += [f"{CONFIG.with_name('names.csv')}:/etc/vector/names.csv:ro", "--volume"]
     argv += [f"{folder}/console.yaml:/etc/vector/console.yaml:ro", "--volume"]
     docker(*argv, "/vector-data-dir", image, "--config-dir", "/etc/vector")
 
