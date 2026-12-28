@@ -1,3 +1,10 @@
 # The Roles. A Secret comes with its sealed value (docs/backend-launch.md, "Option 1 in detail").
 enabled: true
 gatewayNamespace: api-gateway
+# Only in prod: the login at the proxy of the log store (docs/edge-and-logs.md, "The proxy of
+# prod"). In test `iam-control` reads the store without a login.
+secrets:
+  iam-control-log-store:
+    key: password
+    encrypted: ""
+    readers: [iam-control]
