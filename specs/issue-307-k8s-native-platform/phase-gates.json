@@ -237,7 +237,7 @@
           "stories": [
             "S5.4"
           ],
-          "fact": "Kafka is on main since 2026-12-26 (pull request 902), off in test and prod.",
+          "fact": "Kafka is on main since 2026-12-26 (pull request 902), and the values of test and prod switch it on.",
           "record": ""
         },
         {
@@ -306,7 +306,7 @@
           "stories": [
             "S23.1"
           ],
-          "fact": "It installs. PostgreSQL, Kafka and flags are not in it yet.",
+          "fact": "It installs. PostgreSQL is not in it yet.",
           "record": null
         },
         {

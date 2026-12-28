@@ -32,7 +32,7 @@ A share counts stories, not days of work. Dropped stories are left out of it.
 | E20 | 4 | 1 | 3 | 0 | 0 | 0 | 25 % | 100 % |
 | E21 | 6 | 2 | 4 | 0 | 0 | 0 | 33 % | 100 % |
 | E22 | 4 | 1 | 3 | 0 | 0 | 0 | 25 % | 100 % |
-| E23 | 6 | 1 | 5 | 0 | 0 | 0 | 16 % | 100 % |
+| E23 | 6 | 2 | 4 | 0 | 0 | 0 | 33 % | 100 % |
 | E24 | 5 | 0 | 3 | 0 | 2 | 0 | 0 % | 60 % |
 | E25 | 6 | 1 | 5 | 0 | 0 | 0 | 16 % | 100 % |
 | E26 | 4 | 2 | 1 | 0 | 1 | 1 | 50 % | 75 % |
@@ -50,9 +50,9 @@ A share counts stories, not days of work. Dropped stories are left out of it.
 | E38 | 12 | 1 | 10 | 0 | 1 | 0 | 8 % | 91 % |
 | E39 | 14 | 2 | 10 | 0 | 2 | 0 | 14 % | 85 % |
 | M-WEB | 61 | 32 | 29 | 0 | 0 | 0 | 52 % | 100 % |
-| All | 378 | 86 | 261 | 0 | 31 | 30 | 22 % | 91 % |
+| All | 378 | 87 | 260 | 0 | 31 | 30 | 23 % | 91 % |
 
-## Issues that can be closed (11)
+## Issues that can be closed (12)
 
 Every criterion is met on `main`, or a recorded decision moved or changed it.
 `uv run python scripts/story_register.py close` prints the commands and
@@ -62,6 +62,7 @@ closes them.
 | Story | Issue | Title | Evidence |
 | --- | --- | --- | --- |
 | S1.1 | [#382](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/382) | Pulumi project `pulumi/clusters` skeleton | pulumi/clusters has the stacks main and rehearsal with exact provider pins and a pin guard (#782); unit tests run at 100% branch coverage. |
+| S23.2 | [#607](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/607) | Denial, provision and flag evaluation tests | PR #903 merged the denial test in platform-ci.yml. The flag test is there too, and PR #960 added the kafka-provision test. |
 | S26.4 | [#626](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/626) | Envoy Gateway matrix | Closed as not needed by its own second criterion: both earlier candidates passed every blocking criterion (ADR-52, p0-records.md). |
 | S33.9 | [#671](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/671) | No session state under the Pooler | make pooler-safety refuses SET and advisory locks; the suite passed 742 of 742 through PgBouncer in a second run, after 734 of 736 in the first (gate-runs.md), and runs on a schedule. |
 | S34.3 | [#677](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/677) | Citus CI guard | The workflow citus-guard.yml distributes the migrated tables on Citus with PostgreSQL 18 and proves that broken tables fail. |

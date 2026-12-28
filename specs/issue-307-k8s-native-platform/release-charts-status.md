@@ -1,8 +1,8 @@
 # Status of the release and chart stories
 
 State of 2026-12-26, after the branch that adds this file. The stories are in [epics.md](epics.md).
-Everything that would change a running cluster is off or is only a file. The owner accepted the proposals 6 and 7 of
-[the list](#decisions-for-the-owner) on 2026-12-27; the others are open here.
+Everything that would change a running cluster is off or is only a file. The owner accepted the
+[eight decisions](#decisions-of-the-owner) on 2026-12-27.
 
 - **Done**: every criterion is met without a live system.
 - **Part**: the rest is named, and it cannot be done in this repository today.
@@ -29,7 +29,10 @@ Everything that would change a running cluster is off or is only a file. The own
 | S36.33 (#715) Runner image to GHCR | Dropped by the [owner](owner-decisions.md#dropped-stories) | There is no controller and no runner image any more. The last AWS material is gone since #924. No CI check refuses a reference to ECR in general |
 | S36.41 (#723) Reviewer on prod | Dropped by the [owner](owner-decisions.md#dropped-stories) | Against the automatic promotion, see decision 6 |
 
-## Decisions for the owner
+## Decisions of the owner
+
+The owner accepted all eight as recommended on 2026-12-27. That changes plans, not a cluster: each upgrade and
+each switch still needs its own reviewed step.
 
 1. **Kubernetes 1.34 has no support since 2026-10-27.** Recommended: upgrade test to 1.35 now, and prod
    14 days later, then 1.36 and 1.37 the same way. After that the age check can fail in CI.

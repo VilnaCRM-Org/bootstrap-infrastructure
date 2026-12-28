@@ -155,7 +155,8 @@ metadata:
     {{- include "kafka.exporterUserSelector" . | nindent 4 }}
     app.kubernetes.io/managed-by: {{ .Release.Service }}
 spec:
-  schedule: "*/10 * * * *"
+  # Apart from the Jobs that start every 5 minutes, such as user-service-reap.
+  schedule: "8-59/10 * * * *"
   concurrencyPolicy: Forbid
   startingDeadlineSeconds: 300
   successfulJobsHistoryLimit: 1

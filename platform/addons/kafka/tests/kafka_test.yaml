@@ -176,6 +176,7 @@ tests:
       - equal:
           path: spec.jobTemplate.spec.template.spec.containers[0].command
           value: [/bin/bash, /exporter-user/app/exporter-user.sh]
+      - equal: {path: spec.schedule, value: "8-59/10 * * * *"}
       - equal: {path: spec.jobTemplate.spec.template.spec.automountServiceAccountToken, value: false}
       - equal:
           path: spec.jobTemplate.spec.template.spec.volumes[3].secret

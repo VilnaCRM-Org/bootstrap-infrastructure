@@ -4,11 +4,11 @@
 
 | Component | Version | Licence | In the client bundle |
 | --- | --- | --- | --- |
-| `docker.io/apache/kafka` | 4.3.2 | Apache-2.0 | no: Event bus of our own backend services |
+| `docker.io/apache/kafka` | 4.3.2 | Apache-2.0 | yes |
 | `docker.io/axllent/mailpit` | v1.34.1 | MIT | no: Mail catcher of our own test cluster |
 | `docker.io/bitnami/sealed-secrets-controller` | 0.41.2 | Apache-2.0 | yes |
 | `docker.io/cloudflare/cloudflared` | 2026.12.0 | Apache-2.0 | yes |
-| `docker.io/danielqsj/kafka-exporter` | v1.12.0 | Apache-2.0 | no: Metrics of the event bus of our own backend services |
+| `docker.io/danielqsj/kafka-exporter` | v1.12.0 | Apache-2.0 | yes |
 | `docker.io/gofeatureflag/go-feature-flag` | v1.59.1 | MIT | yes |
 | `docker.io/grafana/k6` | 1.8.3 | AGPL-3.0-only | no: Synthetic load of our own website, off in the chart vilna-service by default |
 | `docker.io/library/python` | 3.14.10-alpine3.24 | Python-2.0 | yes |

@@ -31,7 +31,7 @@ them still needs and from whom, and the order in which they are switched on in t
 | Sealed Secrets | The namespaces of three services are listed. The add-on is on in test and prod |
 | Observability, edge | They render the same objects as before |
 | Library chart `vilna-service` | Version 0.12.0 with the egress classes `mail` and `logs` is published and signed, 0.13.0 too. 0.14.0 follows with the merge that adds it. No service uses one of them before its own pull request |
-| `release-pr.yml` | A manual run may name the four repositories. It refuses each one until its reviewed baseline is set. user-service has one. No new schedule. The check also knows the version lines of `Cargo.toml` and `Cargo.lock`, for every service |
+| `release-pr.yml` | A manual run may name the four repositories. It refuses each one until its reviewed baseline is set. user-service has one, and a schedule. The check also knows the version lines of `Cargo.toml` and `Cargo.lock`, for every service |
 
 **The gateway has two names.** Its tenant, namespace and Application are `api-gateway`, because the plan, the chart
 `vilna-service` and the network rules use this name. Its repository, chart and image are `api-gateway-service`.
@@ -382,7 +382,7 @@ Step 5 needs only the certificate from the escrow file, so it can run beside ste
 | g | The flag relay in prod. The owner keeps it off until a second way to stop a flag exists. Then `deploy/flags/prod.yaml`, a token of the relay and the steps QA, 1, 5, 25, 50 and 100 % (`docs/exposure-ladder.md` in user-service) | Every flag has its default, which is off |
 | h | A narrow `GATEWAY_TRUSTED_CIDRS`; today it is the whole pod network | Only the gateway may connect, and it does not run in prod |
 | i | The public host: the gateway in prod with its routes to user-service, the host `api`, the [client address](#owner-decisions) and an anonymous, uncached `GET /version.json` | This is the exposure itself |
-| j | The suites after a deploy ([Test gates](test-gates.md)) and a schedule for the promotion | They need the public host |
+| j | The suites after a deploy ([Test gates](test-gates.md)) | They need the public host |
 | k | The archive of the audit log for 400 days. Nobody has planned it | There are no events of users |
 | l | The signature policy in the cluster. Before it enforces, the commit of `service-publish.yml` that user-service pins must be in its list | `policy-controller` is off. The signatures are still checked before every release |
 
