@@ -345,7 +345,8 @@ waits for the next commit, so a later step must find the earlier one in the clus
    `platform/rbac/observability.yaml` (PT008, PT015). This restarts the operator and probably vmagent, so follow
    [the rule for the canaries](backend-launch.md#switch-on-the-metrics). Check the alerts.
 4. The same in prod. Its namespace came first, with the platform parts of the gateway. The rest is one merge, the switch of
-   [the gateway in prod](backend-launch.md#the-gateway-in-prod): none of these parts fails while another one is still missing.
+   [the gateway in prod](backend-launch.md#the-gateway-in-prod): each part waits until the others are there. The project of Sealed Secrets
+   already allows `logs`, so no sync of it can be refused.
 
 Search from an admin machine, through Cloudflare Access:
 

@@ -6,6 +6,9 @@ apiServer:
 # The certificate comes from the private CA of the cluster (docs/kafka.md).
 tlsCopy:
   enabled: true
+# The gateway gets its new login without a restart (docs/valkey.md, "The login of the gateway").
+gatewayLogin:
+  enabled: true
 # Named gap: the owner seals it (docs/kafka.md, "Owner steps").
 sealed:
   acl:
