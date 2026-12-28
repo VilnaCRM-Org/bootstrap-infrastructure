@@ -45,7 +45,7 @@ export PATH="$HOME/.local/bin:$PATH" KUBECONFIG="$HOME/.config/vilna-kube/test-$
 Run the other commands in this first terminal, in this order. Stop at the first one that does not show what must be seen.
 
 **1. The backup exists, and nothing is left of an earlier drill.** Must be seen: `Cluster in healthy state`, a backup with the phase
-`completed`, and nothing from the second command. If it prints something, make sure
+`completed`, and nothing from the second command, which leaves out the objects of the [weekly drill](postgres-restore-drill.md). If it prints something, make sure
 that it is no drill of somebody else that still runs. Then do step 9 first: else the drill compares an old copy.
 
 ```bash
@@ -53,7 +53,7 @@ kubectl -n databases get clusters.postgresql.cnpg.io,backups.postgresql.cnpg.io
 ```
 
 ```bash
-kubectl -n databases get clusters.postgresql.cnpg.io,objectstores.barmancloud.cnpg.io,sealedsecrets,secrets,configmaps,jobs,pvc,networkpolicies -o name | grep -E 'restore|users-drill'
+kubectl -n databases get clusters.postgresql.cnpg.io,objectstores.barmancloud.cnpg.io,sealedsecrets,secrets,configmaps,jobs,pvc,networkpolicies -o name | grep -E 'restore|users-drill' | grep -v '/restore-drill'
 ```
 
 **2. Write the test rows.** One row every 5 seconds for 5 minutes, then 90 seconds of waiting. Must be seen at the end: 60 `rows`, a

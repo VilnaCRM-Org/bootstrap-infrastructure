@@ -16,8 +16,12 @@ restoreDrill:
   # state of that many hours ago; that fails when nothing was written to `pg` since then.
   # Set per environment.
   drills: {}
-  # A query for each database that must give `t`, in place of `SELECT true`.
-  smoke: {}
+  # A query for each database that must give `t`, in place of `SELECT true`. The services of
+  # these two have made their tables, so a copy without any is no restore of them. `core` has
+  # no service yet.
+  smoke:
+    gateway: &tables SELECT count(*) > 0 FROM pg_tables WHERE schemaname NOT IN ('pg_catalog', 'information_schema')
+    users: *tables
   # `pg` archives an open WAL segment after 60 seconds.
   settleSeconds: 90
   # A restore that takes longer fails. The whole Job gets 30 minutes more.

@@ -407,6 +407,40 @@ def test_a_lost_report_does_not_change_the_verdict(
     assert "note: the report was not sent (HTTPError)" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize(
+    ("setup", "message"),
+    [
+        ({}, "restored in 10 seconds\nPASS core\nrestore drill passed"),
+        (
+            {"create_status": 403},
+            "the scratch cluster was refused (status 403)\nFAIL the restore\n"
+            "restore drill FAILED",
+        ),
+    ],
+)
+def test_the_last_message_has_the_verdict_and_no_number_of_rows(
+    cluster: Cluster, tmp_path: Path, setup: dict[str, Any], message: str
+) -> None:
+    for key, value in setup.items():
+        setattr(cluster, key, value)
+    cluster.restore()
+    write(cluster.work, rd.RESTORED, {"public.secret": (3, 1)})
+    path = tmp_path / "message"
+    cluster.main("verdict", "--alone", f"--message={path}", "core")
+    assert path.read_text() == message
+
+
+def test_a_lost_message_does_not_change_the_verdict(
+    cluster: Cluster, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cluster.restore()
+    write(cluster.work, rd.RESTORED, {"a": (1, 1)})
+    path = tmp_path / "no-folder" / "message"
+    assert cluster.main("verdict", "--alone", f"--message={path}", "core") == 0
+    out = capsys.readouterr().out
+    assert "note: the message was not written (FileNotFoundError)" in out
+
+
 # ----------------------------------------------------------------- by hand and effects
 
 

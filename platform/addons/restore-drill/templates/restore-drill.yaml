@@ -275,6 +275,7 @@ spec:
                 - -B
                 - /app/restore_drill.py
                 - verdict
+                - --message=/dev/termination-log
                 - --work=/work
                 - --cluster=/app/cluster-{{ $kind }}.json
                 {{- if not $entry.compare }}

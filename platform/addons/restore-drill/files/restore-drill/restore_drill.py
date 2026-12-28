@@ -14,7 +14,9 @@ and neither a password nor a row is printed.
 
 With ``--report`` the verdict also goes to alert-bridge, which writes it into a public
 issue (docs/alert-bridge.md). So the report names each database and whether it passed;
-how many rows it has, and what is wrong, stays in the log of the Job.
+how many rows it has, and what is wrong, stays in the log of the Job. The same lines and
+the seconds of the restore become the last message of the pod, because the cluster view
+shows that and no log (docs/kube-access.md).
 """
 
 from __future__ import annotations
@@ -301,6 +303,14 @@ def send(drill: Drill, address: str, report: dict[str, Any]) -> None:
     print(f"note: the report was not sent ({reason})")
 
 
+def leave(path: Path, text: str) -> None:
+    """Write the last message of the container. Without it the verdict still counts."""
+    try:
+        path.write_text(text, encoding="utf-8")
+    except OSError as error:
+        print(f"note: the message was not written ({type(error).__name__})")
+
+
 def run_verdict(drill: Drill, args: argparse.Namespace) -> bool:
     """Judge the drill, delete the scratch cluster and return whether it passed."""
     result = json.loads((args.work / "restore.json").read_text(encoding="utf-8"))
@@ -324,7 +334,11 @@ def run_verdict(drill: Drill, args: argparse.Namespace) -> bool:
         if "seconds" in result:
             report["seconds"] = result["seconds"]
         send(drill, args.report, report)
-    print("restore drill passed" if passed else "restore drill FAILED")
+    end = "restore drill passed" if passed else "restore drill FAILED"
+    if args.message:
+        first = result.get("error") or f"restored in {result['seconds']} seconds"
+        leave(args.message, "\n".join([first, *lines, end]))
+    print(end)
     return passed
 
 
@@ -355,6 +369,7 @@ def build_parser() -> argparse.ArgumentParser:
         item.add_argument("--cluster", type=Path, required=True)
     item.add_argument("--alone", action="store_true", help="there is no source")
     item.add_argument("--report", default="", help="address of alert-bridge")
+    item.add_argument("--message", type=Path, help="file of the last message")
     item.add_argument("--drill", default="", help="the name in the report")
     item.add_argument("databases", nargs="+")
     item = commands.choices["restore"]

@@ -100,6 +100,30 @@ tests:
         documentSelector: {path: metadata.name, value: restore-drill-latest}
       - equal: {path: "spec.egress[1].ports[0].port", value: 8082}
         documentSelector: {path: 'spec.podSelector.matchLabels["app.kubernetes.io/name"]', value: restore-drill}
+  - it: leaves the verdict where the cluster view shows it
+    values: [restore-drill_on.yaml]
+    documentSelector: {path: metadata.name, value: restore-drill-latest}
+    asserts:
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].command
+          content: --message=/dev/termination-log
+  - it: asks the two services with tables for one, because an empty copy proves nothing
+    values: [restore-drill_on.yaml]
+    documentSelector: {path: metadata.name, value: restore-drill-smoke}
+    asserts:
+      - matchRegex: {path: data.users, pattern: count.*pg_tables}
+      - matchRegex: {path: data.gateway, pattern: count.*pg_tables}
+      - notExists: {path: data.core}
+  - it: runs every hour in test and compares
+    values: [../values-test.yaml]
+    documentSelector: {path: metadata.name, value: restore-drill-latest}
+    asserts:
+      - equal: {path: spec.schedule, value: "17 * * * *"}
+      - lengthEqual: {path: spec.jobTemplate.spec.template.spec.initContainers, count: 4}
+  - it: is off in prod until test has passed
+    values: [../values-prod.yaml]
+    asserts:
+      - hasDocuments: {count: 0}
   - it: writes only into the namespace of the databases
     values: [restore-drill_on.yaml]
     asserts:

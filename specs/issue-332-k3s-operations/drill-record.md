@@ -73,3 +73,17 @@ the add-on `restore-drill`. The same differences to the real one as above, and n
 | A pod with the label of the prod drill calls `pg-rw` and `pg-r` | **Refused**, as it must be |
 | The account of the drill makes a cluster with one change: name, image, archive, priority, memory, a plugin, a mounted Secret, an annotation and others | **Refused**, 17 of 17. Its own cluster is allowed |
 | The CronJob of `backup-copy` against an S3 server | A second run copied nothing. The clean-up deleted only the copy of the object that was gone. Without a finished base backup of the last two days it ended with an error and deleted nothing |
+
+### With encrypted backups, 2026-12-28
+
+Three k3s servers v1.34.13 in containers, the add-on `databases` with the values of prod, and SeaweedFS with TLS as the object store. It supports SSE-C: it refused a
+wrong key and no key. So this time base backup, WAL and restore used a throw-away `sse-key`, as in the real clusters. Still different from them: the store is not R2,
+private addresses are allowed in the network policies, throw-away passwords, no Pooler, and no certificate from cert-manager.
+
+| Drill | Result |
+| --- | --- |
+| All 17 objects of the archive read without the key | **Refused**, as it must be |
+| The values of test, `gateway` without any table | **Failed**, as it must. `FAIL gateway`, the other two `PASS`, scratch cluster deleted |
+| The values of test, 3,000 rows in `gateway` and 50,020 in `users` | **Passed.** Restored in 50 s, the whole Job took 162 s. All 4 tables equal to the source, also one whose owner may not change its rows |
+| The values of prod, on the same databases | **Passed.** Restored in 50 s, the whole Job 152 s. No connection from the drill in the logs of the three instances, no instance restarted, scratch cluster and volume gone |
+| The last message of the pod | Held the seconds and one line for each database, in the passed drills and in the failed one |
