@@ -1,8 +1,7 @@
 """The cases of the route registration for ``platform_admission.py e2e`` (S7.7).
 
-On the disposable clusters the list of client images has one entry, so that
-``vilna-tenancy-route-jobs`` exists there. In test and prod the list is empty, and
-``vilna-tenancy-load-jobs`` refuses the Job.
+The list of client images on the disposable clusters has the image of these cases. Test
+and prod list the client of the gateway (docs/route-registration.md).
 """
 
 from __future__ import annotations
