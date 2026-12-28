@@ -8,6 +8,9 @@ A restore never changes `pg` or its archive. It makes a second cluster, `pg-rest
 A Job, `pg-restore-check-<id>`, then reads every table of every service database and prints the
 number of rows and a checksum. It never prints a row.
 
+The short first drill with one-line commands, needed before user-service goes to prod:
+[Restore drill of `users` in test](users-restore-drill.md).
+
 ## Drill
 
 1. Check the room. The copy takes the memory and the disk of one more instance.

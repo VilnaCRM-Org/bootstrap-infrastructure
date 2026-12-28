@@ -13,10 +13,11 @@ tests:
     template: templates/deployment.yaml
     asserts:
       - hasDocuments: {count: 1}
-  - it: renders nothing with the committed values of prod
+  - it: is on in prod
     values: [../values.yaml, ../values-prod.yaml]
+    template: templates/deployment.yaml
     asserts:
-      - hasDocuments: {count: 0}
+      - hasDocuments: {count: 1}
   - it: renders nothing with the committed local values
     values: [../values.yaml, ../values-local.yaml]
     asserts:

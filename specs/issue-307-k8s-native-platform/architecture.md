@@ -214,7 +214,7 @@ Memory budget (test and prod together, estimates to be measured in P0):
 Tenancy rules:
 
 - Each service namespace has a default-deny NetworkPolicy, an egress template by destination class (DNS, in-cluster selectors by port, external providers on 443 and 587 by pod label, no instance metadata), admission only from `edge` or `api-gateway` plus `observability`, a ResourceQuota and LimitRange, and Pod Security `restricted`. Test namespaces use the PriorityClass `vilna-test` (below `vilna-prod`) and a default-deny NetworkPolicy separates them from prod (FR-106).
-- Each service has an Argo CD AppProject that may write only to its namespace and, in `kafka`, to exactly three kinds: the Job `provision-<service>`, its ConfigMap, and the SealedSecret `kafka-user-<service>`. A ValidatingAdmissionPolicy admits only Jobs in `kafka` that use the pinned Kafka tools image and carry the owning-service label.
+- Each service has an Argo CD AppProject that may write only to its namespace and, in `kafka`, to exactly three kinds: the Job `provision-<service>-<hash>`, its ConfigMap, and the SealedSecret `kafka-user-<service>`. A ValidatingAdmissionPolicy admits only Jobs in `kafka` that use the pinned Kafka tools image and carry the owning-service label.
 - Database role passwords live in `databases` and are replicated by annotation only into the owning namespace. The public Kafka CA ConfigMap is replicated to namespaces labelled `vilna.io/tier=service`.
 - Service-to-service traffic is ClusterIP plus NetworkPolicy, with no mesh.
 

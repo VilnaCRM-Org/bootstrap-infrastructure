@@ -615,7 +615,7 @@ def test_a_failed_hook_fails_at_once_with_its_name(
     running(world, capsys, "website")
     later = (START + timedelta(minutes=1)).isoformat()
     world.apps["website-local"] = application("website-local", **failed(later))
-    world.answers["logs --selector"] = OSError("no pods")
+    world.answers["get pods --sort-by"] = OSError("no answer")
     before = world.time
     code, _, err = main(world, capsys, "deploy", "website")
     # Only the second before the refresh, which Argo CD needs to look newer.
@@ -624,6 +624,27 @@ def test_a_failed_hook_fails_at_once_with_its_name(
     assert "Service/ok" not in err and "no diagnostics" in err
     code, _, err = main(world, capsys, "up", "--services", "website")
     assert code == 1 and "could not install website-local" in err
+
+
+def test_the_log_of_the_newest_failed_hook_comes_last_and_whole(
+    world: World, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The failed Jobs of older releases stay for a day, also with long logs."""
+    running(world, capsys, "website")
+    later = (START + timedelta(minutes=1)).isoformat()
+    world.apps["website-local"] = application("website-local", **failed(later))
+    names = [f"pod/migrate-{number}" for number in range(pl.SHOWN_PODS + 2)]
+    world.answers["get pods --sort-by=.metadata.creationTimestamp"] = "\n".join(names)
+    for name in names:
+        lines = [f"{name} line {number} {'x' * 60}" for number in range(40)]
+        world.answers[f"logs {name} "] = "\n".join(lines)
+    world.answers[f"logs {names[-2]} "] = OSError("container is creating")
+    code, _, err = main(world, capsys, "deploy", "website")
+    assert code == 1 and "no diagnostics: " in err
+    assert all(f"{names[-1]} line {number} " in err for number in range(40))
+    assert err.index(names[-3]) < err.index(names[-1])
+    # The oldest pods are left out.
+    assert f"{names[1]} " not in err and f"{names[2]} " in err
 
 
 def test_a_service_may_need_a_moment(
@@ -710,7 +731,7 @@ def job(*conditions: dict[str, str]) -> str:
 def test_a_hook_that_argo_cd_wrongly_calls_successful(
     world: World, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Its cache may hold the Job of the sync before, with the same name."""
+    """Its cache may hold the Job of an earlier sync with the same, fixed name."""
     running(world, capsys, "website")
     hook = {"kind": "Job", "name": "migrate", "namespace": "website-test"}
     results = [{**hook, "hookType": "PostSync"}, {**hook, "name": "plain"}]
@@ -724,10 +745,24 @@ def test_a_hook_that_argo_cd_wrongly_calls_successful(
     world.answers[ask] = job({**broken, "status": "False"})
     code, _, err = main(world, capsys, "deploy", "website", "--timeout", "10")
     assert code == 1 and "not Synced and Healthy" in err
-    for done in (job({"type": "Complete", "status": "True"}), ""):
-        world.answers[ask] = done
-        assert main(world, capsys, "deploy", "website")[0] == 0
+    world.answers[ask] = job({"type": "Complete", "status": "True"})
+    assert main(world, capsys, "deploy", "website")[0] == 0
     assert not any("jobs.batch/plain" in line for line in world.lines())
+
+
+def test_a_hook_job_that_is_gone_counts_as_done(
+    world: World, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """HookSucceeded of the library chart deletes it, so nothing is left to check."""
+    running(world, capsys, "website")
+    hook = {"kind": "Job", "name": "website-migrate-0123456789", "hookType": "PreSync"}
+    results = [{**hook, "namespace": "website-test"}]
+    operation = {"syncResult": {"resources": results}}
+    world.apps["website-local"] = application("website-local", operationState=operation)
+    ask = "--namespace website-test get jobs.batch/website-migrate-0123456789"
+    world.answers[ask] = ""
+    assert main(world, capsys, "deploy", "website")[0] == 0
+    assert any(ask in line for line in world.lines())
 
 
 @pytest.mark.parametrize("phase", ["Failed", "Succeeded"])

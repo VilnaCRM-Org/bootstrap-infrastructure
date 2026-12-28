@@ -1,5 +1,4 @@
-# Off until user-service runs in prod (docs/release-report.md, "Switch it on").
-enabled: false
+enabled: true
 environment: prod
 host: vilnacrm.com
 edgeRole: edge-traefik-prod

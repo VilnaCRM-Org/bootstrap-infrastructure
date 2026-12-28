@@ -6,6 +6,7 @@ templates:
 tests:
   - it: gives vmagent the target discovery in prod and nothing else
     values: [../values.yaml, ../values-prod.yaml]
+    set: {argo-cd.releaseReport.applications: []}
     template: charts/argo-cd/templates/extra-manifests.yaml
     asserts:
       - hasDocuments: {count: 2}

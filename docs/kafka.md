@@ -2,7 +2,7 @@
 
 `platform/addons/kafka` is the event bus of the services (issues 330 and 317): Apache Kafka
 4.3.2 in KRaft mode as a plain StatefulSet, without an operator. It is on in
-test and off in prod; [Turn it on](#turn-it-on) has the order.
+test and prod; [Turn it on](#turn-it-on) has the order.
 
 | | Prod | Test |
 | --- | --- | --- |
@@ -86,7 +86,9 @@ except the write of the unread counts of notification-service (story record, fol
 
 Argo CD installs the chart of a service twice: as `<service>` in its own namespace, and as
 `<service>-kafka` in the namespace of Kafka (test: `<service>-test-kafka` in `kafka-test`). There the library chart renders only a
-ConfigMap, a SealedSecret and the Job `provision-<service>`, a hook that runs in every sync.
+ConfigMap, a SealedSecret and the Job `provision-<service>-<hash>`, a hook that runs in every sync
+([why the hash](vilna-service-chart.md#names-of-the-hook-jobs); before library chart 0.14.0 the name has none).
+From 0.14.0 on a failed Job stays for a day; before, until the next sync replaces it.
 The script `files/provision.sh`, the grants and the password of the administrator belong to
 the add-on. The Job:
 
@@ -190,8 +192,8 @@ restart, and **nothing reminds them yet**.
 
 This is the order for each cluster, here with the files of test. Each row is a pull request of its own, one after the other.
 `tests/unit/test_messaging_certificates.py` refuses an add-on that goes on before its namespaces,
-its sealed values, Sealed Secrets or a safe cert-manager, and a service before Kafka. The CA of
-step 4 and the alerts of step 6 are checked by hand. The databases go on
+its sealed values, Sealed Secrets or a safe cert-manager, and a service before Kafka or before the CA of
+step 4. The alerts of step 6 are checked by hand. The databases go on
 [before all this](backend-launch.md#order-in-test).
 
 | # | Change, in the files of test | Before the next step |
@@ -214,6 +216,9 @@ Steps 5 and 7 also give the sealed Secret its class and date in `docs/registers/
 Then run the drills again (`make test-platform-messaging`), look at the checks of the table once more, and do the same in prod with `values-prod.yaml`, the
 namespaces `kafka` and `valkey` and the keys `authorities.<store>.prod`. The namespaces, the
 certificates and the copy of prod are prepared.
+
+From library chart 0.14.0 on Argo CD deletes the Job of step 8 after a success. Then look at the last sync of
+its Application instead: it must be `Succeeded`.
 
 The second Application is `<service>-test-kafka`, in prod `<service>-kafka`. For the gateway the
 name of its repository counts: `api-gateway-service-test-kafka`. It comes from the ApplicationSet
@@ -286,7 +291,7 @@ pods. `MessagingUnavailable` fires when fewer pods are ready than a write needs,
 `MessagingPodRestarts` when one keeps restarting.
 
 **Not covered yet:** under-replicated partitions, consumer lag and the free space of the
-volumes. Kafka shows the first two only through JMX. Add an exporter before prod.
+volumes. Kafka shows the first two only through JMX. Add an exporter before the first real data in prod.
 
 ## Memory
 

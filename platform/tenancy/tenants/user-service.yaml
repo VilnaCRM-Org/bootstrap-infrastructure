@@ -7,10 +7,9 @@ tenant:
   scrapePorts: [9090, 9091]
   egress: [databases, kafka, valkey, flags, external, mail]
   # True only when Kafka runs: docs/kafka.md, "Turn it on".
-  kafka: false
+  kafka: true
   gateway: false
   size: small
-  # Both off until the launch of the service (docs/backend-launch.md).
   deploy:
-    test: false
-    prod: false
+    test: true
+    prod: true

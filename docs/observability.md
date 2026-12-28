@@ -259,7 +259,7 @@ seen it on the `/metrics` page of the pinned version. The check cannot tell whet
 keep list exists upstream.
 
 The same command fails when a service that Argo CD deploys to an environment (`deploy` of its
-file in `platform/tenancy/tenants`) is not in `services` there, and so has no dashboard.
+file in `platform/tenancy/tenants`) is not in `services` or `workloads` there, and so has no dashboard.
 
 ### When `CanaryNeedsAttention` fires
 
@@ -275,7 +275,7 @@ Look at the Rollout and its newest AnalysisRun:
 
 `messaging` in the values lists the StatefulSets of [Kafka](kafka.md) and
 [Valkey](valkey.md) that must run: `namespace`, `name`, `replicas` and `minReady`, the number
-that a write needs. It names both in test and is empty in prod, where they are off. An entry adds three
+that a write needs. It names both in test and prod. An entry adds three
 alerts:
 
 | Alert | Fires when | Severity |
@@ -429,7 +429,7 @@ it is off, a canary of a quiet site pauses.
 ## Dashboards
 
 Perses shows three kinds of dashboards from `platform/addons/observability/dashboards`: the
-platform, the edge, and one for each entry of `services`. They are on in test and in
+platform, the edge, and one for each entry of `services` and of `workloads`. They are on in test and in
 prod. Git is the only place to change one: Perses refuses every write, and its data is an empty
 volume. There is no dashboard for databases, Kafka or cost yet, because nothing reports those.
 

@@ -37,9 +37,9 @@ SYSTEM_MEMORY = {"test": 2_350_000_000, "prod": 1_034_000_000}
 # Secrets (40). The plan does not know holding-page, status-page, uptime-page,
 # cluster-view, mail-test and the controllers argo-rollouts-crm and
 # argo-rollouts-user-service, which get what the first one has.
-# The stores and the release report are on in test only. In prod three brokers request
-# 3221 (plan 2400), the pods of Valkey 587 (600), and the databases 2181 with the
-# sidecars, and 604 more for the copy of a restore.
+# In prod three brokers request 3255 with the Job
+# that copies the certificate (plan 2400), the pods of Valkey 620 (600), and the
+# databases 2181 with the sidecars, and 604 more for the copy of a restore.
 SHARES = {
     "argocd": 450,
     "argo-rollouts": 270,
@@ -49,7 +49,7 @@ SHARES = {
     "cloudflared": 135,
     "databases": 2790,
     "edge": 210,
-    "kafka": 3225,
+    "kafka": 3260,
     "mail-test": 35,
     "observability": 800,
     "release-report": 55,
@@ -59,7 +59,7 @@ SHARES = {
     "status-page": 140,
     "uptime-page": 45,
     "cluster-view": 105,
-    "valkey": 600,
+    "valkey": 625,
 }
 # Add-ons whose pods may set no request. Their share is the least that counts for them.
 WITHOUT_REQUESTS = frozenset({"argocd"})

@@ -74,6 +74,8 @@ DEPENDENCY_KEYS = frozenset(
 LIMIT_SECONDS = 15 * 60
 # `kubectl logs` takes no empty selector; no pod has this label.
 EVERY_POD = "!vilna.io/none"
+# The logs of so many pods, the newest ones, are shown after a failure.
+SHOWN_PODS = 10
 API_MARK = '"service": "local-api"'
 CONTROLLER = "system:serviceaccount:argocd:argocd-application-controller"
 _PUSHED = re.compile(r"digest: (sha256:[0-9a-f]{64}) size: \d+")
@@ -624,10 +626,13 @@ def _holds(run: Local, revision: Any, commit: str) -> bool:
 
 
 def _hooks_done(run: Local, name: str, operation: Any) -> bool:
-    """Whether the hook Jobs of a sync that Argo CD calls successful really are.
+    """Whether no hook Job of a sync that Argo CD calls successful failed or still runs.
 
-    Its cache may still hold the Job of the sync before under the same name, and then it
-    takes the result of that one. A Job that is gone was deleted after its success.
+    Its cache may still hold the Job of an earlier sync under the same name, and then it
+    takes the result of that one (issue 923). This finds the fault only while the Job is
+    there, so for a chart that keeps its Jobs under a fixed name. With HookSucceeded, as
+    in the library chart, Argo CD has deleted the Job, and a Job that is gone counts as
+    done. There a new release is safe because its Job has a new name.
     """
     results = pt._dig(operation, "syncResult", "resources")
     for item in results if isinstance(results, list) else []:
@@ -996,17 +1001,27 @@ def remove(run: Local, service: lc.Service) -> None:
 
 
 def show_failure(run: Local, namespace: str) -> None:
-    """Pods, events and the end of the logs of what did not start."""
-    space = ("--namespace", namespace)
-    for args in (
-        ("get", "pods,jobs", "-o", "wide"),
-        ("get", "events", "--sort-by=.lastTimestamp"),
-        ("logs", "--selector", EVERY_POD, "--all-containers", "--prefix", "--tail=40"),
-    ):
+    """Pods, events and the end of the log of each pod, the newest pod last.
+
+    The library chart keeps the failed hook Jobs of a day. So each log is cut on its
+    own, or the Jobs of older releases would push out the one that failed now.
+    """
+
+    def show(limit: int, *args: str) -> str:
         try:
-            note(run.kube.run(*space, *args)[-6000:])
+            text = run.kube.run("--namespace", namespace, *args)
         except pt.ToolError as exc:
-            note(f"no diagnostics: {exc}")
+            text = f"no diagnostics: {exc}"
+        note(text[-limit:])
+        return text
+
+    show(6000, "get", "pods,jobs", "-o", "wide")
+    show(6000, "get", "events", "--sort-by=.lastTimestamp")
+    newest = "--sort-by=.metadata.creationTimestamp"
+    names = show(6000, "get", "pods", newest, "-o", "name").split()
+    pods = [name for name in names if name.startswith("pod/")]
+    for pod in pods[-SHOWN_PODS:]:
+        show(4000, "logs", pod, "--all-containers", "--prefix", "--tail=40")
 
 
 @contextlib.contextmanager
