@@ -302,7 +302,10 @@ def test_the_order_is_checked(tmp_path: Path) -> None:
     assert "cert-manager needs its namespace" in found
     on = {"enabled": True}
     stores = (f"{name}-test" for name in STORES)
-    spaces = ("cert-manager", "databases", "observability", *stores)
+    spaces = (
+        *("api-gateway-secrets", "cert-manager", "databases", "observability"),
+        *stores,
+    )
     edit("namespaces", namespaces=dict.fromkeys(spaces, on))
     edit("kafka", sealed={"admin": "AgBmaXh0dXJl"})
     want = ["cert-manager before 1.21.4 has CVE-2026-97054"]

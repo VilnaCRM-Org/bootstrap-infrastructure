@@ -1,0 +1,22 @@
+# Kafka provisioning project of tenant api-gateway (api-gateway-test-kafka). It writes only Job,
+# ConfigMap and SealedSecret objects in its Kafka namespace; nothing else.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: api-gateway-test-kafka
+  namespace: argocd
+spec:
+  description: Kafka provisioning objects of service api-gateway in namespace kafka-test
+  sourceRepos:
+    - oci://ghcr.io/vilnacrm-org/charts/api-gateway-service
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: kafka-test
+  clusterResourceWhitelist: []
+  namespaceResourceWhitelist:
+    - group: batch
+      kind: Job
+    - group: ''
+      kind: ConfigMap
+    - group: bitnami.com
+      kind: SealedSecret

@@ -114,6 +114,8 @@ objects:
           ports:
             - protocol: TCP
               port: 9092
+            - protocol: TCP
+              port: 8081
   - apiVersion: networking.k8s.io/v1
     kind: NetworkPolicy
     metadata:
@@ -269,7 +271,10 @@ objects:
       name: allow-same-namespace
       namespace: api-gateway-test
     spec:
-      podSelector: {}
+      podSelector:
+        matchExpressions:
+          - key: vilna.io/egress-synthetic-load
+            operator: DoesNotExist
       policyTypes:
         - Ingress
         - Egress
@@ -313,6 +318,8 @@ objects:
           ports:
             - protocol: TCP
               port: 9092
+            - protocol: TCP
+              port: 8081
   - apiVersion: networking.k8s.io/v1
     kind: NetworkPolicy
     metadata:
@@ -340,7 +347,10 @@ objects:
       name: egress-services
       namespace: api-gateway-test
     spec:
-      podSelector: {}
+      podSelector:
+        matchExpressions:
+          - key: vilna.io/egress-synthetic-load
+            operator: DoesNotExist
       policyTypes:
         - Egress
       egress:
@@ -352,6 +362,28 @@ objects:
           ports:
             - protocol: TCP
               port: 8080
+  - apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: egress-synthetic-load
+      namespace: api-gateway-test
+    spec:
+      podSelector:
+        matchLabels:
+          vilna.io/egress-synthetic-load: 'true'
+      policyTypes:
+        - Egress
+      egress:
+        - to:
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: edge
+              podSelector:
+                matchLabels:
+                  app.kubernetes.io/name: traefik
+          ports:
+            - protocol: TCP
+              port: 8001
   - apiVersion: networking.k8s.io/v1
     kind: NetworkPolicy
     metadata:
@@ -578,34 +610,54 @@ objects:
       name: kafka-ca
       namespace: api-gateway-test
     data:
-      ca.crt: |
-        -----BEGIN CERTIFICATE-----
+      ca.crt: '-----BEGIN CERTIFICATE-----
+
         MIIBejCCASCgAwIBAgIUYr/hhwP1kB8icWwg+XCFEtKG9x8wCgYIKoZIzj0EAwIw
+
         GzEZMBcGA1UEAxMQdmlsbmFjcm0tdGVzdC1jYTAeFw0yNjEyMjcxNjA5MTdaFw0z
+
         NjEyMjQxNjA5MTdaMBsxGTAXBgNVBAMTEHZpbG5hY3JtLXRlc3QtY2EwWTATBgcq
+
         hkjOPQIBBggqhkjOPQMBBwNCAARwaiHwUOLDq/uPAPAt5JYUaVsZtGpATFcQ8sSl
+
         leJjG9KDutwzW46r1yl14psez33+k9JLMO+sbQ2Eg2m7P/CFo0IwQDAOBgNVHQ8B
+
         Af8EBAMCAqQwDwYDVR0TAQH/BAUwAwEB/zAdBgNVHQ4EFgQUBdBtCgMUm7n43Vxh
+
         QFDv7/nc1oYwCgYIKoZIzj0EAwIDSAAwRQIgOq4+5TaSTKzoGMaktEcul9tvxg3s
+
         onKmuah5d7ojgPcCIQC9VEXXZpN5Yz83Cj4ubL01ZCjvC5najqLEeuyv+5lYXA==
+
         -----END CERTIFICATE-----
+
+        '
   - apiVersion: v1
     kind: ConfigMap
     metadata:
       name: valkey-ca
       namespace: api-gateway-test
     data:
-      ca.crt: |
-        -----BEGIN CERTIFICATE-----
+      ca.crt: '-----BEGIN CERTIFICATE-----
+
         MIIBejCCASCgAwIBAgIUYr/hhwP1kB8icWwg+XCFEtKG9x8wCgYIKoZIzj0EAwIw
+
         GzEZMBcGA1UEAxMQdmlsbmFjcm0tdGVzdC1jYTAeFw0yNjEyMjcxNjA5MTdaFw0z
+
         NjEyMjQxNjA5MTdaMBsxGTAXBgNVBAMTEHZpbG5hY3JtLXRlc3QtY2EwWTATBgcq
+
         hkjOPQIBBggqhkjOPQMBBwNCAARwaiHwUOLDq/uPAPAt5JYUaVsZtGpATFcQ8sSl
+
         leJjG9KDutwzW46r1yl14psez33+k9JLMO+sbQ2Eg2m7P/CFo0IwQDAOBgNVHQ8B
+
         Af8EBAMCAqQwDwYDVR0TAQH/BAUwAwEB/zAdBgNVHQ4EFgQUBdBtCgMUm7n43Vxh
+
         QFDv7/nc1oYwCgYIKoZIzj0EAwIDSAAwRQIgOq4+5TaSTKzoGMaktEcul9tvxg3s
+
         onKmuah5d7ojgPcCIQC9VEXXZpN5Yz83Cj4ubL01ZCjvC5najqLEeuyv+5lYXA==
+
         -----END CERTIFICATE-----
+
+        '
   - apiVersion: rbac.authorization.k8s.io/v1
     kind: RoleBinding
     metadata:

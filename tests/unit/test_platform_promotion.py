@@ -165,7 +165,8 @@ def test_the_commands_answer_with_their_exit_code(
 def test_the_services_of_test_are_the_consumers() -> None:
     first, last = CONSUMERS
     found = pp.expected_consumers(ROOT)
-    assert found == [first, "user-service-test/user-service", last]
+    gateway, users = "api-gateway-test/api-gateway", "user-service-test/user-service"
+    assert found == [gateway, first, users, last]
 
 
 def _apply(document: Any, operations: list[dict[str, str]]) -> Any:

@@ -17,7 +17,7 @@ them still needs and from whom, and the order in which they are switched on in t
 | user-service | Tenant, controller, Sealed Secrets, mail catcher, Schemathesis, metrics of its pods, release check | Databases, Kafka, Valkey, flags; merge of its pull request, its sealed values; first reviewed commit |
 | notification-service | Tenant, controller, Sealed Secrets, metrics of its pods, release check | Kafka with the right to read `notifications` and the topic of core-service, another place for its unread count, Valkey history; merge of its pull request, its sealed values; first reviewed commit |
 | core-service | Tenant with port 9090, controller, Sealed Secrets, metrics of its pods, release check | Databases with two logins, Valkey; public key of user-service, sealed values; first reviewed commit |
-| api-gateway | Tenant, controller, host `api`, load, recording rules, rights at the Kubernetes API, Jobs and monitoring in its project, a place for its secrets | Code for its [secrets](#decision-secrets-of-the-gateway) and its access log; databases, Kafka, Valkey, log store; first reviewed commit |
+| api-gateway | Tenant with `deploy.test` on, controller, host `api`, load, recording rules, rights at the Kubernetes API, Jobs and monitoring in its project, a place for its secrets | Code for its [secrets](#decision-secrets-of-the-gateway) and its access log; databases, Kafka, Valkey, log store; first reviewed commit |
 
 ## What the merge does
 
@@ -182,7 +182,7 @@ State: **ready** = in this repository, off; **ready, off** = the same, and it ne
 | Its project may write Job, ServiceMonitor and PrometheusRule, still no Secret, Role or RoleBinding | Platform | ready. Then the chart sets `platformGrants.monitoring`, `migrate.enabled` and `bootstrap.enabled` |
 | A restart without a release (`spec.restartAt`), because the gateway reads its passwords once at its start | Platform | ready. The controller of the gateway, and no other, may `create` on `pods/eviction` in the namespace of the gateway. An eviction respects its PodDisruptionBudget |
 | Its Jobs `iam-migrate` and `iam-bootstrap` are admitted | Platform | ready, nothing to change: they run the image of the gateway, and the policy of the load judges only Jobs of Argo Rollouts or with the label of the load. Tried on a k3d cluster with the policies of test, as Jobs and as pods |
-| Its metrics are read: 9092 of the gateway, 8081 of `iam-control` | Platform | ready for 9092. 8081 is also the control API, so the monitoring gets it only with the [metrics](#switch-on-the-metrics) |
+| Its metrics are read: 9092 of the gateway, 8081 of `iam-control` | Platform | ready. 8081 is also the control API, which asks every caller for a token. Besides the services only the namespace `observability` gets there |
 | Its rights at the Kubernetes API and the way there | Platform | ready, [`api-gateway-access`](#rights-at-the-kubernetes-api) |
 | Valkey user `api-gateway-service`, keys `rl:*`, `valkey-0.valkey-test.svc.cluster.local:6379` with TLS | Platform | ready, [off](valkey.md) |
 | Database `gateway` at `pg-rw.databases.svc:5432` with two logins, `iam_runtime` and `iam_owner`, and more than 34 connections: three `iam-control` pods of a rollout hold 34 | [#905](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/905) has one login, `gateway`, with 30 connections. Its password comes through [`api-gateway-secrets`](#decision-secrets-of-the-gateway) | open |
@@ -283,12 +283,28 @@ After the open rows of its table, and when the three services run:
 2. The [log store](#the-log-store), the database with two logins, and the [host](#the-host-api) on the edge without the public
    name. The canary analysis needs the host, because the load enters there.
 3. The sealed values, by [option 1](#option-1-in-detail).
-4. When all Applications are Healthy: Sealed Secrets for `api-gateway-secrets`, the [metrics](#switch-on-the-metrics) with
+4. When all Applications are Healthy, one merge: Sealed Secrets for `api-gateway-secrets`, the [metrics](#switch-on-the-metrics) with
    `scrapePorts: [9092, 8081]`, `syntheticLoad: {test: true, prod: false}`, `kafka: true` and `deploy.test: true` in its
-   tenant. This merge restarts the monitoring.
+   tenant. It also creates the two empty namespaces of the gateway in prod, and the [status page](status-page.md) lists
+   `api-gateway-test`. **This merge restarts the monitoring of test**, so no canary of the website, the CRM or user-service may
+   run there at the merge and for 20 minutes after it. The Applications `api-gateway-test` and `api-gateway-service-test-kafka` appear
+   only with the first release. Way back: `deploy.test: false` stops the updates and keeps what runs.
 5. The first release.
 6. The first administrator, with the Job `iam-bootstrap`. Then the public name, after the
    [decisions](#owner-decisions) about the client address and about who may reach it.
+
+### The gateway in prod
+
+Only after the first release has worked in test. Each merge waits until every Application of the one before is Healthy.
+
+| # | Who | Do | Must be seen | Way back |
+| --- | --- | --- | --- | --- |
+| 1 | Nobody | The namespaces `api-gateway-secrets` and `argo-rollouts-api-gateway` came with the switch in test | Both exist in prod | |
+| 2 | Owner | The values of prod sealed with the certificate of prod | The offline checks pass | Revert |
+| 3 | Claude, owner merges | The platform parts in prod, one merge. **It restarts the monitoring and Traefik of prod**, so no canary may run there at the merge and for 20 minutes after it. It changes nothing that restarts PostgreSQL, Kafka or Valkey | All Applications of prod are Healthy | Revert, but never a namespace of `additionalNamespaces` that holds an opened value |
+| 4 | Owner | Promote the release. The branch `deploy/prod` of api-gateway-service appears | `git ls-remote https://github.com/VilnaCRM-Org/api-gateway-service deploy/prod` shows one line | |
+| 5 | Claude, owner merges | `deploy.prod: true` in the tenant, alone. **Never before step 4:** without the branch the updates of every service stop, the website too ([why](platform-tenancy.md#switching-a-service-on-and-off)) | `api-gateway-prod` and `api-gateway-service-kafka` are Healthy, and the pods run the promoted digest | `deploy.prod: false` stops the updates and keeps what runs |
+| 6 | Claude, owner merges | The public host, first in test, then in prod ([the host api](#the-host-api)) | The probe from outside passes | Take the host out of `publicHosts.hosts` and apply |
 
 ### The log store
 

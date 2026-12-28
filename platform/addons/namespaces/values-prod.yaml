@@ -1,5 +1,11 @@
 namespaces:
+  # Empty until the gateway goes to prod: a namespace must exist before its add-on
+  # (docs/backend-launch.md, "The gateway in prod").
+  api-gateway-secrets:
+    enabled: true
   argo-rollouts:
+    enabled: true
+  argo-rollouts-api-gateway:
     enabled: true
   argo-rollouts-crm:
     enabled: true

@@ -22,6 +22,7 @@ from collections.abc import Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+import platform_services as ps
 import platform_tree as pt
 
 # The monitoring itself is scraped without a keep list. Only names that its own binaries
@@ -163,6 +164,12 @@ def _tenants(root: Path) -> Iterator[Mapping[str, Any]]:
         yield pt._yaml().safe_load(file.read_text(encoding="utf-8"))["tenant"]
 
 
+def _board(tenant: Mapping[str, Any]) -> str:
+    """The dashboard of a service. That of the gateway has the name of its Rollout."""
+    name = tenant["name"]
+    return f"service-{'iam-gateway' if name == ps.GATEWAY_NAME else name}"
+
+
 def undrawn(root: Path, renders: Mapping[str, str]) -> list[str]:
     """Return the deployed services without a dashboard."""
     boards = {
@@ -174,7 +181,7 @@ def undrawn(root: Path, renders: Mapping[str, str]) -> list[str]:
         "add it to `services`, or its namespace to `workloads`"
         for tenant in _tenants(root)
         for env, on in (tenant.get("deploy") or {}).items()
-        if on and f"service-{tenant['name']}" not in boards[env]
+        if on and _board(tenant) not in boards[env]
     ]
 
 
