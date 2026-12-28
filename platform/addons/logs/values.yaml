@@ -81,6 +81,21 @@ proxy:
     limits:
       memory: 64Mi
 
+# vmauth between the connector and the store, for people and AI agents: files/reader.yaml. Off
+# until the owner has sealed a password (docs/kube-access.md, "Logs"). The image is `proxy.image`.
+reader:
+  enabled: false
+  secretName: victoria-logs-reader-login
+  # What kubeseal prints for the key `password`, this name, the namespace logs and this
+  # cluster. Not secret.
+  encryptedPassword: ""
+  resources:
+    requests:
+      cpu: 5m
+      memory: 16Mi
+    limits:
+      memory: 64Mi
+
 # Blocked requests of the zone, read from the analytics API of Cloudflare (S36.10).
 blocks:
   enabled: false

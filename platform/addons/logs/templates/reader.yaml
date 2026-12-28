@@ -1,0 +1,137 @@
+{{- if and .Values.enabled .Values.reader.enabled }}
+# The way of people and AI agents to the masked lines (docs/kube-access.md, "Logs"). They come
+# from the connector, behind the login of Cloudflare Access, and need this login as well.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: victoria-logs-reader
+  labels:
+    {{- include "logs.readerLabels" . | nindent 4 }}
+data:
+  auth.yaml: |
+    {{- .Files.Get "files/reader.yaml" | nindent 4 }}
+---
+# Strict scope: it unseals only under this name in this namespace, and only with the
+# sealing key of its cluster.
+apiVersion: bitnami.com/v1alpha1
+kind: SealedSecret
+metadata:
+  name: {{ .Values.reader.secretName }}
+  namespace: {{ .Release.Namespace }}
+spec:
+  encryptedData:
+    password: {{ required "reader.encryptedPassword is required" .Values.reader.encryptedPassword }}
+  template:
+    metadata:
+      name: {{ .Values.reader.secretName }}
+      namespace: {{ .Release.Namespace }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: victoria-logs-reader
+  labels:
+    {{- include "logs.readerLabels" . | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "logs.readerLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "logs.readerLabels" . | nindent 8 }}
+      annotations:
+        checksum/config: {{ .Files.Get "files/reader.yaml" | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: vmauth
+          image: {{ include "logs.image" .Values.proxy.image }}
+          args:
+            - -auth.config=/etc/vmauth/auth.yaml
+            - -httpListenAddr=:9428
+            # Its own metrics, flags and profiles. Only the probe of the node gets there.
+            - -httpInternalListenAddr=:8081
+          env:
+            - name: READER_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.reader.secretName }}
+                  key: password
+          ports:
+            - name: http
+              containerPort: 9428
+            - name: internal
+              containerPort: 8081
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: internal
+          resources:
+            {{- toYaml .Values.reader.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: config
+              mountPath: /etc/vmauth
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: victoria-logs-reader
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: victoria-logs-reader
+  labels:
+    {{- include "logs.readerLabels" . | nindent 4 }}
+spec:
+  selector:
+    {{- include "logs.readerLabels" . | nindent 4 }}
+  ports:
+    - name: http
+      port: 9428
+      targetPort: http
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: victoria-logs-reader
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "logs.readerLabels" . | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: cloudflared
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: cloudflared
+      ports:
+        - protocol: TCP
+          port: 9428
+  egress:
+    {{- include "logs.dns" . | nindent 4 }}
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "logs.storeLabels" . | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: 9428
+{{- end }}

@@ -90,6 +90,8 @@ def write_logs(folder: Path) -> None:
         target = folder / f"ns{pod}_app-{pod}_{pod:08d}-0000" / "app"
         target.mkdir(parents=True)
         with (target / "0.log").open("w", encoding="utf-8") as file:
+            # The collector withholds the first line of a file and stores a marker.
+            file.write(f"{now.isoformat().replace('+00:00', 'Z')} stdout F start\n")
             for number in range(LINES):
                 age = dt.timedelta(seconds=rng.random() * 86_400)
                 stamp = (now - age).isoformat().replace("+00:00", "Z")
@@ -145,8 +147,9 @@ def complete(port: str) -> bool:
     """
     right = {"n": str(LINES), "u": str(LINES), "low": "0", "high": str(LINES - 1)}
     for pod in range(PODS):
-        query = f"""pod:="app-{pod}" | extract '"n": <number>,' | stats by (node)"""
-        query += " count() n, count_uniq(number) u, min(number) low, max(number) high"
+        query = f"""pod:="app-{pod}" | extract '"n": <number>,' | filter number:*"""
+        query += " | stats by (node) count() n, count_uniq(number) u"
+        query += ", min(number) low, max(number) high"
         found = {row.pop("node"): row for row in ask(port, query)}
         if len(found) != NODES or any(row != right for row in found.values()):
             print(f"lines of app-{pod}: {found}")
@@ -191,7 +194,7 @@ def run(rendered: Path) -> int:
     """Start everything, wait for the lines, and count the restarts."""
     parts = json.loads(rendered.read_text(encoding="utf-8"))
     store, nodes = f"{NAME}-store", [f"{NAME}-{n}" for n in range(NODES)]
-    want = NODES * PODS * LINES
+    want = NODES * PODS * (LINES + 1)
     clean([store, *nodes])
     folder = Path(tempfile.mkdtemp(prefix=NAME))
     try:

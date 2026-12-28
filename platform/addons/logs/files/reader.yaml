@@ -1,0 +1,15 @@
+# Configuration of vmauth for the people and the AI agents that examine an incident
+# (docs/kube-access.md, "Logs"). `%{...}` is read from the environment of the pod. The store
+# joins the filter to every query and subquery, and a filter of a client can only narrow it:
+#   kind="app"  never the audit log and the sign-in events, which say who did what
+#   mask="1"    only lines that the masking rules of files/collect.yaml have passed. A line
+#               of an older version of the rules is not shown, so raise both together.
+users:
+  - username: log-reader
+    password: "%{READER_PASSWORD}"
+    # The gateway asks the same small store.
+    max_concurrent_requests: 2
+    url_map:
+      - src_paths: [/logs/select/logsql/(query|hits|stats_query)]
+        drop_src_path_prefix_parts: 1
+        url_prefix: http://victoria-logs:9428/?extra_stream_filters=%7Bkind%3D%22app%22%2Cmask%3D%221%22%7D
