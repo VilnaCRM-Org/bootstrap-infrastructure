@@ -20,7 +20,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from masking_cases import named
+from masking_cases import LOOKS_GONE, named
 
 ROOT = Path(__file__).resolve().parents[3]
 CONFIG = ROOT / "platform/addons/logs/files/collect.yaml"
@@ -141,7 +141,8 @@ def names() -> list[str]:
         time.sleep(1)
         found = messages().get("names", [])
     pairs = zip(sent, found[1:], strict=False)
-    clear = [text for text, line in pairs if "MARK" in line or "[secret]" not in line]
+    gone = ("MARK", *LOOKS_GONE)
+    clear = [text for text, line in pairs if any(part in line for part in gone)]
     lost = len(sent) + 1 - len(found)
     return (
         [f"in clear text: {len(clear)}, {clear}, lost: {lost}"] if clear or lost else []

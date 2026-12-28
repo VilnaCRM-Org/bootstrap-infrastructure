@@ -62,6 +62,11 @@ FORMS = (
     "mask spaces: a card number",
     "mask word: a password with a sign that ends other values",
     "mask word: a password with a backslash",
+    "mask a key that comes twice",
+    "mask the result of a call, also when its name is kept elsewhere",
+    "keep the stack trace of a PHP error about a token",
+    "keep the name of a Secret that Kubernetes does not find",
+    "keep the place in the source and hide the value behind it",
 )
 # Namespaces whose raw pod logs the cluster view may read, and the proof for each: the
 # release whose output was reviewed, and that every older pod is gone, because its lines
@@ -143,11 +148,21 @@ def test_nothing_goes_around_the_rules() -> None:
 
 
 def test_every_rule_for_names_knows_the_same_names() -> None:
-    """A flag, a pair of a list, and a key with a value."""
+    """The check in front, a flag, and a name before a value."""
     config = load(LOGS / "files/collect.yaml")
     program = config["transforms"]["container_lines"]["source"]
-    lists = re.findall(r"\(\?:(passw[^\n]*?\|sessid)\)", program)
+    lists = re.findall(r"\(\?:(passw[^\n]*?card_\?\(\?:number\|no\))\)", program)
     assert len(lists) == 3 and len(set(lists)) == 1
+
+
+def test_only_a_line_without_names_and_escapes_skips_the_slow_part() -> None:
+    config = load(LOGS / "files/collect.yaml")
+    program = config["transforms"]["container_lines"]["source"]
+    start = program.index("names = r")
+    first = re.findall(r"^if .*\{$", program[start:].replace("  ", ""), re.M)[0]
+    ways = ['contains(text, "\\\\")', "match(text, names)"]
+    ways.append('contains(text, "-----BEGIN")')
+    assert first == f"if {' || '.join(ways)} {{"
 
 
 def test_readers_get_only_lines_of_the_current_rules() -> None:

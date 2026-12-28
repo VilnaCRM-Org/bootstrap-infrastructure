@@ -12,6 +12,7 @@ would take the finished text for a real one. Only the standard library.
 from __future__ import annotations
 
 import json
+import random
 from collections.abc import Iterable, Sequence
 from typing import Any
 
@@ -44,9 +45,9 @@ KINDS: tuple[Kind, ...] = (
     (
         "token",
         {"refresh_token": "MARK-1", "info": GITHUB},
-        f"refreshToken=MARK-1 {GITHUB} done",
+        f"{GITHUB} done refreshToken=MARK-1",
         ["MARK"],
-        ["done"],
+        ["done refreshToken [secret]"],
     ),
     (
         "authorization header",
@@ -67,7 +68,7 @@ KINDS: tuple[Kind, ...] = (
         {"password": "MARK x", "db_password": "MARK"},
         "--password MARK db_password=MARK two MARK; done",
         ["MARK", "two"],
-        ["done"],
+        ["--password [secret]"],
     ),
     (
         "credentials in a url",
@@ -102,14 +103,14 @@ KINDS: tuple[Kind, ...] = (
         {"first_name": "MARK", "initials": "MARK Doe", "birthDate": "1990-01-01"},
         "full_name=Jane Doe birth_date=1990-01-01 last_name=O'Mark Doe role=admin",
         ["Jane", "Doe", "1990", "Mark"],
-        ["role=admin"],
+        ["full_name [secret]"],
     ),
     (
         "passport or bank card",
         {"card_number": "4111 1111 1111 1111", "iban": "DE89 3704", "passport": 12345},
         "card_number=4111 1111 1111 1111 iban: DE89 3704, passport: AB 12345 code=500",
         ["1111", "3704", "12345"],
-        ["code=500"],
+        ["card_number [secret]"],
     ),
     (
         "client address",
@@ -123,7 +124,7 @@ KINDS: tuple[Kind, ...] = (
         {"session_id": f"{UUID}aa", "sid": "MARK"},
         f"session {UUID}aa at /sessions/{UUID}bb gone",
         ["MARK", UUID],
-        ["gone"],
+        ["session [secret] at /sessions [secret]"],
     ),
     (
         "credential digest",
@@ -144,7 +145,7 @@ KINDS: tuple[Kind, ...] = (
         {"url": "/reset?code=MARK&token=MARK&page=2"},
         "GET /reset?code=MARK&token=MARK&page=2 500",
         ["MARK"],
-        ["page=2", "500"],
+        ["GET /reset?code=[secret]&token [secret]"],
     ),
 )
 # Other lines: name, the line, what must go, what must stay.
@@ -153,6 +154,14 @@ HEADERS = [
     {"name": "Authorization", "value": "MARK"},
     {"name": "set-cookie", "value": 'a=MARK; b="MARK"'},
 ]
+PHP_ERROR = (
+    r"Uncaught PHP Exception App\User\Exception\InvalidTokenException: "
+    '"Token expired" at /srv/app/src/ConfirmTokenCommandHandler.php line 42\n'
+    r"#0 /srv/app/src/CommandBus.php(33): App\User\PasswordHasher->hash()"
+    "\n#1 /srv/app/vendor/MessageBus.php(70): "
+    r"Symfony\Messenger\Envelope->last()"
+    "\n#2 {main}"
+)
 LINES: tuple[Line, ...] = (
     (
         "mask header list: names and values",
@@ -178,13 +187,13 @@ LINES: tuple[Line, ...] = (
             }
         ),
         ["MARK"],
-        ["Host", HOST, "Accept", "text/plain"],
+        ["Host", HOST, "Authorization"],
     ),
     (
         "mask header list: tuples",
         """[("host", "x.test"), ("cookie", "MARK"), ('set-cookie', 'MARK')] done""",
         ["MARK"],
-        ["host", HOST, "done"],
+        ["host", HOST, "cookie [secret]"],
     ),
     (
         "mask header list: a text without its end",
@@ -197,25 +206,25 @@ LINES: tuple[Line, ...] = (
         "mask spaces: a name at the end",
         "query failed full_name=Jane Doe",
         ["Jane", "Doe"],
-        ["query failed full_name="],
+        ["query failed full_name [secret]"],
     ),
     (
         "mask spaces: a national phone number",
         "query failed phone: 0171 555 0199",
         ["0171", "555", "0199"],
-        ["query failed phone: "],
+        ["query failed phone [secret]"],
     ),
     (
         "mask spaces: a card number",
         "query failed card_number=4111 1111 1111 1111",
         ["1111"],
-        ["card_number="],
+        ["query failed card_number [secret]"],
     ),
     (
         "mask spaces: keys side by side",
         "first_name=Jane Ann last_name=Doe Roe middle_name=Kim Lee phone=0171 55 id=7",
         ["Jane", "Ann", "Doe", "Roe", "Kim", "Lee", "0171", "55"],
-        ["id=7"],
+        ["first_name [secret]"],
     ),
     (
         "mask spaces: a name inside a JSON text",
@@ -227,14 +236,14 @@ LINES: tuple[Line, ...] = (
         "mask spaces: a name with a comma or an escape",
         "full_name=Doe, Jane | first_name=J\\u00fcrgen Doe; done",
         ["Doe", "Jane", "rgen"],
-        ["done"],
+        ["full_name [secret]"],
     ),
     # A password may hold any character.
     (
         "mask word: a password with a sign that ends other values",
         "query failed password=MA|RK passphrase: RK;MA&RK}MA two, pwd=MA,RK=MA code=7",
         ["MA", "RK", "two"],
-        [FAILED, "code=7"],
+        [FAILED],
     ),
     (
         "mask word: a password with a backslash",
@@ -272,6 +281,38 @@ LINES: tuple[Line, ...] = (
         f"pull ghcr.io/x/user-service@sha256:{SHA} failed",
         [SHA[12:]],
         [f"user-service@sha256:{SHA[:12]} failed"],
+    ),
+    # The rest of a line behind a name goes, except these forms that name no value.
+    (
+        "keep the stack trace of a PHP error about a token",
+        json.dumps({"message": PHP_ERROR, "level": 500}),
+        ["[secret]"],
+        ["InvalidTokenException", "Token expired", "CommandBus.php(33)", "->hash()"]
+        + ["ConfirmTokenCommandHandler.php line 42", "Envelope->last()"],
+    ),
+    (
+        "keep the name of a Secret that Kubernetes does not find",
+        'MountVolume failed: secret "pg-server-tls" not found (retry 3)',
+        ["[secret]"],
+        ["pg-server-tls", "not found (retry 3)"],
+    ),
+    (
+        "keep the place in the source and hide the value behind it",
+        "panicked at src/session/token.rs:42:7 with password=MARK",
+        ["MARK"],
+        ["panicked at src/session/token.rs:42:7 with password [secret]"],
+    ),
+    (
+        "mask the result of a call, also when its name is kept elsewhere",
+        "User::getPassword() = MARK",
+        ["MARK"],
+        ["[secret]"],
+    ),
+    (
+        "mask a key that comes twice",
+        '{"password":"MARK","password":null,"n":7}',
+        ["MARK"],
+        ['n\\":7'],
     ),
     (
         "keep neighbours of 10.x hidden",
@@ -320,6 +361,17 @@ WAYS = (
     "user-session password: MARK",
     "set-cookie Authorization: MARK",
     "session: token: MARK",
+    'password: Some("MARK")',
+    'token = Secret("x MARK")',
+    '["password"]=> string(4) "MARK"',
+    "run --password 'x MARK' --n 7",
+    'run --api-key="x MARK" y',
+    "db_pass=x&MARK",
+    "pass=x;MARK",
+    "secret=x,MARK",
+    "signing_key=x&MARK",
+    json.dumps({"body": json.dumps({"password": 'x"MARK'})}),
+    "INFO " + json.dumps({"body": json.dumps({"password": 'x"MARK'})}),
 )
 # Every name of a secret goes through every form.
 NAMES = (
@@ -384,15 +436,85 @@ DECISION = {
 }
 
 
+# Pieces for random lines. None of them, in any order, may bring MARK out.
+BEFORE = ("", "x ", "ERROR [n=1] ", "\\n", "\\\\t", "a\\r\\n", '"', '\\"', "{", "db.")
+BEFORE += ("X_", "(")
+BETWEEN = ("=", ": ", ":", " = ", " => ", "] => ", '"]=>', " -> ", "->", " | ")
+BETWEEN += ("|", "/")
+BETWEEN += ("%3D", " is: ", " was = ", "\\n: ", "\\t=", "(", "[", "<", "{", "&", ",")
+BETWEEN += (";", " : ")
+WRAPS = ("{}", "Some({})", 'Secret("{}")', 'string(4) "{}"', "[{}", "<{}>", '\\"{}\\"')
+WRAPS += ("'{}'", "`{}`", "$${}$$", "E'{}'", "&{}", 'Ok(Some("{}"))')
+WRAPS += (" \\n {}", "b'{}'")
+SIGNS = ("", " ", "|", "&", ";", ",", "}", ")", "]", '"', "'", "\\", "\\n", ": ", "=")
+SIGNS += (".", "!", "#")
+TAILS = ("", " done", ", n=7", "; x: MARK", '", "n": 7}', "\\nMARK", " token MARK")
+
+
+def shaped(rng: random.Random, name: str, value: str) -> Any:
+    """A document with a value under the name of a secret, in one of the usual forms."""
+    forms = [value, [value, 1], {"a": {"b": value}}, [[value]], [{"c": value}]]
+    held = rng.choice(forms)
+    return rng.choice(
+        [
+            {name: held},
+            {"a": [{"b": {name: held, "n": 1}}]},
+            {"name": name, "value": held},
+            [{"key": name, "n": 1, "val": held}],
+            {"level": "x", "header": name, "value": held},
+            ["x", name, held, value],
+            {"args": ["run", f"--{name}", value]},
+            {"msg": f"{name}={value}"},
+        ]
+    )
+
+
+def random_lines(count: int = 6000) -> list[str]:
+    """Made-up lines, the same in each run: free texts, and documents in documents."""
+    rng = random.Random(356)  # nosec B311 - made-up lines
+    found = []
+    for number in range(count):
+        name = rng.choice(CHAINED)
+        value = "".join(rng.choice(["MARK", "x", *SIGNS]) for _ in range(4)) + "MARK"
+        text = rng.choice(BEFORE) + name + rng.choice(BETWEEN)
+        text += rng.choice(WRAPS).format(value) + rng.choice(TAILS)
+        flag = f"run --{name} {rng.choice(WRAPS).format(value)}{rng.choice(TAILS)}"
+        document = rng.choice([shaped(rng, name, value), {"msg": text}, [text], flag])
+        for _ in range(rng.randrange(4)):
+            document = {rng.choice(["body", "msg", "n"]): json.dumps(document)}
+        inner = document if isinstance(document, str) else json.dumps(document)
+        found.append([text, inner, f"INFO got {inner}"][number % 3])
+    return found
+
+
+# Values that have a form of their own, each directly after an escape.
+LOOKS = (JWT, "203.0.113.9", "jane@example.test", GITHUB, BEARER)
+LOOKS += ("2001:db8:1:2:3:4:5:6",)
+LOOKS_GONE = ("eyJ", "113.9", "jane", "3:4:5")
+
+
+def escaped() -> list[str]:
+    """Values with a known form behind escapes, one to three levels deep."""
+    found = []
+    for look in LOOKS:
+        for sign in ("\n", "\t", "\r\n"):
+            text = f"a{sign}{look} b"
+            for _ in range(3):
+                text = json.dumps({"msg": text})
+                found += [text, f"INFO {text}"]
+    return found
+
+
 def named() -> list[str]:
-    """Each way of WAYS, each name in each form, and each name before each other."""
+    """Every line that split_lines.py sends through the running collector."""
     chains = [
         chain.format(first, second)
         for first in CHAINED
         for second in CHAINED
         for chain in CHAINS
     ]
-    return [*WAYS, *(form.format(name) for name in NAMES for form in FORMS), *chains]
+    forms = [form.format(name) for name in NAMES for form in FORMS]
+    return [*WAYS, *forms, *chains, *random_lines(), *escaped()]
 
 
 def quoted(text: str) -> str:
@@ -442,13 +564,13 @@ def cases() -> list[Any]:
         text = f"query failed trace_id={TRACE} {plain}"
         found.append(judged(f"mask {kind}: text", text, gone, [*always, *stay]))
     found += [judged(name, line, gone, stay) for name, line, gone, stay in LINES]
-    line = "WARN client=203.0.113.9 user=jane@example.test token=MARK timeout"
+    line = "WARN timeout client=203.0.113.9 user=jane@example.test token=MARK"
     found += [
         judged(
             f"mask in {pod.split('_')[0]}",
             line,
             ["113.9", "jane", "MARK"],
-            ["WARN client=203.0.x.x", "timeout"],
+            ["WARN timeout client=203.0.x.x", "token [secret]"],
             pod,
         )
         for pod in PODS
@@ -460,7 +582,8 @@ def cases() -> list[Any]:
     ]
     sent = json.dumps(DECISION, separators=(",", ":"))
     wanted = sent.replace("203.0.113.9", "203.0.x.x")
-    checks = ["text = string!(.message)", f"assert_eq!(text, {quoted(wanted)})"]
+    same = f"assert_eq!(parse_json!(.message), parse_json!({quoted(wanted)}))"
+    checks = ["text = string!(.message)", same]
     checks.append(f"assert!(contains(text, {quoted('203.0.x.x')}), text)")
     name = "keep a decision of the gateway, which iam-control reads back"
     found.append(case(name, sent, PODS[5], checks))

@@ -233,8 +233,14 @@ the key.
 - `[withheld: no start]` stands for the first line that is read of `stdout` and of `stderr` in every file: in a new container, after a restart of the collector, and
   after the runtime started a new file (every 10 MiB). It could be the end of a line that nobody saw. So a program or a Job must not put its only message
   into its first line. The same holds for the lines of the archive: the first event after a restart of the collector is lost there.
-- A name, a number in groups or a pass phrase without quotes is cut up to the next key, a quote, one of `; | & }` before a space, or the end of the line. So the
-  text behind it can be missing.
+- A secret is found by its name first, and the rules hide too much rather than too little. In JSON the whole value of such a key becomes `[secret]`, at every level
+  and also in JSON inside a text. In a text everything behind the name goes, up to the end of the line, as soon as a sign such as `=`, `:`, `(` or a quote, or a
+  flag with a value, follows it. So put the useful text **before** a name such as `token` or `session`, or into a field of its own.
+- Four forms with such a name stay, because an incident needs them and they hold no value: a place in the source (`token.rs:42`), a frame of a stack trace
+  without arguments, the class of an exception, and the name of a Secret in a message of Kubernetes. A sentence without a sign (`the token is expired`) stays too.
+- The fields of a line that went through these rules are in the order of the alphabet.
+- 6000 random lines with secrets in changing signs, quotes and up to three levels of escapes go through the running collector
+  (`make test-platform-logs-split`), and none may bring its secret out. The seed is fixed, so a failure can be repeated.
 - `mask` is the version of these rules. After a new rule raise it in `files/collect.yaml` and `files/reader.yaml`: lines from before stay in the store until they
   expire, but no [reader](kube-access.md#logs) sees them.
 - Two copies on the node itself are not filtered: the files of the containers under

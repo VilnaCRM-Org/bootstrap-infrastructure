@@ -90,8 +90,10 @@ def write_logs(folder: Path) -> None:
         target = folder / f"ns{pod}_app-{pod}_{pod:08d}-0000" / "app"
         target.mkdir(parents=True)
         with (target / "0.log").open("w", encoding="utf-8") as file:
-            # The collector withholds the first line of a file and stores a marker.
-            file.write(f"{now.isoformat().replace('+00:00', 'Z')} stdout F start\n")
+            # The collector withholds the first line and stores a marker. Vector knows a
+            # file by this line, so it must differ, as the times of the runtime do.
+            stamp = now.isoformat().replace("+00:00", "Z")
+            file.write(f"{stamp} stdout F start of app-{pod}\n")
             for number in range(LINES):
                 age = dt.timedelta(seconds=rng.random() * 86_400)
                 stamp = (now - age).isoformat().replace("+00:00", "Z")
@@ -224,7 +226,10 @@ def run(rendered: Path) -> int:
             # A new port after each restart, so it is read each time.
             count = stored(host_port(store))
             bad = killed([store, *nodes])
-        print(f"{count} of {want} lines after {time.monotonic() - began:.0f} s")
+        took = time.monotonic() - began
+        print(
+            f"{count} of {want} lines after {took:.0f} s, {count / took:.0f} a second"
+        )
         if bad or count < want:
             print(f"FAIL: lines are missing, or these were killed: {bad}")
             return 1

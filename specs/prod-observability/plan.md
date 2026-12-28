@@ -92,6 +92,9 @@ mail addresses hidden, and the code and CI must prevent leaks.
 
 Client addresses keep 16 bits (IPv6: 32), as before. The review of the services asked for 24 and 48. The shorter form hides more, and no question so far needed the longer one.
 
+The rules fail closed. Five rounds of review each found a new way to write a value that a rule for the end of a value did not know. So no rule looks for the end:
+a key in JSON loses its whole value, and a text loses everything behind the name of a secret. The price is text behind such a name in an error line.
+
 Order: masking is live first. The reader enforces it: it shows only lines with the version of the rules that it names.
 
 ## Decisions of the owner that stay open

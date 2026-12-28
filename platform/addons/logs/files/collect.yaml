@@ -195,8 +195,12 @@ transforms:
         text = replace(text, r'(?s)[:\n].*', "")
         record.message = "postgres " + truncate(text, 200, "...")
       } else {
-        # Any other program: known forms of credentials and addresses are cut out. A
-        # program must still not log a secret, because no pattern knows them all.
+        # Any other program. Two rules find a secret by its name, and both hide too much rather
+        # than too little. In JSON, at every level and also in JSON inside a text, the whole value
+        # of such a key goes. In a text everything behind the name goes, as soon as more than plain
+        # words follow it. Nobody guesses where a value ends. Then known forms of credentials and
+        # addresses are cut out anywhere. A program must still not log a secret, because no pattern
+        # knows them all.
         trace = to_string(entry.trace_id) ?? ""
         if trace == "" {
           trace = to_string(entry.traceId) ?? ""
@@ -206,12 +210,91 @@ transforms:
           trace = to_string(found.id)
         }
         if match(trace, r'^[0-9a-zA-Z-]{8,36}$') { record.trace_id = trace }
-        text = replace(text, r'-----BEGIN [A-Z ]*PRIVATE KEY-----.*', "[key]")
+        names = r'(?i)(?:passw(?:or)?d|passphrase|pwd|(?:\b|_)(?:pass|sid|t?otp|[cx]srf)(?:\b|_)|(?-i:[a-z]Pass\b)|(?:private|encryption|enc|signing|master|jwt|app|access|auth|api)[_-]?key|secret|token|authorization|cookie|credential|signature|session|sessid|identified\s+by|phone|msisdn|mobile|(?:first|last|full|middle|sur)_?name|initials|birth_?(?:day|date)|date_?of_?birth|passport|iban|ssn|cvv|cvc|card_?(?:number|no))'
+        # Most lines hold none of these names. They skip the slow part, but only without a
+        # backslash, because an escape can hide a name or the start of an address.
+        if contains(text, "\\") || match(text, names) || contains(text, "-----BEGIN") {
+          # JSON inside a text, one level more in each round. What is deeper stays a text.
+          tree = [text]
+          more = true
+          for_each([1, 2, 3, 4, 5]) -> |_i, _round| {
+            if more {
+              more = false
+              tree = map_values(tree, recursive: true) -> |value| {
+                if is_string(value) && match(string!(value), r'^\s*[\[{"]') {
+                  inner = parse_json(string!(value)) ?? null
+                  if is_object(inner) || is_array(inner) || is_string(inner) {
+                    value = inner
+                    more = true
+                  }
+                }
+                value
+              }
+            }
+          }
+          tree = map_values(tree, recursive: true) -> |value| {
+            if is_string(value) && value != "[secret]" {
+              part = string!(value)
+              # A real line break and a space, so that a word behind an escape starts a new word.
+              part = replace(part, r'\\+[nrt]|[\x00-\x1f]+', "\n ")
+              part = replace(part, r'(?s)-----BEGIN [A-Z ]*PRIVATE KEY.*', "[key]")
+              # Kept: a place in the source, a call without arguments, the class of an exception, and
+              # the name of a Secret in a message of Kubernetes. Each has a record that proves it.
+              part = replace_with(part, r'(?is)(?P<keep>[\w./\\@-]+\.(?:php|rs|[jt]sx?|mjs|go|py)(?:\(\d+\)|:\d+(?::\d+)?|(?: on)? line \d+|$)|(?-i:\b(?:\w+\\)*[A-Z][A-Za-z0-9]*(?:->|::)\w+\(\)(?:\s*\n|\s*$))|(?:\w+::)+\w+\n\s+at |(?-i:\b(?:\w+\\)*[A-Z][A-Za-z0-9]*Exception\b)|/namespaces/[a-z0-9-]+/secrets/[a-z0-9.-]+(?:: status \d{3}\b|$)|\bsecrets? "[a-z0-9.-]+" (?:not found|is forbidden|already exists))|(?P<name>[a-z0-9_]*-[a-z0-9_-]*(?:passw(?:or)?d|passphrase|pwd|(?:\b|_)(?:pass|sid|t?otp|[cx]srf)(?:\b|_)|(?-i:[a-z]Pass\b)|(?:private|encryption|enc|signing|master|jwt|app|access|auth|api)[_-]?key|secret|token|authorization|cookie|credential|signature|session|sessid|identified\s+by|phone|msisdn|mobile|(?:first|last|full|middle|sur)_?name|initials|birth_?(?:day|date)|date_?of_?birth|passport|iban|ssn|cvv|cvc|card_?(?:number|no))[a-z0-9_-]*)\s+\S.*|(?P<word>[a-z0-9_-]*(?:passw(?:or)?d|passphrase|pwd|(?:\b|_)(?:pass|sid|t?otp|[cx]srf)(?:\b|_)|(?-i:[a-z]Pass\b)|(?:private|encryption|enc|signing|master|jwt|app|access|auth|api)[_-]?key|secret|token|authorization|cookie|credential|signature|session|sessid|identified\s+by|phone|msisdn|mobile|(?:first|last|full|middle|sur)_?name|initials|birth_?(?:day|date)|date_?of_?birth|passport|iban|ssn|cvv|cvc|card_?(?:number|no))[a-z0-9_-]*)(?:(?:\s+(?:is|was|are|equals|value|hash|set|to|of|for))*[.!?)]*(?:\s*[^a-z0-9_\s.!?)-]|\s+[_-])|[.!?)]+[^\s.!?)]).*') -> |found| {
+                if found.keep != null {
+                  found.string
+                } else {
+                  to_string(found.name) + to_string(found.word) + " [secret]"
+                }
+              }
+              value = part
+            } else if is_array(value) {
+              # ["cookie", "..."] and ["--password", "..."]: all that follows the name.
+              items = array!(value)
+              hide = false
+              for_each(items) -> |index, item| {
+                if hide && !is_null(item) && !is_boolean(item) {
+                  items = set!(items, [index], "[secret]")
+                }
+                if is_string(item) && match(string!(item), names) && match(string!(item), r'^\S{1,64}$') { hide = true }
+              }
+              value = items
+            } else if is_object(value) {
+              # {"name": "cookie", "value": "..."}: the value, or all of an object that is no log line.
+              fields = object!(value)
+              hide = false
+              line_like = exists(fields.level) || exists(fields.msg) || exists(fields.message)
+              for_each(fields) -> |key, item| {
+                if is_string(item) && match(key, r'(?i)^(?:name|key|header|field|param|parameter|attribute|property|option|label|id|k|n)$') && match(string!(item), names) && match(string!(item), r'^\S{1,64}$') { hide = true }
+              }
+              for_each(fields) -> |key, item| {
+                pair = hide && (!line_like || match(key, r'(?i)^(?:v|val|values?|content|data|text|default)$')) && !match(key, r'(?i)^(?:name|key|header|field|param|parameter|attribute|property|option|label|id|k|n)$')
+                if (pair || match(key, names)) && !is_null(item) && !is_boolean(item) {
+                  fields = set!(fields, [key], "[secret]")
+                }
+              }
+              value = fields
+            }
+            value
+          }
+          whole = tree[0]
+          if is_object(whole) {
+            # Fields whose values look like names of secrets and are none, each only in its form: the
+            # module that wrote the line, and the permissions in a decision of the gateway.
+            if match(to_string(entry.target) ?? "", r'^[a-z_][a-z0-9_]*(?:::[a-z_][a-z0-9_]*)*$') { whole.target = entry.target }
+            if starts_with(path.namespace, "api-gateway") && path.container == "iam-gateway" && entry.kind == "record" {
+              if match(to_string(entry.permission_key) ?? "", r'^[a-z0-9_]+(?:[|~.*-]+[a-z0-9_]+)*$') { whole.permission_key = entry.permission_key }
+              denied = join(array(entry.denied) ?? [], ",") ?? ""
+              if match(denied, r'^[a-z0-9_|~.*,-]+$') { whole.denied = entry.denied }
+            }
+          }
+          text = string(whole) ?? encode_json(whole)
+        }
         # A key over several lines: its full lines, and the last one when it ends with `=`.
         text = replace(text, r'^\s*(?:[A-Za-z0-9+/]{40,}={0,2}|[A-Za-z0-9+/]{2,}={1,2})\s*$', "[key]")
-        text = replace(text, r'\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]*)?', "[token]")
-        text = replace(text, r'(?i)\b(?:bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,}', "[token]")
-        text = replace(text, r'\b(?:gh[opsur]_|github_pat_|glpat-|hvs\.|xox[abpr]-|xapp-|[rs]k_(?:live|test)_|sk-(?:ant|proj)-|npm_|whsec_|dop_v1_|AIza|SG\.|AKIA|ASIA)[A-Za-z0-9_.-]{8,}', "[token]")
+        text = replace(text, r'eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]*)?', "[token]")
+        text = replace(text, r'(?i)(?:bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,}', "[token]")
+        text = replace(text, r'(?:gh[opsur]_|github_pat_|glpat-|hvs\.|xox[abpr]-|xapp-|[rs]k_(?:live|test)_|sk-(?:ant|proj)-|npm_|whsec_|dop_v1_|AIza|SG\.|AKIA|ASIA)[A-Za-z0-9_.-]{8,}', "[token]")
         text = replace(text, r'(?P<scheme>[a-z][a-z0-9+.-]*:(?:\\?/){2})[^\s/@"]+@', "${scheme}[login]@")
         text = replace(text, r'(?i)(?P<name>[?&](?:code|key|otp|sig)=)[^\s&"\x27]+', "${name}[secret]")
         # The digest of a password, and every SHA-256: user-service names a cache key after
@@ -220,38 +303,16 @@ transforms:
         text = replace(text, r'\$(?:argon2[a-z]{0,2}|2[abxy]|apr1|pbkdf2[a-z0-9-]*|scrypt|[156]|y)\$[^\s"\x27\\]+', "[hash]")
         text = replace(text, r'(?i)@sha256:(?P<id>[0-9a-f]{12})[0-9a-f]{52}\b', "@sha256:${id}")
         text = replace(text, r'(?i)[0-9a-f]{64,}', "[hash]")
-        # A session without a field of its own: `session <id>`, `/sessions/<id>`.
-        text = replace(text, r'(?i)(?P<name>\bsessions?\\?["\x27]?(?:\s*(?:=>|[=:/])\s*|\s+)\\?["\x27]?)[0-9a-f-]{32,36}\b', "${name}[secret]")
-        # SQL: CREATE ROLE x PASSWORD '...', also E'...', U&'...' and $$...$$
-        text = replace(text, r'(?i)(?P<name>\bpassword(?:\s|\\[nrt])+)(?:E|U&|U\\u0026)?(?:\\?[\x27"$]|\\u0027).*', "${name}[secret]")
-        # A header with several values, outside quotes: everything up to the end goes.
-        text = replace(text, r'(?i)(?P<name>[a-z0-9_-]*(?:cookie|authorization)[a-z0-9_-]*\s*(?:=>|[=:])\s*)[^\s"\x27\\\[{].*', "${name}[secret]")
-        # Pairs of a header list, flat, nested or as tuples: "cookie","..." and
-        # {"name":"cookie","value":"..."}. A text before a colon is the next key of an object, so
-        # "reason":"token_expired","status":403 stays.
-        text = replace(text, r'(?i)(?P<name>["\x27][a-z0-9_-]*(?:passw(?:or)?d|passphrase|pwd|_pass|\b(?:pass|sid|otp|csrf)\b|(?:private|encryption|enc|signing|master|jwt|app|access|auth|api)[_-]?key|secret|token|authorization|cookie|credential|signature|session|sessid)[a-z0-9_-]*\\?["\x27]\s*,\s*(?:\\?["\x27]value\\?["\x27]\s*:\s*)?)(?:\\"[^"]*?\\"|"(?:[^"\\]|\\.)*"|\x27(?:[^\x27\\]|\\.)*\x27|\[[^\]]*\]?|\\?["\x27][^"\x27]*$)(?P<next>\s*(?:[^\s:]|$))', "${name}[secret]${next}")
-        # Values that may hold spaces: pass phrases, names, numbers in groups. Without quotes such a
-        # value goes on up to the next key, a quote, one of ; | & } before a space, or the end. A
-        # password may hold any character, so inside a word nothing ends it. A match takes the
-        # next key with it, so the second round cuts what stands behind that one.
-        for_each([1, 2]) -> |_i, _round| {
-          text = replace(text, r'(?i)(?P<name>[a-z0-9_-]*(?:passw(?:or)?d|passphrase|pwd)[a-z0-9_-]*\\?["\x27]?\]?\s*(?:=>|[=:])\s*)(?:\[(?:"(?:[^"\\]|\\.)*"|\x27(?:[^\x27\\]|\\.)*\x27|[^\]"\x27])*\]|\{[^{}]*\}|"(?:[^"\\]|\\.)*"|\x27(?:[^\x27\\]|\\.)*\x27|\\".*?\\"|(?:\\?["\x27]|[\[{]).*|(?:\\.|[^"\\\n])+?(?P<next>,?\s+\\?["\x27]?[a-z0-9_.-]+\\?["\x27]?\s*(?:=>|[=:])|[;|&}]+(?:\s|$)|["\n]|$))', "${name}[secret]${next}")
-          text = replace(text, r'(?i)(?P<name>[a-z0-9_-]*(?:phone|msisdn|mobile|(?:first|last|full|middle|sur)_?name|initials|birth_?(?:day|date)|date_?of_?birth|passport|iban|ssn|cvv|cvc|card_?(?:number|no))[a-z0-9_-]*\\?["\x27]?\]?\s*(?:=>|[=:])\s*)(?:\[(?:"(?:[^"\\]|\\.)*"|\x27(?:[^\x27\\]|\\.)*\x27|[^\]"\x27])*\]|\{[^{}]*\}|"(?:[^"\\]|\\.)*"|\x27(?:[^\x27\\]|\\.)*\x27|\\".*?\\"|(?:\\?["\x27]|[\[{]).*|(?:\\u[0-9a-f]{4}|\\/|[^"\\\n])+?(?P<next>[\s,]+\\?["\x27]?[a-z0-9_.-]+\\?["\x27]?\s*(?:=>|[=:])|[;|&}]+(?:\s|$)|\\[nrt"\x27\\]|["\n]|$))', "${name}[secret]${next}")
-        }
-        # The names of a secret. VRL cannot join patterns, so the list stands in three rules: a flag,
-        # a pair of a list, and a key with a value. tests/unit/test_log_masking.py keeps it the same.
-        # The value is a list, an object, a text in quotes, or one word. A nested
-        # object, or a list or a text without its end, goes up to the end of the line.
-        # A name before the value, as in `session: token: abc`, goes with it.
-        text = replace(text, r'(?i)(?P<name>[a-z0-9_-]*(?:passw(?:or)?d|passphrase|pwd|_pass|\b(?:pass|sid|otp|csrf)\b|(?:private|encryption|enc|signing|master|jwt|app|access|auth|api)[_-]?key|secret|token|authorization|cookie|credential|signature|session|sessid)[a-z0-9_-]*\\?["\x27]?\]?\s*(?:=>|[=:])\s*)(?:(?:\\?["\x27][a-z0-9_.-]+\\?["\x27]|[^\s,;&}"\x27]+)\s*(?:=>|[=:])\s*)*(?:\[(?:"(?:[^"\\]|\\.)*"|\x27(?:[^\x27\\]|\\.)*\x27|[^\]"\x27])*\]|\{[^{}]*\}|"(?:[^"\\]|\\.)*"|\x27(?:[^\x27\\]|\\.)*\x27|\\".*?\\"|[\[{"\x27\\].*|[^\s,;&}"\x27]+)', "${name}[secret]")
-        # After all rules for keys, because a flag takes the next word, whatever it is.
-        text = replace(text, r'(?i)(?P<name>--?[a-z0-9_-]*(?:passw(?:or)?d|passphrase|pwd|_pass|\b(?:pass|sid|otp|csrf)\b|(?:private|encryption|enc|signing|master|jwt|app|access|auth|api)[_-]?key|secret|token|authorization|cookie|credential|signature|session|sessid)[a-z0-9_-]*)\s+[^\s=:]\S*', "${name} [secret]")
-        text = replace(text, r'(?i)\b[a-z0-9._%+-]+(?:@|%40|\\u0040)[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z][a-z0-9-]*\b', "[mail]")
+        # A session without a field of its own: `session <id>`.
+        text = replace(text, r'(?i)(?P<name>sessions?\s+)[0-9a-f-]{32,36}\b', "${name}[secret]")
+        text = replace(text, r'(?i)[a-z0-9._%+-]+(?:@|%40|\\u0040)[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z][a-z0-9-]*\b', "[mail]")
         # A phone number in the international form. Without the plus it looks like any number.
         text = replace(text, r'\+[1-9](?:[ ().-]{0,2}\d){7,14}\b', "[phone]")
         # Every address but 10.x and 127.x: those are pods, Services, nodes and the program
         # itself, and an incident needs them. No visitor has one.
-        text = replace(text, r'(?P<net>(?:\b|_)(?:\d|0\d{1,2}|1[1-9]|[2-9]\d|1[013-9]\d|12[0-689]|[2-9]\d{2})\.\d{1,3}\.)\d{1,3}\.\d{1,3}\b', "${net}x.x")
+        text = replace_with(text, r'(?P<net>\d{1,3}\.\d{1,3})\.\d{1,3}\.\d{1,3}') -> |found| {
+          if match(found.string, r'^(?:10|127)\.') { found.string } else { string!(found.net) + ".x.x" }
+        }
         text = replace(text, r'(?i)::ffff:[0-9a-f]{1,4}:[0-9a-f]{1,4}\b', "::ffff:x")
         text = replace(text, r'(?i)\b(?P<net>[0-9a-f]{3,4}:):[0-9a-f:]+', "${net}x")
         text = replace(text, r'(?i)\b(?P<net>[0-9a-f]{1,4}:[0-9a-f]{1,4}:)(?:[0-9a-f]{0,4}:){1,5}[0-9a-f]{0,4}', "${net}x")
