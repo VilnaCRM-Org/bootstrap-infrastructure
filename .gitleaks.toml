@@ -57,6 +57,13 @@ paths = ['''^tests/e2e/local_cluster_e2e[.]py$''']
 regexes = ['''(?m)^    "valkey": \("valkey", "valkey-0\.valkey-test\.svc", 6379\),$''']
 
 [[rules.allowlists]]
+description = "Public commit of api-gateway-service from which its releases are checked"
+condition = "AND"
+regexTarget = "line"
+paths = ['''^scripts/_release_origin[.]py$''']
+regexes = ['''(?m)^    "api-gateway-service": "ce11984b069bac87febcd72ca5cd207c8cdadc30",$''']
+
+[[rules.allowlists]]
 description = "Sealed Secrets values: encrypted for the cluster, made to be committed. The whole line must be one"
 condition = "AND"
 regexTarget = "line"
