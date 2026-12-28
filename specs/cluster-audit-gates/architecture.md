@@ -92,9 +92,14 @@ Nobody merges it.
 
 | Pull request | What restarts in prod | What clients notice |
 | --- | --- | --- |
-| 1. Kafka | The three brokers, one at a time, 60 seconds apart | Two of three copies are enough for a write. A producer sends some messages again: when a broker crashed in the E2E, 9 of 6000 failed and none was lost |
-| 2. Valkey | The cache, its Sentinels and the history, each one pod at a time. The three sets restart side by side | The cache changes its primary: about 7 seconds without writes in the E2E, then a new connection. The history has no automatic failover: some seconds without it when its primary restarts |
-| 3. PostgreSQL | Both standbys, then the primary; the two pooler pods one at a time | Open connections break once at the primary and once at each pooler pod; seconds without writes |
+| 1. Kafka | The three brokers, one at a time, 60 seconds apart | Two of three copies are enough for a write. In the drill all brokers were new after 233 s, and writes never stopped for more than 0.3 s. Of 48,846 writes without a repeat 5 failed, so a producer has to repeat, as a normal one does. None was lost |
+| 2. Valkey | The cache, its Sentinels and the history, each one pod at a time. The three sets restart side by side | In the drill all pods were new after 111 s. The cache changes its primary and took no write for 8 s; the history has no automatic failover and took none for 6 s. No confirmed key was lost |
+| 3. PostgreSQL | Both standbys, then the primary; the two pooler pods one at a time | Open connections break once at the primary and once at each pooler pod. In the drill nobody could write for 6.5 s when a standby takes over first, and for 15.9 s when the primary restarts where it is, the default. So the chart now sets `primaryUpdateMethod: switchover`. No confirmed row was lost |
+
+The drills ran on GitHub runners on 2026-12-28 ([Kafka and Valkey](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/runs/52388224682),
+[PostgreSQL](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/runs/52388224528)): three nodes, from pods without the new limit
+and spread to pods with them, while a client writes. They do not show the archive of PostgreSQL, two pooler
+pods, or the disks and the load of prod.
 
 In test each store has one pod, so each is away for some seconds to a minute, and the cache starts empty.
 **Never at the same time as a canary.** Wait until all is healthy before the next one.
