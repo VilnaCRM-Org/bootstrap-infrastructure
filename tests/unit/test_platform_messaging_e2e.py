@@ -399,6 +399,28 @@ def test_a_login_of_the_gateway_that_is_wrong_fails(
         me.valkey_login_drill(run)
 
 
+def test_no_scheduled_run_gives_the_login_back_first(
+    cluster: Cluster, run: Any
+) -> None:
+    active = iter(('[{"name":"gateway-login-29974846"}]', "", ""))
+    cluster.add(r"get cronjob -n valkey gateway-login", lambda _c: next(active))
+    me.valkey_login_drill(run)
+    calls = cluster.calls
+    steps = [
+        next(i for i, call in enumerate(calls) if text in call)
+        for text in (
+            'gateway-login -p {"spec": {"suspend": true}}',
+            "acl deluser",
+            "--from=cronjob/gateway-login",
+            'gateway-login -p {"spec": {"suspend": false}}',
+        )
+    ]
+    assert steps == sorted(steps)
+    asked = [i for i, call in enumerate(calls) if "status.active" in call]
+    assert len(asked) == 3
+    assert asked[1] < steps[1]
+
+
 def test_the_login_of_the_gateway_waits_for_the_mark(
     cluster: Cluster, run: Any
 ) -> None:
