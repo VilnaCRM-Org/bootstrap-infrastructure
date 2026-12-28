@@ -499,8 +499,9 @@ def _public_settings(settings: dict[str, Any], stack: str) -> dict[str, Any] | N
         raise ValueError("zeroTrust.publicHosts.serve requires enabled: true")
     if not enabled:
         return None
+    keys = _public_keys(raw)
     if stack != API_LOGIN_REFUSED_STACK:
-        _check_test_hosts(_public_keys(raw), _api_login(raw, settings))
+        _check_test_hosts(keys, _api_login(raw, settings))
     if raw.get("serve") is True and raw.get("edgeService") not in EDGE_SERVICES:
         raise ValueError(
             f"zeroTrust.publicHosts.edgeService must be one of {sorted(EDGE_SERVICES)}"

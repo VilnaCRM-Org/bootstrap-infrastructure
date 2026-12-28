@@ -1965,6 +1965,15 @@ def test_hosts_are_required_when_enabled(
         _run(monkeypatch, _settings(publicHosts=public))
 
 
+def test_wrong_hosts_raise_before_any_resource_uses_them(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Without the id of the zone no record reads the list, so the settings must."""
+    public = _public(serve=False, hosts=["typo"])
+    with pytest.raises(ValueError, match="publicHosts.hosts"):
+        _run(monkeypatch, _settings(publicHosts=public, zoneId="REPLACE_WITH_ZONE_ID"))
+
+
 def test_records_carry_no_import_option(monkeypatch: pytest.MonkeyPatch) -> None:
     rec = _run(monkeypatch, _settings(publicHosts=_public()))
     for kwargs in rec.of("DnsRecord").values():
