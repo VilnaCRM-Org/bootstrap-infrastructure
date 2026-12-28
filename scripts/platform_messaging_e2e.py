@@ -45,6 +45,7 @@ KAFKA_USERS = {
 }
 VALKEY_USERS = (*SERVICES, "core-service")
 KAFKA = "kafka"
+KAFKA_TEST = "kafka-test"
 VALKEY = "valkey"
 KAFKA_CLIENT = "kafka-client"
 VALKEY_CLIENT = "valkey-client"
@@ -64,6 +65,8 @@ ALWAYS_REFUSED = "SaslAuthenticationException"
 DENIED = "AuthorizationException"
 # A client without a login gets no reason: the broker closes the connection.
 DROPPED = r"Bootstrap broker .* disconnected"
+# A producer can hang while the brokers are gone. That is neither a yes nor a no.
+NO_ANSWER = "the producer ended with code"
 RESTRICTED = {
     "allowPrivilegeEscalation": False,
     "readOnlyRootFilesystem": True,
@@ -326,8 +329,7 @@ def install_addons(run: Run) -> None:
         )
     )
     for name in (KAFKA, VALKEY):
-        text = render_addon(run, name, "prod")
-        run.kube.run("apply", "-f", "-", input_text=text)
+        apply_store(run, name)
     start = run.now()
     for space, name in workloads():
         wait_rollout(run, space, name)
@@ -338,6 +340,17 @@ def render_addon(run: Run, name: str, env: str) -> str:
     """Render one add-on, switched on."""
     runner = run.deps.runner
     return pt.render_enabled_addon(run.cfg.repo, name, env, run.helm, runner)
+
+
+def apply_store(run: Run, name: str) -> None:
+    """Apply Kafka or Valkey as in prod, without its SealedSecrets.
+
+    This cluster has neither their controller nor its key. ``install_secrets`` made
+    throwaway Secrets with the same names.
+    """
+    items = pt._objects(pt._yaml().safe_load_all(render_addon(run, name, "prod")))
+    kept = [json.dumps(item) for item in items if item["kind"] != "SealedSecret"]
+    run.kube.run("apply", "-f", "-", input_text="\n---\n".join(kept))
 
 
 def workloads() -> tuple[tuple[str, str], ...]:
@@ -404,14 +417,13 @@ def provision(
     change: Callable[[dict[str, Any]], None] = unchanged,
 ) -> tuple[bool, str]:
     """Run the Job of a service and return whether it succeeded, with its log."""
-    job = f"provision-{service}"
+    config, item = tenant_objects(run, chart, service, change)
+    # One attempt is enough to see a refusal.
+    item["spec"]["backoffLimit"] = 0
+    job = item["metadata"]["name"]
+    # The same declaration gives the same name.
     run.kube.run("delete", "job", "-n", KAFKA, job, "--ignore-not-found")
-    objects = tenant_objects(run, chart, service, change)
-    for item in objects:
-        if item["kind"] == "Job":
-            # One attempt is enough to see a refusal.
-            item["spec"]["backoffLimit"] = 0
-    run.apply(*objects)
+    run.apply(config, item)
 
     def finished() -> bool:
         status = run.kube.json("get", "job", "-n", KAFKA, job).get("status", {})
@@ -473,6 +485,11 @@ def foreign_acl() -> dict[str, Any]:
 def policy_drill(run: Run, chart: Path) -> None:
     """S5.3: the API server refuses every other object and every other Job."""
     config, job = tenant_objects(run, chart, "user-service", unchanged)
+    name = job["metadata"]["name"]
+    # Library charts before 0.14.0 name the Job without the hash.
+    older = {**job, "metadata": {**job["metadata"], "name": name[:-11]}}
+    unseal = unseal_objects()
+    run.apply(namespace(KAFKA_TEST, {}))
 
     def pod(item: dict[str, Any]) -> dict[str, Any]:
         return item["spec"]["template"]["spec"]
@@ -485,11 +502,24 @@ def policy_drill(run: Run, chart: Path) -> None:
 
     def tracked(item: dict[str, Any]) -> None:
         notes = item["metadata"]["annotations"]
-        notes[TRACKING] = notes[TRACKING].replace("observability", "user-service-kafka")
+        _, _, rest = notes[TRACKING].partition(":")
+        notes[TRACKING] = f"user-service-kafka:{rest}"
 
     edits: dict[str, tuple[dict[str, Any], Callable[[dict[str, Any]], Any]]] = {
         "the grants": (config, lambda item: named(item, "kafka-grants")),
         "another service": (config, lambda item: named(item, "provision-crm")),
+        "a hash after the declaration": (config, lambda item: named(item, name)),
+        "shorter hash": (job, lambda item: named(item, name[:-1])),
+        "longer hash": (job, lambda item: named(item, f"{name}a")),
+        "hash that is not hex": (job, lambda item: named(item, f"{name[:-1]}g")),
+        "Job of another service": (
+            job,
+            lambda item: named(item, f"provision-crm{name[-11:]}"),
+        ),
+        "older Job of another service": (
+            job,
+            lambda item: named(item, "provision-crm"),
+        ),
         "command": (job, lambda item: container(item).update(command=["sh"])),
         "variable": (job, lambda item: container(item)["env"][0].update(value="crm")),
         "image": (job, lambda item: container(item).update(image="alpine:3")),
@@ -512,18 +542,42 @@ def policy_drill(run: Run, chart: Path) -> None:
         ),
         "another role": (platform_objects()[0], lambda item: named(item, "admin")),
         "role of a service": (platform_objects()[0], tracked),
+        "unsealing by another account": (
+            unseal[1],
+            lambda item: item["subjects"].append(
+                {**item["subjects"][0], "namespace": KAFKA}
+            ),
+        ),
+        "unsealing with another role": (
+            unseal[1],
+            lambda item: item["roleRef"].update(name="admin"),
+        ),
+        "unsealing under another name": (unseal[0], lambda item: named(item, "x")),
+        "unsealing by a service": (unseal[0], tracked),
+        "unsealing in the namespace of test": (
+            unseal[0],
+            lambda item: item["metadata"].update(namespace=KAFKA_TEST),
+        ),
+        "unsealing with every right": (
+            unseal[0],
+            lambda item: item["rules"][0].update(verbs=["*"]),
+        ),
+        "unsealing of more kinds": (
+            unseal[0],
+            lambda item: item["rules"][0].update(resources=["secrets", "pods"]),
+        ),
     }
     argv = ("apply", "--dry-run=server", "-f", "-")
-    name = job["metadata"]["name"]
-    run.kube.run("delete", "job", "-n", KAFKA, name, "--ignore-not-found")
-    admitted = (config, job, *platform_objects())
+    jobs = (name, older["metadata"]["name"])
+    run.kube.run("delete", "job", "-n", KAFKA, *jobs, "--ignore-not-found")
+    admitted = (config, job, older, *platform_objects(), *unseal)
     for item in admitted:
         run.kube.run(*argv, input_text=json.dumps(item))
-    for name, (source, edit) in edits.items():
+    for case, (source, edit) in edits.items():
         item = json.loads(json.dumps(source))
         edit(item)
         done, text = run.attempt(*argv, input_text=json.dumps(item))
-        expect(not done and POLICY in text, f"the policy admits: {name}: {text}")
+        expect(not done and POLICY in text, f"the policy admits: {case}: {text}")
     run.record("admission", admitted=len(admitted), refused=sorted(edits))
 
 
@@ -553,7 +607,39 @@ def platform_objects() -> tuple[dict[str, Any], ...]:
         binding,
         item("argocd", "ClusterRole", f"{group}/v1", "drill", rules=[]),
         item("argocd", "PriorityClass", "scheduling.k8s.io/v1", "drill", value=1),
-        item("namespaces", "Namespace", "v1", "kafka-test"),
+        item("namespaces", "Namespace", "v1", KAFKA_TEST),
+    )
+
+
+def unseal_objects() -> tuple[dict[str, Any], dict[str, Any]]:
+    """Return the Role and the RoleBinding of Sealed Secrets in ``kafka``."""
+    group = "rbac.authorization.k8s.io"
+    name = "sealed-secrets-unseal"
+    rules = [
+        {"apiGroups": [api], "resources": [resource], "verbs": verbs}
+        for api, resource, verbs in (
+            ("", "secrets", ["create", "get", "update"]),
+            ("bitnami.com", "sealedsecrets", ["get", "list", "watch"]),
+            ("bitnami.com", "sealedsecrets/status", ["update"]),
+            ("", "events", ["create", "patch"]),
+            ("", "namespaces", ["get"]),
+        )
+    ]
+    account = {"name": "sealed-secrets-controller", "namespace": "sealed-secrets"}
+
+    def item(kind: str, **more: Any) -> dict[str, Any]:
+        tracking = f"sealed-secrets:{group}/{kind}:{KAFKA}/{name}"
+        meta: dict[str, Any] = {"name": name, "namespace": KAFKA}
+        meta["annotations"] = {TRACKING: tracking}
+        return {"apiVersion": f"{group}/v1", "kind": kind, "metadata": meta, **more}
+
+    return (
+        item("Role", rules=rules),
+        item(
+            "RoleBinding",
+            roleRef={"apiGroup": group, "kind": "Role", "name": name},
+            subjects=[{"kind": "ServiceAccount", **account}],
+        ),
     )
 
 
@@ -563,13 +649,19 @@ def platform_objects() -> tuple[dict[str, Any], ...]:
 def produce(topic: str, user: str, value: str) -> str:
     """Return a command that writes one message and waits for every replica in sync."""
     return (
-        f"echo '{value}' | {BIN}/kafka-console-producer.sh"
+        f"echo '{value}' | timeout -k 10 120 {BIN}/kafka-console-producer.sh"
         f" --bootstrap-server {KAFKA_ADDRESS} --topic {topic}"
         f" --command-config /client/{user}.properties --command-property acks=all"
         " --command-property delivery.timeout.ms=20000"
         " --command-property request.timeout.ms=10000"
         " --command-property max.block.ms=20000"
+        f" || echo {NO_ANSWER} $?"
     )
+
+
+def written(text: str) -> bool:
+    """Whether a producer took every message, by its output."""
+    return "Exception" not in text and NO_ANSWER not in text
 
 
 def consume(topic: str, user: str, group: str, limit: int = 15000) -> str:
@@ -639,7 +731,7 @@ def isolation_drill(run: Run) -> None:
             found = "own" in text.splitlines()
             expect(found, f"{name} shows no message: {text[-1500:]}")
         else:
-            expect("Exception" not in text, f"{name} failed: {text[-1500:]}")
+            expect(written(text), f"{name} failed: {text[-1500:]}")
     run.record("kafka isolation", passed=[case[0] for case in cases])
     network = (
         ("no label", "no-label", "kafka.kafka.svc 9093"),
@@ -758,34 +850,47 @@ def broker_drill(run: Run) -> None:
     )
 
 
+def refused_write(run: Run) -> str:
+    """Return the error of a write with one broker."""
+    # With a producer id the client would wait for ever: a broker that has none left
+    # gets new ones only from the controllers, and they have no majority now.
+    command = produce(STREAM, "user-service", "must-fail").replace(
+        "acks=all", "acks=all --command-property enable.idempotence=false"
+    )
+    text = run.shell("user-service", KAFKA_CLIENT, command)[1]
+    failed = re.search(r"(\w+Exception)", text)
+    if failed:
+        return failed.group(1)
+    outcome = "succeeded" if written(text) else "got no answer"
+    raise pt.E2EError(f"a write with one broker {outcome}: {text[-1500:]}")
+
+
 def quorum_drill(run: Run) -> None:
     """S27.5: with two of three brokers gone a write with acks=all fails."""
-    run.kube.run("scale", "-n", KAFKA, "statefulset/kafka", "--replicas=1")
 
     def alone() -> bool:
         pods = (("get", "pod", "-n", KAFKA, f"kafka-{i}") for i in (1, 2))
         return not any(run.attempt(*argv)[0] for argv in pods)
 
-    wait_for(run, "the stop of two brokers", alone, 200)
-    _done, text = run.shell(
-        "user-service", KAFKA_CLIENT, produce(STREAM, "user-service", "must-fail")
-    )
-    failed = re.search(r"(\w+Exception)", text)
-    expect(failed is not None, f"a write succeeded with one broker: {text[-1500:]}")
-    start = run.now()
-    run.kube.run("scale", "-n", KAFKA, "statefulset/kafka", "--replicas=3")
+    try:
+        run.kube.run("scale", "-n", KAFKA, "statefulset/kafka", "--replicas=1")
+        wait_for(run, "the stop of two brokers", alone, 200)
+        error = refused_write(run)
+    finally:
+        # The next drills need all three brokers, also after a failure here.
+        start = run.now()
+        run.kube.run("scale", "-n", KAFKA, "statefulset/kafka", "--replicas=3")
 
     def writes() -> bool:
         command = produce(STREAM, "user-service", "back")
         text = run.shell("user-service", KAFKA_CLIENT, command)[1]
         # The brokers had to keep the users too: a new pod must find its volume.
         expect(ALWAYS_REFUSED not in text, f"the users are gone: {text[-1500:]}")
-        return "Exception" not in text
+        return written(text)
 
     wait_for(run, "the next write", writes, 300)
     back = round(run.now() - start, 1)
     wait_for(run, "the replicas in sync", lambda: replicated(run), 300)
-    error = failed.group(1) if failed else ""
     run.record("two brokers stopped", error=error, writes_again_seconds=back)
 
 
@@ -818,8 +923,7 @@ def restore_drill(run: Run, chart: Path) -> None:
     run.kube.run("delete", "statefulset", "-n", KAFKA, "kafka")
     claims = [f"data-kafka-{number}" for number in range(3)]
     run.kube.run("delete", "pvc", "-n", KAFKA, *claims)
-    text = render_addon(run, KAFKA, "prod")
-    run.kube.run("apply", "-f", "-", input_text=text)
+    apply_store(run, KAFKA)
     wait_rollout(run, KAFKA, "kafka")
     counts = {}
     for service in SERVICES:
@@ -831,7 +935,7 @@ def restore_drill(run: Run, chart: Path) -> None:
         "echo 'x' |", f"cat {outbox_file()} |"
     )
     _done, text = run.shell("user-service", KAFKA_CLIENT, replay)
-    expect("Exception" not in text, f"the replay failed: {text[-1500:]}")
+    expect(written(text), f"the replay failed: {text[-1500:]}")
     script = f"{consume(STREAM, 'user-service', 'user-service-check')} 2>/dev/null"
     after = int(run.shell("user-service", KAFKA_CLIENT, f"{script} | wc -l")[1])
     expect(before == after > 0, f"{before} messages before, {after} after the replay")
@@ -1023,7 +1127,7 @@ def history_drill(run: Run) -> None:
     write = produce("iam.events.v1", "iam-control", "x")
     write = write.replace("echo 'x' |", f"printf '{lines}\\n' |")
     _done, text = run.shell("api-gateway-service", KAFKA_CLIENT, write)
-    expect("Exception" not in text, f"cannot write the events: {text[-1500:]}")
+    expect(written(text), f"cannot write the events: {text[-1500:]}")
     service, host = "notification-service", "valkey-history"
     ask(run, service, host, "del nh:{drill}:z")
     before = rebuild_history(run)
@@ -1138,6 +1242,7 @@ DRILLS: tuple[tuple[str, Callable[[Run, Path], None]], ...] = (
     ("restore", restore_drill),
 )
 
+NO_JOBS = "!batch.kubernetes.io/job-name"
 WITHOUT_TOPICS = {"policy", "valkey-isolation", "failover", "promotion", "memory"}
 
 
@@ -1147,7 +1252,9 @@ def run_drills(run: Run, only: Iterable[str] = ()) -> None:
     install_addons(run)
     chart = stage_consumer(run)
     for service in (KAFKA, *VALKEY_USERS):
-        pods = ("pod", "--all", "-n", service, "--for=condition=Ready")
+        # Without the pods of Jobs: tls-copy runs every ten minutes, and a pod that has
+        # ended is never Ready again.
+        pods = ("pod", "-l", NO_JOBS, "-n", service, "--for=condition=Ready")
         run.kube.run("wait", *pods, f"--timeout={run.kube.timeout}s")
     chosen = set(only)
     if chosen - WITHOUT_TOPICS:

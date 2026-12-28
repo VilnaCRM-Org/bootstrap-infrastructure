@@ -27,7 +27,8 @@ CLUSTERS_DIR = zt.CLUSTERS_DIR
 ZONE = {"zoneId": "zone-1", "zoneName": "example.test"}
 MODULES = ("_r2_layout", "_zero_trust", "_edge_tls", "_edge_cache")
 NEW_MODULES = ("_edge_guard", "_edge_cdn")
-UNSET_KEYS = ("edgeProtection", "edgeCdn", "apiAudit")
+UNSET_KEYS = ("edgeCdn", "apiAudit")
+COMMITTED = {"countryBlock": True, "probeBlock": False}
 PROTECTION = {"countryBlock": True, "probeBlock": False, "rateLimit": True}
 CDN = {"mode": "cloudflare", "enabled": True}
 PROBE = guard.PROBE_EXPRESSION
@@ -105,14 +106,14 @@ def _findings(steps: list[dict[str, Any]], config: guard.StackConfig) -> list[st
 
 
 @pytest.mark.parametrize(("file", "stack"), [("main", "prod"), ("rehearsal", "test")])
-def test_no_committed_stack_sets_a_new_key(
+def test_the_committed_stacks_block_a_country_and_nothing_else_new(
     monkeypatch: pytest.MonkeyPatch, file: str, stack: str
 ) -> None:
     committed = _committed(file)
     assert not [key for key in UNSET_KEYS if f"contabo-clusters:{key}" in committed]
     settings = {
         key: committed[f"contabo-clusters:{key}"]
-        for key in ("edgeTls", "edgeCache", "zeroTrust")
+        for key in ("edgeTls", "edgeCache", "edgeProtection", "zeroTrust")
     }
     settings["zeroTrust"] = {
         key: settings["zeroTrust"][key] for key in ("zoneId", "zoneName")
@@ -120,14 +121,24 @@ def test_no_committed_stack_sets_a_new_key(
     rec = _run(monkeypatch, stack, **settings)
     assert sorted(rec.of("Ruleset")) == [
         "edge-cache-static-no-store",
+        "edge-protection-custom",
         "edge-waf-managed",
     ]
     assert len(rec.of("ZoneSetting")) == 4
-    assert not {"edgeProtection", "edgeCdn"} & set(rec.exports)
+    zone_id = settings["zeroTrust"]["zoneId"]
+    assert rec.exports["edgeProtection"] == {"zoneId": zone_id, **COMMITTED}
+    assert "edgeCdn" not in rec.exports
+    enabled = [
+        rule["expression"]
+        for rule in rec.of("Ruleset")["edge-protection-custom"]["rules"]
+        if rule["enabled"]
+    ]
+    assert enabled == ['(ip.src.country in {"RU"})']
     text = (CLUSTERS_DIR / f"Pulumi.{file}.yaml").read_text(encoding="utf-8")
     config = guard.parse_stack_config(text, file)
-    off = (config.edge_protection, config.edge_cdn, config.api_audit)
-    assert off == (None, None, False)
+    assert config.edge_protection == (True, False, None)
+    assert (config.edge_cdn, config.api_audit) == (None, False)
+    assert _findings(_steps(rec), config) == []
 
 
 def test_protection_declares_both_rulesets(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -153,6 +164,24 @@ def test_protection_declares_both_rulesets(monkeypatch: pytest.MonkeyPatch) -> N
         assert ruleset["opts"]["protect"] is True
         assert ruleset["opts"]["retain_on_delete"] is True
     assert rec.exports["edgeProtection"] == {"zoneId": "zone-1", **PROTECTION}
+
+
+def test_without_the_rate_key_its_phase_is_not_touched(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """vilnacrm.com has a ruleset in that phase that is not ours."""
+    rec = _run(monkeypatch, edgeProtection=COMMITTED)
+    assert list(rec.of("Ruleset")) == ["edge-protection-custom"]
+    assert rec.exports["edgeProtection"] == {"zoneId": "zone-1", **COMMITTED}
+
+
+def test_the_guard_refuses_the_rate_phase_without_its_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    steps = _steps(_run(monkeypatch, edgeProtection={**COMMITTED, "rateLimit": False}))
+    assert len(steps) == 2
+    (finding,) = _findings(steps, _guard_config(edgeProtection=COMMITTED))
+    assert "does not declare the phase 'http_ratelimit'" in finding
 
 
 def test_the_rate_is_the_limit_of_the_story() -> None:
@@ -268,6 +297,8 @@ BAD_SETTINGS = [
     ("edgeProtection", {**PROTECTION, "rateLimit": "true"}),
     ("edgeProtection", {**PROTECTION, "more": True}),
     ("edgeProtection", {"countryBlock": True}),
+    ("edgeProtection", {"countryBlock": True, "rateLimit": False}),
+    ("edgeProtection", {**COMMITTED, "rateLimit": None}),
     ("edgeCdn", {}),
     ("edgeCdn", "cloudflare"),
     ("edgeCdn", {"mode": "cloudfront", "enabled": True}),
@@ -302,6 +333,7 @@ def test_api_audit_refuses_anything_else(value: Any) -> None:
 
 SETTINGS = [
     {"edgeProtection": PROTECTION},
+    {"edgeProtection": COMMITTED},
     {"edgeProtection": dict.fromkeys(PROTECTION, False)},
     {"edgeCdn": CDN},
     {"edgeCdn": {**CDN, "enabled": False}},

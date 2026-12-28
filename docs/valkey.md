@@ -1,7 +1,7 @@
 # Valkey
 
 `platform/addons/valkey` holds two stores of the services (issue 317), both Valkey 9.2.2. It
-is **off in test and prod**. A reviewed change switches it on, see [Turn it on](#turn-it-on).
+is on in test and prod; [Turn it on](#turn-it-on) has the order.
 
 | | Cache | History |
 | --- | --- | --- |
@@ -65,7 +65,8 @@ seconds, the pod starts as the primary, empty. When no Sentinel answers and no p
 
 ## Secrets
 
-The chart creates no Secret. These must exist before the add-on goes on.
+The pods wait for these. `valkey-acl` comes as a SealedSecret from `sealed.acl`, and `valkey-tls`
+from [cert-manager](kafka.md#how-the-certificate-gets-there).
 
 | Secret | Keys |
 | --- | --- |
@@ -83,13 +84,13 @@ when it starts:
 
 ## Turn it on
 
-The steps and the open decisions are the same as for [Kafka](kafka.md#turn-it-on): the source
-of the certificates, sealed-secrets in the namespaces `valkey` and `valkey-test`, the Secrets
-above, the namespace (on in test already), then `enabled: true` in `platform/addons/valkey/values-test.yaml` and
-the entries in `messaging` of the add-on observability. Test first, prod a week later.
+The order, the certificates and the commands of the owner are in [Kafka](kafka.md#turn-it-on),
+one list for both. In step 7 set `sealed.acl` and `enabled: true` in
+`platform/addons/valkey/values-test.yaml`. The render refuses a list that misses a user. Then add
+`valkey` and `valkey-history` to `messaging` of the add-on observability. Test first, prod later.
 
 The [alerts](kafka.md#alerts) tell when pods are missing. They do not see how full a store
-is; that needs an exporter, which must come before prod.
+is; that needs an exporter, which must come before the first real data in prod.
 
 ## Promote the history
 

@@ -70,9 +70,10 @@ tests:
     values: [../values/valid/migration-expand.yaml]
     documentSelector: {path: kind, value: Job}
     asserts:
-      - equal: {path: metadata.name, value: user-service-migrate}
       - equal: {path: 'metadata.annotations["argocd.argoproj.io/hook"]', value: PreSync}
-      - equal: {path: 'metadata.annotations["argocd.argoproj.io/hook-delete-policy"]', value: BeforeHookCreation}
+      # Not HookFailed: the log of a failed migration must stay.
+      - equal: {path: 'metadata.annotations["argocd.argoproj.io/hook-delete-policy"]', value: "HookSucceeded,BeforeHookCreation"}
+      - equal: {path: spec.ttlSecondsAfterFinished, value: 86400}
       - equal: {path: spec.backoffLimit, value: 0}
       - equal: {path: spec.template.spec.restartPolicy, value: Never}
       - equal: {path: spec.template.spec.priorityClassName, value: vilna-prod}
@@ -81,6 +82,40 @@ tests:
       - equal: {path: 'spec.template.spec.containers[0].envFrom', value: [{secretRef: {name: user-service-database}}]}
       - notExists: {path: spec.template.spec.serviceAccountName}
       - isSubset: {path: spec.template.metadata.labels, content: {app.kubernetes.io/name: user-service-migrate, vilna.io/egress-databases: "true"}}
+  # Issue 923. The hash also changes with the defaults of the library; then put it here once.
+  - it: gives the migration the same name for the same input
+    values: [../values/valid/migration-expand.yaml]
+    documentSelector: &job {path: kind, value: Job}
+    asserts:
+      - equal: {path: metadata.name, value: &name user-service-migrate-b364821660}
+  - it: gives it another name with another image
+    values: [../values/valid/migration-expand.yaml]
+    set: {vilna-service.image.digest: "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}
+    documentSelector: *job
+    asserts: &renamed
+      - notEqual: {path: metadata.name, value: *name}
+      - matchRegex: {path: metadata.name, pattern: "^user-service-migrate-[0-9a-f]{10}$"}
+  - it: gives it another name with a value that the Job does not use
+    values: [../values/valid/migration-expand.yaml]
+    set: {vilna-service.replicas: 5}
+    documentSelector: *job
+    asserts: *renamed
+  - it: gives it another name with another version of the service chart
+    values: [../values/valid/migration-expand.yaml]
+    chart: {version: 0.2.0}
+    documentSelector: *job
+    asserts: *renamed
+  - it: gives it another name when only its spec changes, here a label of its pod
+    values: [../values/valid/migration-expand.yaml]
+    release: {name: another}
+    documentSelector: *job
+    asserts: *renamed
+  - it: takes the longest name that leaves room for the hash
+    values: [../values/valid/migration-expand.yaml]
+    set: {vilna-service.name: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}
+    documentSelector: *job
+    asserts:
+      - matchRegex: {path: metadata.name, pattern: "^a{44}-migrate-[0-9a-f]{10}$"}
   - it: takes a column away when no running release needs it
     values: [../values/valid/migration-contract.yaml]
     documentSelector: {path: kind, value: Job}

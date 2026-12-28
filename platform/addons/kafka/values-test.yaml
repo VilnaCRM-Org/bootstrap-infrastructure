@@ -1,5 +1,13 @@
-# Off until the steps of docs/kafka.md, "Turn it on", are done.
-enabled: false
+enabled: true
 namespace: kafka-test
 clientEnv: test
 clusterId: pzNaTqrLRYubbhcOyfeAhg
+# The certificate comes from the private CA of the cluster (docs/kafka.md).
+tlsCopy:
+  enabled: true
+# WireGuard address of each k3s server (advertise-address, pulumi/clusters/Pulumi.rehearsal.yaml).
+apiServer:
+  cidrs: [10.89.1.1/32]
+# Named gap: the owner seals it (docs/kafka.md, "Owner steps").
+sealed:
+  admin: AgBPlGwvEQdiHPrdCA+FMixGzNk0SME+jSCUc8SgUOxJzzFFWgvuzZS40cR9Qvi4DDGSC+7UWVWOJOkmly6rP7l3cGHMSeFYNllpXdRqHghTmo7JPvXP2lpM3L6rvVLbEdzYGGQsgVHTLGQuvBFKHxH/OIeWtjKDTFzf4Lr6PkdawzmeG8c3YV73mPEqPm25dQ5n6YFmkCIFqin/Hmwv+IKTUsbMlYZbl/Z7SmMeXCfT8+OLZ076VayY9xvEwhkLb6f1DBM0l2LnTmWIjwOBky7ZuT77ZyRNUBy0zFGpHigA9b5E+S6/DZq04VvleMGofyAc8aWCtFFjSAnlgj6OEbNI26s7B2ByAWbo9ASHEY9TmT+kDmXxc+D+hJeW8g7E66DqDLCwEtcLfFajNRq5GbrY7CH8WKlKW6EBqlIvIrqYKnXybY64rG8Lb3C0Xk/fkA4kWririUIKFdHsRuRu4rA2A/Z3XzGDNWwmCdAcsBoi9AnaiS+tlM6/x8aHn9qD0nPryhc8BgEeehVkMzuruYdUTj5kTR+nULLuc/4BWyUiF+2R/r4/8iXdj77Hw350lFmU4BEFoFG4aMPk/M1m1FAcmNBsAX+lK0WLngAj0Y0UF4Z9HDIgwbLcHLnhsdwOYVEEsT0sMmud6GtQo1j7RsLio8J5fCz2uxMguWmA1VicbdUt3uWGlnvNIHB7Flp7jpzV/ZGoD7H+ve4e85pwgiBiNRxMHyJ78hmxuZnYZNhW09uIjGihIDUEpG9CItZqS3E=

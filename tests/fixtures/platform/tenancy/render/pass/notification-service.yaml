@@ -296,7 +296,7 @@ objects:
         count/configmaps: '20'
         count/secrets: '20'
         count/services: '10'
-        count/jobs.batch: '10'
+        count/jobs.batch: '20'
         pods: '10'
         services.loadbalancers: '0'
         services.nodeports: '0'
@@ -350,3 +350,71 @@ objects:
           max:
             memory: 1Gi
             ephemeral-storage: 1Gi
+  - apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: kafka-ca
+      namespace: notification-service
+    data:
+      ca.crt: |
+        -----BEGIN CERTIFICATE-----
+        MIIBezCCASCgAwIBAgIUUZ5vVc4kglxoKZ0W2qrZwTqBHLYwCgYIKoZIzj0EAwIw
+        GzEZMBcGA1UEAxMQdmlsbmFjcm0tcHJvZC1jYTAeFw0yNjEyMjcyMDQyNTNaFw0z
+        NjEyMjQyMDQyNTNaMBsxGTAXBgNVBAMTEHZpbG5hY3JtLXByb2QtY2EwWTATBgcq
+        hkjOPQIBBggqhkjOPQMBBwNCAAQyrgAHmN+rREYIC2UAgCVQDnnIjbkgtAIg+f5z
+        IkvmbXjm17UIxrHnHeYXsEgN58D4yJx4CKj8mpuqj9o0TkKEo0IwQDAOBgNVHQ8B
+        Af8EBAMCAqQwDwYDVR0TAQH/BAUwAwEB/zAdBgNVHQ4EFgQUXQ7A1aySN7ZYHAA2
+        8odjOYeuBVcwCgYIKoZIzj0EAwIDSQAwRgIhAPmXifCvEItK6YUTBrw7lp2e+dEu
+        P5xhrbt4ppWxyV5KAiEA5k2Z8nch6Ux9xi8ykVTB5pvA88LLHhRE0pa98DfCTcM=
+        -----END CERTIFICATE-----
+  - apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: valkey-ca
+      namespace: notification-service
+    data:
+      ca.crt: |
+        -----BEGIN CERTIFICATE-----
+        MIIBezCCASCgAwIBAgIUUZ5vVc4kglxoKZ0W2qrZwTqBHLYwCgYIKoZIzj0EAwIw
+        GzEZMBcGA1UEAxMQdmlsbmFjcm0tcHJvZC1jYTAeFw0yNjEyMjcyMDQyNTNaFw0z
+        NjEyMjQyMDQyNTNaMBsxGTAXBgNVBAMTEHZpbG5hY3JtLXByb2QtY2EwWTATBgcq
+        hkjOPQIBBggqhkjOPQMBBwNCAAQyrgAHmN+rREYIC2UAgCVQDnnIjbkgtAIg+f5z
+        IkvmbXjm17UIxrHnHeYXsEgN58D4yJx4CKj8mpuqj9o0TkKEo0IwQDAOBgNVHQ8B
+        Af8EBAMCAqQwDwYDVR0TAQH/BAUwAwEB/zAdBgNVHQ4EFgQUXQ7A1aySN7ZYHAA2
+        8odjOYeuBVcwCgYIKoZIzj0EAwIDSQAwRgIhAPmXifCvEItK6YUTBrw7lp2e+dEu
+        P5xhrbt4ppWxyV5KAiEA5k2Z8nch6Ux9xi8ykVTB5pvA88LLHhRE0pa98DfCTcM=
+        -----END CERTIFICATE-----
+  - apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: kafka-ca
+      namespace: notification-service-test
+    data:
+      ca.crt: |
+        -----BEGIN CERTIFICATE-----
+        MIIBejCCASCgAwIBAgIUYr/hhwP1kB8icWwg+XCFEtKG9x8wCgYIKoZIzj0EAwIw
+        GzEZMBcGA1UEAxMQdmlsbmFjcm0tdGVzdC1jYTAeFw0yNjEyMjcxNjA5MTdaFw0z
+        NjEyMjQxNjA5MTdaMBsxGTAXBgNVBAMTEHZpbG5hY3JtLXRlc3QtY2EwWTATBgcq
+        hkjOPQIBBggqhkjOPQMBBwNCAARwaiHwUOLDq/uPAPAt5JYUaVsZtGpATFcQ8sSl
+        leJjG9KDutwzW46r1yl14psez33+k9JLMO+sbQ2Eg2m7P/CFo0IwQDAOBgNVHQ8B
+        Af8EBAMCAqQwDwYDVR0TAQH/BAUwAwEB/zAdBgNVHQ4EFgQUBdBtCgMUm7n43Vxh
+        QFDv7/nc1oYwCgYIKoZIzj0EAwIDSAAwRQIgOq4+5TaSTKzoGMaktEcul9tvxg3s
+        onKmuah5d7ojgPcCIQC9VEXXZpN5Yz83Cj4ubL01ZCjvC5najqLEeuyv+5lYXA==
+        -----END CERTIFICATE-----
+  - apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: valkey-ca
+      namespace: notification-service-test
+    data:
+      ca.crt: |
+        -----BEGIN CERTIFICATE-----
+        MIIBejCCASCgAwIBAgIUYr/hhwP1kB8icWwg+XCFEtKG9x8wCgYIKoZIzj0EAwIw
+        GzEZMBcGA1UEAxMQdmlsbmFjcm0tdGVzdC1jYTAeFw0yNjEyMjcxNjA5MTdaFw0z
+        NjEyMjQxNjA5MTdaMBsxGTAXBgNVBAMTEHZpbG5hY3JtLXRlc3QtY2EwWTATBgcq
+        hkjOPQIBBggqhkjOPQMBBwNCAARwaiHwUOLDq/uPAPAt5JYUaVsZtGpATFcQ8sSl
+        leJjG9KDutwzW46r1yl14psez33+k9JLMO+sbQ2Eg2m7P/CFo0IwQDAOBgNVHQ8B
+        Af8EBAMCAqQwDwYDVR0TAQH/BAUwAwEB/zAdBgNVHQ4EFgQUBdBtCgMUm7n43Vxh
+        QFDv7/nc1oYwCgYIKoZIzj0EAwIDSAAwRQIgOq4+5TaSTKzoGMaktEcul9tvxg3s
+        onKmuah5d7ojgPcCIQC9VEXXZpN5Yz83Cj4ubL01ZCjvC5najqLEeuyv+5lYXA==
+        -----END CERTIFICATE-----

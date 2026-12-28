@@ -214,7 +214,7 @@ Memory budget (test and prod together, estimates to be measured in P0):
 Tenancy rules:
 
 - Each service namespace has a default-deny NetworkPolicy, an egress template by destination class (DNS, in-cluster selectors by port, external providers on 443 and 587 by pod label, no instance metadata), admission only from `edge` or `api-gateway` plus `observability`, a ResourceQuota and LimitRange, and Pod Security `restricted`. Test namespaces use the PriorityClass `vilna-test` (below `vilna-prod`) and a default-deny NetworkPolicy separates them from prod (FR-106).
-- Each service has an Argo CD AppProject that may write only to its namespace and, in `kafka`, to exactly three kinds: the Job `provision-<service>`, its ConfigMap, and the SealedSecret `kafka-user-<service>`. A ValidatingAdmissionPolicy admits only Jobs in `kafka` that use the pinned Kafka tools image and carry the owning-service label.
+- Each service has an Argo CD AppProject that may write only to its namespace and, in `kafka`, to exactly three kinds: the Job `provision-<service>-<hash>`, its ConfigMap, and the SealedSecret `kafka-user-<service>`. A ValidatingAdmissionPolicy admits only Jobs in `kafka` that use the pinned Kafka tools image and carry the owning-service label.
 - Database role passwords live in `databases` and are replicated by annotation only into the owning namespace. The public Kafka CA ConfigMap is replicated to namespaces labelled `vilna.io/tier=service`.
 - Service-to-service traffic is ClusterIP plus NetworkPolicy, with no mesh.
 
@@ -256,6 +256,8 @@ One CloudNativePG cluster per environment holds every database. In prod it has t
 | Scratch memory | About 1 GB on the rehearsal node for the weekly drill; it does not touch the main cluster                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 
 ### PostgreSQL 19 gate and the `pg_upgrade` path
+
+**No longer used.** The owner decided on 2026-12-27 that prod starts on the newest release of 19 without waiting for 19.1: [PostgreSQL 19 in prod](../../docs/databases.md#postgresql-19-in-prod).
 
 ```mermaid
 flowchart TD
@@ -750,6 +752,7 @@ Each record has status Accepted (decided by the product owner on 2026-12-05, app
 - Status: Accepted (version 1.0 of the strategy).
 - Context: PostgreSQL 19 was released on 19 November 2026; prod data moves in P3 (§3.2, R40).
 - Decision: 19 in local, CI and test from P0; prod 19 only when 19.1 and CNPG 1.31 stable; otherwise prod 18 then `pg_upgrade`.
+- Changed: The owner decided on 2026-12-27 that prod starts on the newest release of 19 without waiting for 19.1: [PostgreSQL 19 in prod](../../docs/databases.md#postgresql-19-in-prod).
 - Consequences: a possible in-place major upgrade with restore drills.
 - Rejected: PostgreSQL 18 as the plan of record.
 

@@ -11,8 +11,9 @@ logs the refusals. In the namespace that the controller watches, the smoke
    traffic with the Gateway API plugin;
 3. promotes a canary: the plugin must set the HTTPRoute weights to 75/25, and back
    to 100/0 when the new revision is stable;
-4. starts a canary with an AnalysisRun (Prometheus provider) whose address answers
-   nothing: the run must end in Error, the canary must abort and the weights return.
+4. starts a canary with an AnalysisRun (Prometheus provider) that asks the metrics
+   store an invalid question: the run must end in Error with or without a store, the
+   canary must abort and the weights return.
 
 No Gateway serves the HTTPRoute, so the smoke proves its weights, not real traffic.
 """
@@ -28,6 +29,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import _analysis_cases as analyses
 import platform_chart_smoke as cs
 import platform_tenancy as tpt
 import platform_tree as pt
@@ -130,9 +132,10 @@ def manifests(image: str) -> list[dict[str, Any]]:
         "parentRefs": [{"name": f"{NAME}-absent"}],
         "rules": [{"backendRefs": backends}],
     }
-    provider = {"prometheus": {"address": "http://127.0.0.1:1", "query": "vector(1)"}}
+    # The policy vilna-tenancy-analysis allows no other address than the metrics store.
+    provider = {"prometheus": {"address": analyses.STORE, "query": "vector("}}
     metric = {
-        "name": "unreachable",
+        "name": "invalid",
         "count": 1,
         "consecutiveErrorLimit": 0,
         "provider": provider,

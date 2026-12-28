@@ -4,7 +4,7 @@
 service can say it. user-service is the first one. The owner decided this way for a service behind the gateway
 ([Backend launch](backend-launch.md#owner-decisions)): by the digest of its image and a smoke test.
 
-**It is off in test and in prod.** Until it is on, `promote.yml` finds no report and promotes nothing.
+**It is on in test and prod.** Without the report of test, `promote.yml` promotes nothing.
 
 ## What it says
 
@@ -56,7 +56,7 @@ One environment at a time, test first. While the service does not run there, the
 `platform/versions.yaml`, and the unit tests that say it is off. The next one waits until every Application is Synced and Healthy.
 One exception: after step 2 `release-report` itself is not Healthy until step 3.
 
-1. `release-report` with `enabled: true` in `platform/addons/namespaces/values-<env>.yaml`.
+1. `release-report` with `enabled: true` in `platform/addons/namespaces/values-<env>.yaml`. Done in test and prod.
 2. `enabled: true` in `platform/addons/release-report/values-<env>.yaml`, and in
    `platform/addons/argocd/values-<env>.yaml`:
 
@@ -66,7 +66,7 @@ One exception: after step 2 `release-report` itself is not Healthy until step 3.
        applications: [user-service-test]
    ```
 
-   In prod the name is `user-service-prod`. The edge does not admit the route yet.
+   In prod the name is `user-service-prod`. The edge does not admit the route before step 3.
 3. The edge, in `platform/addons/edge/values-<env>.yaml`: add `release-report` to `gateway.listeners.apex.namespaces` and to
    `traefik.providers.kubernetesGateway.namespaces`. **This restarts Traefik once.** Merge it only when no canary of the website
    or the CRM runs, and start none for 20 minutes after ([why](edge.md#restart-traefik)). Not together with step 2: Traefik must

@@ -1,0 +1,76 @@
+suite: certificates of Kafka and Valkey
+templates:
+  - templates/store-certificates.yaml
+release: {name: cert-manager, namespace: cert-manager}
+tests:
+  - it: has none with the base values
+    set: {enabled: true}
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: renders nothing while the add-on is off
+    values: [../values-test.yaml]
+    set: {enabled: false}
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: needs the private CA
+    values: [../values-test.yaml]
+    set: {enabled: true, issuers.privateCa.enabled: false}
+    asserts:
+      - failedTemplate: {errorMessage: storeCertificates needs issuers.privateCa.enabled}
+  - it: gives the brokers of test the subject and the names of docs/kafka.md
+    values: [../values-test.yaml]
+    set: {enabled: true}
+    documentIndex: 0
+    asserts:
+      - hasDocuments: {count: 6}
+      - equal:
+          path: spec
+          value:
+            secretName: kafka-tls
+            commonName: kafka
+            dnsNames:
+              - kafka.kafka-test.svc
+              - kafka.kafka-test.svc.cluster.local
+              - "*.kafka-headless.kafka-test.svc.cluster.local"
+            usages: [digital signature, key encipherment, server auth, client auth]
+            duration: 8760h
+            renewBefore: 720h
+            privateKey: {algorithm: ECDSA, size: 256, rotationPolicy: Always}
+            issuerRef: {name: private-ca, kind: Issuer}
+  - it: lets the Job of one store read one Secret, by its name
+    values: [../values-test.yaml]
+    set: {enabled: true}
+    asserts:
+      - equal:
+          path: rules
+          value: [{apiGroups: [""], resources: [secrets], resourceNames: [kafka-tls], verbs: [get]}]
+        documentIndex: 1
+      - equal:
+          path: subjects
+          value: [{kind: ServiceAccount, name: tls-copy, namespace: kafka-test}]
+        documentIndex: 2
+      - equal:
+          path: rules
+          value: [{apiGroups: [""], resources: [secrets], resourceNames: [valkey-tls], verbs: [get]}]
+        documentIndex: 4
+      - equal:
+          path: subjects
+          value: [{kind: ServiceAccount, name: tls-copy, namespace: valkey-test}]
+        documentIndex: 5
+  - it: names the stores of prod, and lets only their Jobs read
+    values: [../values-prod.yaml]
+    set: {enabled: true}
+    asserts:
+      - hasDocuments: {count: 6}
+      - equal:
+          path: spec.dnsNames
+          value: [kafka.kafka.svc, kafka.kafka.svc.cluster.local, "*.kafka-headless.kafka.svc.cluster.local"]
+        documentIndex: 0
+      - equal:
+          path: subjects
+          value: [{kind: ServiceAccount, name: tls-copy, namespace: kafka}]
+        documentSelector: {path: '$[?(@.kind == "RoleBinding")].metadata.name', value: kafka-tls-read}
+      - equal:
+          path: subjects
+          value: [{kind: ServiceAccount, name: tls-copy, namespace: valkey}]
+        documentSelector: {path: '$[?(@.kind == "RoleBinding")].metadata.name', value: valkey-tls-read}

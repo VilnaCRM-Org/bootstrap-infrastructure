@@ -76,6 +76,8 @@ def test_the_report_counts_only_while_its_route_is_on(tmp_path: Path, env: str) 
         name: (ROOT / f"platform/addons/{name}/values-{env}.yaml").read_text()
         for name in rt.ROUTE
     }
+    # Start without the route, whether this environment has it or not.
+    now["edge"] = now["edge"].replace(" release-report,", "")
     on = re.sub(r"(?m)^enabled: .*$", "enabled: true", now["release-report"])
     lists = r"(?m)(^ {4}apex: .*|^ {4}kubernetesGateway:\n.*)\bholding-page\b"
     edge, count = re.subn(lists, r"\1holding-page, release-report", now["edge"])

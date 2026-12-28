@@ -12,14 +12,18 @@ tests:
   - it: is off with the base values
     asserts:
       - hasDocuments: {count: 0}
-  - it: is off in prod
+  - it: is on in prod
     values: [../values-prod.yaml]
+    template: templates/statefulsets.yaml
+    documentSelector: {path: kind, value: StatefulSet, matchMany: true}
     asserts:
-      - hasDocuments: {count: 0}
-  - it: is off in test
+      - hasDocuments: {count: 3, filterAware: true}
+  - it: is on in test
     values: [../values-test.yaml]
+    template: templates/statefulsets.yaml
+    documentSelector: {path: kind, value: StatefulSet, matchMany: true}
     asserts:
-      - hasDocuments: {count: 0}
+      - hasDocuments: {count: 2, filterAware: true}
   - it: has a replica of each store and three Sentinels in prod
     values: [../values-prod.yaml]
     set: {enabled: true}
@@ -31,6 +35,17 @@ tests:
         documentSelector: {path: '$[?(@.kind == "StatefulSet")].metadata.name', value: valkey-history}
       - equal: {path: spec.replicas, value: 3}
         documentSelector: {path: '$[?(@.kind == "StatefulSet")].metadata.name', value: valkey-sentinel}
+  - it: keeps the name lookups of Sentinel short
+    values: [../values-prod.yaml]
+    set: {enabled: true}
+    template: templates/statefulsets.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.dnsConfig.options
+          value: [{name: ndots, value: "1"}, {name: timeout, value: "2"}, {name: attempts, value: "4"}]
+        documentSelector: {path: '$[?(@.kind == "StatefulSet")].metadata.name', value: valkey-sentinel}
+      - notExists: {path: spec.template.spec.dnsConfig}
+        documentSelector: {path: '$[?(@.kind == "StatefulSet")].metadata.name', value: valkey}
   - it: has one pod of each store and no Sentinel in test
     values: [../values-test.yaml]
     set: {enabled: true}

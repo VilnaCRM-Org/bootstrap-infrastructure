@@ -20,8 +20,10 @@ from test_platform_tree_support import (
     FIXTURES,
     ROOT,
     add_tenancy,
+    binding,
     load,
     make_tree,
+    policy,
     pt,
     tpt,
     write,
@@ -44,9 +46,10 @@ def recorded_render(path: Path) -> str:
 
 
 PASS = {item.stem: recorded_render(item) for item in RENDER_PASS.glob("*.yaml")}
-# TN016 renders this add-on, because the website is deployed in test.
-POLICIES = {"admission-policies": yaml.safe_dump_all(ENFORCED)}
-FIXTURE_KAFKA = frozenset({"api-gateway", "probe-svc"})
+# TN016 renders this add-on, because the website is deployed in test. user-service has
+# `kafka: true`, so it also needs the policy of the Kafka namespaces.
+KAFKA = [policy(tpt.KAFKA_POLICY), binding(tpt.KAFKA_POLICY, "Deny")]
+POLICIES = {"admission-policies": yaml.safe_dump_all([*ENFORCED, *KAFKA])}
 PINNED_HELM = ROOT / ".artifacts/platform-tenancy/tools/bin/helm"
 HELM = str(PINNED_HELM) if PINNED_HELM.is_file() else shutil.which("helm")
 KUBE = tpt.kube_version(ROOT)
@@ -91,7 +94,7 @@ def codes(err: str) -> set[str]:
 
 def run_rules(root: Path, texts: dict[str, str] | None = None) -> list[str]:
     render = render_for(texts or PASS)
-    return [item.render() for item in tpt.run_check(root, render, (), FIXTURE_KAFKA)]
+    return [item.render() for item in tpt.run_check(root, render)]
 
 
 @pytest.fixture
@@ -935,7 +938,7 @@ def test_t30_projects_write_is_idempotent_and_passes_the_rules(
 ) -> None:
     shutil.copy(TENANT_FILES / "probe-svc.yaml", site / "platform/tenancy/tenants")
     capsys.readouterr()
-    write = ["projects", "--write", "--allow-kafka", "probe-svc", "--root", str(site)]
+    write = ["projects", "--write", "--root", str(site)]
     assert tpt.main(write) == 0
     first = capsys.readouterr().out
     assert "wrote platform/projects/probe-svc-test-kafka.yaml" in first
@@ -970,7 +973,7 @@ def test_repository_projects_are_what_the_generator_writes(
 ) -> None:
     assert tpt.main(["projects", "--root", str(ROOT)]) == 0
     out = capsys.readouterr().out
-    assert out.count("# --- platform/projects/") == 14
+    assert out.count("# --- platform/projects/") == 16
     assert (ROOT / "platform/projects/website.yaml").read_text(encoding="utf-8") in out
     kustomization = load(ROOT, "platform/projects/kustomization.yaml")
     assert kustomization["resources"][:2] == ["platform-root.yaml", "addon-argocd.yaml"]
@@ -994,6 +997,8 @@ def test_repository_projects_are_what_the_generator_writes(
                 for name in names
                 for end in ("", "-test")
             ),
+            "platform/projects/user-service-kafka.yaml",
+            "platform/projects/user-service-test-kafka.yaml",
             "platform/projects/platform-tenancy.yaml",
             "platform/projects/kustomization.yaml",
         )
@@ -1237,9 +1242,6 @@ def test_write_files_only_touches_changed_files(
 
 # ------------------------------------------------ review round 1: SEC-1, 2, 4, 5
 
-REAL_ONLY = FIXTURES / "catalog/real-only"
-KAFKA_TEXT = "kafka: true is not allowed in the real catalog"
-
 
 def test_external_class_excepts_the_cgnat_range() -> None:
     assert tpt.CLASSES["external"]["except"][-1] == "100.64.0.0/10"
@@ -1258,56 +1260,16 @@ def test_external_policy_without_the_cgnat_except_is_tn008(
     assert found and {item.split()[0] for item in found} == {"TN008"}
 
 
-def test_tn001_rejects_kafka_true_in_the_real_catalog(
-    site: Path, tmp_path: Path
-) -> None:
-    shutil.copy(REAL_ONLY / "kafka-enabled.yaml", site / "platform/tenancy/tenants")
+def test_kafka_true_is_allowed_and_only_user_service_has_it(site: Path) -> None:
+    shutil.copy(TENANT_FILES / "probe-svc.yaml", site / "platform/tenancy/tenants")
     ck = tpt.Collector(site)
-    assert [t.name for t in tpt._load_catalog(ck, None, [])] == [
-        "kafka-enabled",
-        "website",
-    ]
-    assert [(f.rule, f.path, f.message) for f in ck.findings] == [
-        ("TN001", "tenant.kafka", tpt.KAFKA_BLOCKED)
-    ]
-    assert "S5.3" in tpt.KAFKA_BLOCKED and "S6.5" in tpt.KAFKA_BLOCKED
-    allowed = frozenset({"kafka-enabled"})
-    ck = tpt.Collector(site)
-    tpt._load_catalog(ck, None, [], allowed)
+    assert "probe-svc" in [item.name for item in tpt._load_catalog(ck, None, [])]
     assert ck.findings == []
-
-
-def test_projects_refuses_kafka_true_in_the_real_catalog(
-    site: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    shutil.copy(REAL_ONLY / "kafka-enabled.yaml", site / "platform/tenancy/tenants")
-    assert tpt.main(["projects", "--root", str(site)]) == 1
-    assert KAFKA_TEXT in capsys.readouterr().err
-
-
-def test_kafka_true_stays_allowed_in_an_extra_catalog(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    extra = tmp_path / "extra"
-    extra.mkdir()
-    shutil.copy(REAL_ONLY / "kafka-enabled.yaml", extra)
-    render = render_for({**PASS, "kafka-enabled": PASS["website"]})
-    found = [item.rule for item in tpt.run_check(ROOT, render, [extra])]
-    assert "TN001" not in found
-
-
-def test_check_cli_reports_the_real_catalog_kafka_block(
-    site: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    shutil.copy(REAL_ONLY / "kafka-enabled.yaml", site / "platform/tenancy/tenants")
-    code, err = cli(
-        check_args(site), runner_for({**PASS, "kafka-enabled": "x"}), capsys
-    )
-    assert code == 1
-    assert (
-        "TN001 platform/tenancy/tenants/kafka-enabled.yaml tenant.kafka: " + KAFKA_TEXT
-        in err
-    )
+    assert [
+        path.stem
+        for path in (ROOT / "platform/tenancy/tenants").glob("*.yaml")
+        if load(ROOT, f"platform/tenancy/tenants/{path.name}")["tenant"]["kafka"]
+    ] == ["user-service"]
 
 
 def test_tn001_rejects_irregular_catalog_entries(site: Path) -> None:
@@ -1512,7 +1474,7 @@ def test_tn002_capability_dependent_render_is_caught(site: Path) -> None:
         return subprocess.CompletedProcess(argv, 0, text, "")
 
     probed = tpt.helm_render("helm", run, "h", KUBE)
-    found = [item.render() for item in tpt.run_check(site, probed, (), FIXTURE_KAFKA)]
+    found = [item.render() for item in tpt.run_check(site, probed)]
     assert found == [
         "TN002 platform/tenancy/templates : render changes with the advertised "
         "cluster API versions (helm --api-versions differential)"
@@ -1581,7 +1543,7 @@ def test_tn002_sec17_full_check_exits_nonzero(site: Path) -> None:
     assert {f.rule for f in ck.findings} == {"TN002"}
     found = run_rules(site)
     assert found and any(f.startswith("TN002") for f in found)
-    assert tpt.run_check(site, render_for(PASS), (), FIXTURE_KAFKA)
+    assert tpt.run_check(site, render_for(PASS))
 
 
 def helpers_tree(site: Path, extra: str) -> list[str]:
@@ -1740,7 +1702,8 @@ def test_only_the_test_project_of_a_tenant_that_asks_may_write_a_cronjob() -> No
     live = {
         path.stem
         for path in (ROOT / "platform/projects").glob("*.yaml")
-        if "CronJob" in path.read_text(encoding="utf-8")
+        if not path.stem.startswith("addon-")
+        and "CronJob" in path.read_text(encoding="utf-8")
     }
     assert live == {"website-test"}
 
@@ -1830,6 +1793,8 @@ def test_a_service_gets_the_authority_of_the_stores_that_it_reaches() -> None:
         found = tpt.expected_objects(tenant, values).items()
         return {key[1:]: item for key, item in found if key[0] == "ConfigMap"}
 
+    for store in ("kafka", "valkey"):
+        values["authorities"][store] = {"test": "", "prod": ""}
     assert maps() == {}
     values["authorities"]["valkey"]["test"] = CERTIFICATE
     values["authorities"]["kafka"]["test"] = CERTIFICATE

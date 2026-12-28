@@ -177,7 +177,7 @@ ADDONS_WITHOUT_IMAGE = frozenset(
 # and so does `release-report`.
 # `api-gateway-access` writes the rights of the gateway in its own namespaces and in
 # those of the services behind it.
-# `databases` puts one sealed password into those of user-service
+# `databases` puts one sealed password into those of core-service and user-service
 # (ADDON_FOREIGN_OBJECTS).
 # `sealed-secrets` reads its key in `kube-system` and unseals in the others, and
 # `replicator` writes its copies in `edge`. `kafka` and `valkey` use the second
@@ -196,10 +196,16 @@ ADDON_EXTRA_NAMESPACES: dict[str, tuple[str, ...]] = {
             for suffix in ("", "-test")
         ),
     ),
-    "databases": ("user-service", "user-service-test"),
+    "databases": (
+        "core-service",
+        "core-service-test",
+        "user-service",
+        "user-service-test",
+    ),
     "observability": (
         "argo-rollouts",
         "argo-rollouts-crm",
+        "argo-rollouts-user-service",
         "cert-manager",
         "cloudflared",
         "crm",
@@ -208,6 +214,8 @@ ADDON_EXTRA_NAMESPACES: dict[str, tuple[str, ...]] = {
         "edge",
         "kafka",
         "kafka-test",
+        "user-service",
+        "user-service-test",
         "valkey",
         "valkey-test",
         "website",
@@ -220,7 +228,11 @@ ADDON_EXTRA_NAMESPACES: dict[str, tuple[str, ...]] = {
         "kube-system",
         "cert-manager",
         "databases",
+        "kafka",
+        "kafka-test",
         "observability",
+        "valkey",
+        "valkey-test",
         *(
             f"{service}{suffix}"
             for service in SEALED_SERVICES
@@ -248,6 +260,8 @@ ADDON_FOREIGN_OBJECTS: dict[str, frozenset[str]] = {
     ),
     "databases": frozenset(
         {
+            "SealedSecret/core-service/pg-role-core",
+            "SealedSecret/core-service-test/pg-role-core",
             "SealedSecret/user-service/pg-role-users",
             "SealedSecret/user-service-test/pg-role-users",
         }
@@ -256,6 +270,11 @@ ADDON_FOREIGN_OBJECTS: dict[str, frozenset[str]] = {
 # Add-ons that write into `<dir>-test` in test, because platform/tenancy sends the pods
 # of `<service>-test` there. In every other environment they write into `<dir>`.
 TEST_NAMESPACE_ADDONS = frozenset({"kafka", "valkey"})
+# PT019: the file that lists the namespaces with routes, and the only type that a
+# password has that an add-on seals for the namespace of a service.
+ROUTES_FILE = f"{ADDONS_DIR}/admission-policies/values.yaml"
+SEALED_COPY_TYPE = "kubernetes.io/basic-auth"
+SEALED_SCOPES = ("cluster-wide", "namespace-wide", "patch", "managed")
 # Add-ons whose rendered RBAC must equal platform/rbac/<dir>.yaml (PT015).
 RBAC_DIR = "platform/rbac"
 RBAC_PINNED = (
@@ -333,6 +352,7 @@ FORBIDDEN_PROJECT_KINDS = frozenset({("", "Namespace")})
 APPSET_NAME = "addons"
 TENANCY_APPSET_NAME = "tenancy"
 SERVICES_APPSET_NAME = "services"
+SERVICES_KAFKA_APPSET_NAME = "services-kafka"
 APPSET_NAMESPACE = "{{ .path.basename }}"
 APPSET_SOURCE_PATH = "{{ .path.path }}"
 APPSET_PROJECT = f"{ADDON_PROJECT_PREFIX}{{{{ .path.basename }}}}"
@@ -498,16 +518,27 @@ _DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 # resources and verbs of these rules. The three Job policies may name the label that
 # Argo Rollouts sets on the pods of an analysis Job, the policy of the
 # data the annotation with the sync options, and the policy of Kafka the annotation by
-# which it tells who writes into its namespaces.
+# which it tells who writes into its namespaces. The policy on the analyses of the
+# services judges objects of that group, so it may have its one resource rule.
 STATUS_RBAC_FILE = f"{ADDONS_DIR}/status-page/templates/rbac.yaml"
 VIEW_RBAC_FILE = f"{ADDONS_DIR}/cluster-view/templates/rbac.yaml"
 LOAD_JOBS_FILE = f"{ADDONS_DIR}/admission-policies/templates/load-jobs.yaml"
 SMOKE_JOBS_FILE = f"{ADDONS_DIR}/admission-policies/templates/smoke-jobs.yaml"
 ROUTE_JOBS_FILE = f"{ADDONS_DIR}/admission-policies/templates/route-jobs.yaml"
+ANALYSIS_FILE = f"{ADDONS_DIR}/admission-policies/templates/tenancy-analysis.yaml"
 _ARGO_RUN_LABEL = re.compile(r"'analysisrun\.argoproj\.io/uid'")
 STATEFUL_FILE = f"{ADDONS_DIR}/admission-policies/templates/stateful-delete.yaml"
 KAFKA_TENANT_FILE = f"{ADDONS_DIR}/admission-policies/templates/kafka-tenant.yaml"
 _ARGO_RBAC_GROUP = re.compile(r"^ *- apiGroups: \[argoproj\.io\]$", re.MULTILINE)
+# The whole resource rule, so a Role with that group does not pass there: PT015 pins no
+# RBAC of this add-on.
+_ANALYSIS_RULE = re.compile(
+    r"^ {6}- apiGroups: \[argoproj\.io\]\n"
+    r' {8}apiVersions: \["\*"\]\n'
+    r" {8}operations: \[CREATE, UPDATE\]\n"
+    r" {8}resources: \[analysistemplates, analysisruns\]$",
+    re.MULTILINE,
+)
 _ARGO_EXEMPT = {
     **{
         f"{ADDONS_DIR}/{addon}/templates/rbac.yaml": _ARGO_RBAC_GROUP
@@ -515,6 +546,7 @@ _ARGO_EXEMPT = {
     },
     STATUS_RBAC_FILE: _ARGO_RBAC_GROUP,
     VIEW_RBAC_FILE: _ARGO_RBAC_GROUP,
+    ANALYSIS_FILE: _ANALYSIS_RULE,
     LOAD_JOBS_FILE: _ARGO_RUN_LABEL,
     SMOKE_JOBS_FILE: _ARGO_RUN_LABEL,
     ROUTE_JOBS_FILE: _ARGO_RUN_LABEL,
@@ -932,7 +964,7 @@ def _check_root_application(ck: Checker, env: str) -> None:
 
 
 def services_overlay_ops(env: str) -> list[dict[str, Any]]:
-    """Return the JSON patch that points ApplicationSet ``services`` at ``env``.
+    """Return the patch that points ``services`` and ``services-kafka`` at ``env``.
 
     The local cluster follows ``main`` like test does; the catalog has no switch
     ``deploy.local``, so it never deploys a service.
@@ -971,7 +1003,11 @@ def _expected_patches(env: str) -> list[tuple[str, list[dict[str, Any]]]]:
         "value": f"values-{env}.yaml",
     }
     services = services_overlay_ops(env)
-    return [(APPSET_NAME, [addons]), (SERVICES_APPSET_NAME, services)]
+    return [
+        (APPSET_NAME, [addons]),
+        (SERVICES_APPSET_NAME, services),
+        (SERVICES_KAFKA_APPSET_NAME, services),
+    ]
 
 
 def _overlay_patch(patch: Any, name: str) -> Any:
@@ -1004,7 +1040,9 @@ def _check_overlay(ck: Checker, env: str) -> None:
     patches = overlay.get("patches")
     expected = _expected_patches(env)
     if not (isinstance(patches, list) and len(patches) == len(expected)):
-        message = "must patch exactly the ApplicationSets addons and services"
+        message = (
+            "must patch exactly the ApplicationSets addons, services and services-kafka"
+        )
         ck.add("PT006", rel, "patches", message)
         return
     for index, (name, ops) in enumerate(expected):
@@ -1073,11 +1111,12 @@ def _source_entries(
     """Yield the entries of one manifest that PT007 checks.
 
     The ``sourceRepos`` of a tenant project are left out: they are the OCI chart
-    repository, which TN011 checks exactly. ApplicationSet ``services`` reads the
-    service repositories; TN015 pins the whole object.
+    repository, which TN011 checks exactly. The ApplicationSets ``services`` and
+    ``services-kafka`` read the service repositories; TN015 pins both objects.
     """
     kind, name = doc.get("kind"), str(_dig(doc, "metadata", "name"))
-    if kind == "ApplicationSet" and name == SERVICES_APPSET_NAME:
+    pinned = (SERVICES_APPSET_NAME, SERVICES_KAFKA_APPSET_NAME)
+    if kind == "ApplicationSet" and name in pinned:
         return
     exempt = kind == "AppProject" and _tenant_project(name, tenants)
     for path, key, value in _walk(doc):
@@ -1340,13 +1379,18 @@ def _applicationsets(ck: Checker) -> list[tuple[str, dict[Any, Any]]]:
 
 
 def _check_applicationsets(ck: Checker) -> None:
-    """PT011: exactly ``addons`` (fixed shape), ``services`` and ``tenancy``.
+    """PT011: exactly ``addons`` (fixed shape), the two of the services and ``tenancy``.
 
     TN013 and TN015 (``platform_tenancy.py check``) own the shapes of the others.
     """
     found = _applicationsets(ck)
     names = sorted(str(_dig(doc, "metadata", "name")) for _rel, doc in found)
-    wanted = [APPSET_NAME, SERVICES_APPSET_NAME, TENANCY_APPSET_NAME]
+    wanted = [
+        APPSET_NAME,
+        SERVICES_APPSET_NAME,
+        SERVICES_KAFKA_APPSET_NAME,
+        TENANCY_APPSET_NAME,
+    ]
     if names != wanted:
         message = (
             f"expected exactly the ApplicationSets {', '.join(wanted)}, got {names}"
@@ -3178,6 +3222,65 @@ def _pinned_problems(
     return problems
 
 
+def _route_findings(root: Path) -> list[Finding]:
+    """PT019: Traefik reads every Secret of a namespace with routes (ADR-52).
+
+    So no add-on may have a SealedSecret of ``ADDON_FOREIGN_OBJECTS`` in one, also
+    while it is off and renders nothing.
+    """
+    sealed = [
+        (name, item)
+        for name, items in sorted(ADDON_FOREIGN_OBJECTS.items())
+        for item in sorted(items)
+        if item.startswith("SealedSecret/") and (root / ADDONS_DIR / name).is_dir()
+    ]
+    if not sealed:
+        return []
+    routes = _dig(_load_yaml_file(root / ROUTES_FILE), "routeSecrets", "namespaces")
+    if not isinstance(routes, list) or not routes:
+        raise UsageError(f"{ROUTES_FILE} must list routeSecrets.namespaces")
+    return [
+        Finding(
+            "PT019",
+            f"{ADDONS_DIR}/{name}",
+            item,
+            "its namespace has routes, so Traefik could read the Secret",
+        )
+        for name, item in sealed
+        if item.split("/")[1] in routes
+    ]
+
+
+def _sealed_copy_problem(doc: Mapping[Any, Any], env: str) -> str | None:
+    """Why a password that is sealed for a service is wrong (PT019)."""
+    meta = doc["metadata"]
+    template = _dig(doc, "spec", "template") or {}
+    if env != "local" and str(meta["namespace"]).endswith("-test") != (env == "test"):
+        return f"belongs to the other environment, not to {env}"
+    if template.get("type") != SEALED_COPY_TYPE:
+        return f"must become a Secret of the type {SEALED_COPY_TYPE}"
+    notes = {**(meta.get("annotations") or {})}
+    notes.update(_dig(template, "metadata", "annotations") or {})
+    if any(f"sealedsecrets.bitnami.com/{scope}" in notes for scope in SEALED_SCOPES):
+        return "must keep the strict scope of its sealed value"
+    return None
+
+
+def _sealed_copy_findings(
+    docs: Iterable[Any], name: str, home: str, env: str
+) -> list[Finding]:
+    """PT019: check each SealedSecret that an add-on renders outside ``home``."""
+    findings = []
+    for doc in docs:
+        where = _dig(doc, "metadata", "namespace") or home
+        if doc.get("kind") != "SealedSecret" or where == home:
+            continue
+        if problem := _sealed_copy_problem(doc, env):
+            item = f"{env}: SealedSecret/{where}/{_dig(doc, 'metadata', 'name')}"
+            findings.append(Finding("PT019", f"{ADDONS_DIR}/{name}", item, problem))
+    return findings
+
+
 def _rbac_findings(root: Path, helm: str, runner: Runner) -> list[Finding]:
     """PT015: reviewed RBAC only, and nothing else outside the own namespace.
 
@@ -3185,9 +3288,10 @@ def _rbac_findings(root: Path, helm: str, runner: Runner) -> list[Finding]:
     kinds of an AppProject apply in all its destinations, so the project alone would
     also let the add-on write, for example, a NetworkPolicy in a service namespace.
     Every environment is rendered with ``enabled=true``, so prod is checked while
-    the add-on is still off there.
+    the add-on is still off there. The same render shows the passwords that an add-on
+    seals for a service (PT019).
     """
-    findings = []
+    findings = _route_findings(root)
     names = sorted({*RBAC_PINNED, *ADDON_EXTRA_NAMESPACES})
     for name in (item for item in names if (root / ADDONS_DIR / item).is_dir()):
         rel = f"{RBAC_DIR}/{name}.yaml"
@@ -3198,6 +3302,7 @@ def _rbac_findings(root: Path, helm: str, runner: Runner) -> list[Finding]:
             home = f"{name}-test" if test else name
             for message in _pinned_problems(docs, reviewed.get(env), name, home):
                 findings.append(Finding("PT015", rel, env, message))
+            findings += _sealed_copy_findings(docs, name, home, env)
     return findings
 
 

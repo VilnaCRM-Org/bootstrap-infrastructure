@@ -340,8 +340,8 @@ def overlay_patch_cases() -> list[Any]:
 @pytest.mark.parametrize("patch", overlay_patch_cases())
 def test_pt006_overlay_patch(tree: Path, patch: Any) -> None:
     rel = "platform/root/local/kustomization.yaml"
-    services = load(tree, rel)["patches"][1]
-    edit(tree, rel, lambda data: data.update(patches=[patch, services]))
+    others = load(tree, rel)["patches"][1:]
+    edit(tree, rel, lambda data: data.update(patches=[patch, *others]))
     found = findings(tree, "PT006")
     assert len(found) == 1
     assert found[0].startswith(
@@ -349,24 +349,27 @@ def test_pt006_overlay_patch(tree: Path, patch: Any) -> None:
     )
 
 
-@pytest.mark.parametrize("patches", [None, [], ["one"], ["a", "b", "c"]])
-def test_pt006_overlay_needs_both_patches(tree: Path, patches: Any) -> None:
+@pytest.mark.parametrize("patches", [None, [], ["one"], ["a", "b", "c", "d"]])
+def test_pt006_overlay_needs_every_patch(tree: Path, patches: Any) -> None:
     rel = "platform/root/local/kustomization.yaml"
     edit(tree, rel, lambda data: data.update(patches=patches))
     assert findings(tree, "PT006") == [
-        f"PT006 {rel} patches: must patch exactly the ApplicationSets addons "
-        "and services"
+        f"PT006 {rel} patches: must patch exactly the ApplicationSets addons, "
+        "services and services-kafka"
     ]
 
 
+@pytest.mark.parametrize("index", [1, 2])
 @pytest.mark.parametrize("env", ["test", "prod"])
-def test_pt006_services_must_follow_their_own_environment(tree: Path, env: str) -> None:
+def test_pt006_services_must_follow_their_own_environment(
+    tree: Path, env: str, index: int
+) -> None:
     rel = f"platform/root/{env}/kustomization.yaml"
     other = "prod" if env == "test" else "test"
     swapped = yaml.safe_dump(pt.services_overlay_ops(other))
-    edit(tree, rel, lambda data: data["patches"][1].update(patch=swapped))
+    edit(tree, rel, lambda data: data["patches"][index].update(patch=swapped))
     found = findings(tree, "PT006")
-    assert len(found) == 1 and "patches[1]" in found[0]
+    assert len(found) == 1 and f"patches[{index}]" in found[0]
     revision = pt.services_overlay_ops(env)[1]["value"]["revision"]
     branch = {"test": "main", "prod": "deploy/prod"}[env]
     assert revision == f"refs/heads/{branch}"
@@ -791,7 +794,8 @@ def test_pt011_exactly_one_appset(tree: Path) -> None:
     write(tree, "platform/applicationsets/second.yaml", extra)
     assert findings(tree, "PT011") == [
         "PT011 platform/applicationsets : expected exactly the ApplicationSets "
-        "addons, services, tenancy, got ['addons', 'second', 'services', 'tenancy']"
+        "addons, services, services-kafka, tenancy, "
+        "got ['addons', 'second', 'services', 'services-kafka', 'tenancy']"
     ]
     (tree / "platform/applicationsets/second.yaml").unlink()
     (tree / "platform/applicationsets/addons.yaml").unlink()
@@ -890,8 +894,8 @@ def test_pt012_stray_appproject_in_applicationsets(tree: Path) -> None:
         "PT012 platform/applicationsets/evil.yaml kind: every document must be "
         "a ApplicationSet",
         "PT012 platform/applicationsets/kustomization.yaml resources: must list "
-        "exactly the local files ['addons.yaml', 'evil.yaml', 'services.yaml', "
-        "'tenancy.yaml']",
+        "exactly the local files ['addons.yaml', 'evil.yaml', "
+        "'services-kafka.yaml', 'services.yaml', 'tenancy.yaml']",
     ]
 
 
@@ -1700,7 +1704,8 @@ def test_pt011_third_applicationset_and_missing_tenancy(tenancy: Path) -> None:
     )
     assert findings(tenancy, "PT011") == [
         "PT011 platform/applicationsets : expected exactly the ApplicationSets "
-        "addons, services, tenancy, got ['addons', 'services', 'tenancy', 'third']"
+        "addons, services, services-kafka, tenancy, "
+        "got ['addons', 'services', 'services-kafka', 'tenancy', 'third']"
     ]
     (tenancy / "platform/applicationsets/third.yaml").unlink()
     (tenancy / "platform/applicationsets/tenancy.yaml").unlink()
@@ -2564,6 +2569,26 @@ def test_pt012_a_job_policy_may_name_only_the_label_of_a_run(
     assert pt012(tree) == [f"PT012 {path} : {ARGO_MSG}"]
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "apiVersion: argoproj.io/v1alpha1\n",
+        "      - apiGroups: [argoproj.io]\n",
+        "      - apiGroups: [argoproj.io]\n        resources: [applications]\n",
+        "expression: object.apiVersion == 'argoproj.io/v1alpha1'\n",
+        "kind: Application\n",
+    ],
+)
+def test_pt012_the_analysis_policy_may_name_the_group_only_in_its_rule(
+    tree: Path, text: str
+) -> None:
+    policy = (ROOT / pt.ANALYSIS_FILE).read_text(encoding="utf-8")
+    write(tree, pt.ANALYSIS_FILE, policy)
+    assert pt012(tree) == []
+    write(tree, pt.ANALYSIS_FILE, policy + text)
+    assert pt012(tree) == [f"PT012 {pt.ANALYSIS_FILE} : {ARGO_MSG}"]
+
+
 def test_pt012_the_delete_policy_may_name_only_the_sync_options(tree: Path) -> None:
     write(tree, pt.STATEFUL_FILE, "'argocd.argoproj.io/sync-options' in annotations\n")
     assert pt012(tree) == []
@@ -2616,8 +2641,14 @@ def test_the_controller_of_a_service_is_a_copy_of_the_first(
         want = renamed(load(ROOT, f"{ROLLOUTS}/values-{env}.yaml"), service)
         got = load(ROOT, f"{copy}/values-{env}.yaml")
         # The CRM is on in both live environments (docs/crm-launch.md, steps 6 and 10),
-        # a backend service is off until its launch (docs/backend-launch.md).
-        on = service == "crm" and env != "local"
+        # user-service too. Another backend service is off until its launch
+        # (docs/backend-launch.md).
+        on = (service, env) in {
+            ("crm", "test"),
+            ("crm", "prod"),
+            ("user-service", "test"),
+            ("user-service", "prod"),
+        }
         assert got == {**want, "enabled": on}, env
         spaces = load(ROOT, f"platform/addons/namespaces/values-{env}.yaml")
         # The namespace may come first, never the add-on.
@@ -2786,12 +2817,86 @@ def test_pt015_only_pinned_rbac_in_another_namespace(
 def test_pt015_a_reviewed_object_may_go_into_another_namespace(
     monkeypatch: pytest.MonkeyPatch, pinned: Path
 ) -> None:
+    allowed = {"argo-rollouts": frozenset({"ConfigMap/website/extra"})}
+    monkeypatch.setattr(pt, "ADDON_FOREIGN_OBJECTS", allowed)
+    extra = foreign("ConfigMap", "website")
+    assert rbac_messages(pinned, role(["list"]), extra) == []
+    other = foreign("ConfigMap", "website-test")
+    assert len(rbac_messages(pinned, role(["list"]), other)) == len(pt.ENVIRONMENTS)
+
+
+# ------------------------------------------- PT019, passwords sealed for a service
+
+
+def sealed(namespace: str, **template: Any) -> dict[str, Any]:
+    doc = foreign("SealedSecret", namespace)
+    return {**doc, "spec": {"template": {"type": pt.SEALED_COPY_TYPE, **template}}}
+
+
+@pytest.fixture
+def copies(pinned: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     allowed = {"argo-rollouts": frozenset({"SealedSecret/website/extra"})}
     monkeypatch.setattr(pt, "ADDON_FOREIGN_OBJECTS", allowed)
-    extra = foreign("SealedSecret", "website")
-    assert rbac_messages(pinned, role(["list"]), extra) == []
-    other = foreign("SealedSecret", "website-test")
-    assert len(rbac_messages(pinned, role(["list"]), other)) == len(pt.ENVIRONMENTS)
+    write(pinned, pt.ROUTES_FILE, {"routeSecrets": {"namespaces": ["crm"]}})
+    return pinned
+
+
+def copy_problems(tree: Path, doc: Any) -> list[str]:
+    messages = rbac_messages(tree, role(["list"]), doc)
+    return [item for item in messages if item.startswith("PT019")]
+
+
+def test_pt019_a_namespace_with_routes_gets_no_sealed_secret(copies: Path) -> None:
+    assert rbac_messages(copies, role(["list"])) == []
+    write(copies, pt.ROUTES_FILE, {"routeSecrets": {"namespaces": ["website"]}})
+    assert rbac_messages(copies, role(["list"])) == [
+        "PT019 platform/addons/argo-rollouts SealedSecret/website/extra: "
+        "its namespace has routes, so Traefik could read the Secret"
+    ]
+
+
+@pytest.mark.parametrize("routes", [{}, {"namespaces": []}, {"namespaces": "crm"}])
+def test_pt019_needs_the_list_of_the_namespaces_with_routes(
+    copies: Path, routes: Any
+) -> None:
+    write(copies, pt.ROUTES_FILE, {"routeSecrets": routes})
+    with pytest.raises(pt.UsageError, match="must list routeSecrets.namespaces"):
+        rbac_messages(copies, role(["list"]))
+
+
+@pytest.mark.parametrize(
+    ("namespace", "env"), [("website", "test"), ("website-test", "prod")]
+)
+def test_pt019_a_password_stays_in_its_environment(
+    copies: Path, namespace: str, env: str
+) -> None:
+    assert copy_problems(copies, sealed(namespace)) == [
+        f"PT019 platform/addons/argo-rollouts {env}: SealedSecret/{namespace}/extra: "
+        f"belongs to the other environment, not to {env}"
+    ]
+
+
+@pytest.mark.parametrize("scope", pt.SEALED_SCOPES)
+def test_pt019_a_password_keeps_its_type_and_scope(copies: Path, scope: str) -> None:
+    def ends(doc: dict[str, Any]) -> set[str]:
+        found = [i for i in copy_problems(copies, doc) if " test: " not in i]
+        assert len(found) in (0, 2), "local and prod"
+        return {item.rsplit(": ", 1)[1] for item in found}
+
+    assert ends(sealed("website")) == set()
+    assert ends(foreign("SealedSecret", "website")) == {
+        "must become a Secret of the type kubernetes.io/basic-auth"
+    }
+    wide = {f"sealedsecrets.bitnami.com/{scope}": "true"}
+    strict = {"must keep the strict scope of its sealed value"}
+    assert ends(sealed("website", metadata={"annotations": wide})) == strict
+    doc = sealed("website")
+    doc["metadata"]["annotations"] = wide
+    assert ends(doc) == strict
+
+
+def test_pt019_the_real_tree_seals_nothing_for_a_namespace_with_routes() -> None:
+    assert pt._route_findings(ROOT) == []
 
 
 @pytest.mark.parametrize("namespace", [None, "argo-rollouts"])

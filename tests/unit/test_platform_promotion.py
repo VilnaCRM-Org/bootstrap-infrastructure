@@ -163,7 +163,9 @@ def test_the_commands_answer_with_their_exit_code(
 
 
 def test_the_services_of_test_are_the_consumers() -> None:
-    assert pp.expected_consumers(ROOT) == CONSUMERS
+    first, last = CONSUMERS
+    found = pp.expected_consumers(ROOT)
+    assert found == [first, "user-service-test/user-service", last]
 
 
 def _apply(document: Any, operations: list[dict[str, str]]) -> Any:
@@ -184,6 +186,7 @@ def test_the_proposal_moves_every_revision_of_prod_and_nothing_else() -> None:
     patches = proposal["platform/root/prod/kustomization.yaml"]
     assert [item["target"]["name"] for item in patches] == [
         "addons",
+        "services-kafka",
         "services",
         "tenancy",
     ]

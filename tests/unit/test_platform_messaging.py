@@ -350,25 +350,27 @@ def test_every_owner_uses_prefixes_that_no_other_owner_has() -> None:
 
 
 @pytest.mark.parametrize("name", ["kafka", "valkey"])
-def test_the_add_ons_are_off_and_pinned(name: str) -> None:
+def test_the_add_ons_are_pinned_and_off_in_local(name: str) -> None:
     pin = load("platform/versions.yaml")["addons"][name]
     values = load(f"platform/addons/{name}/values.yaml")
     assert values["enabled"] is False
     image = values["image"]
     want = {"name": image["repository"], "tag": image["tag"], "digest": image["digest"]}
-    assert pin["images"] == [want]
+    copy = values["tlsCopy"]["image"]
+    also = {"name": copy["repository"], "tag": copy["tag"], "digest": copy["digest"]}
+    assert pin["images"] == [want, also]
     chart = load(f"platform/addons/{name}/Chart.yaml")
     assert image["tag"].split("-")[0] == chart["appVersion"]
     for env, home in (("local", name), ("test", f"{name}-test"), ("prod", name)):
         merged = {**values, **load(f"platform/addons/{name}/values-{env}.yaml")}
-        assert merged["enabled"] is False, env
+        assert merged["enabled"] is (env != "local"), env
         assert merged["namespace"] == home, env
         assert merged["clientEnv"] == ("test" if env == "test" else "prod"), env
     spaces = load("platform/addons/namespaces/values.yaml")["namespaces"]
     for home in (name, f"{name}-test"):
         assert spaces[home] == {"enabled": False}
-    # Only test has the empty namespace (docs/platform-tree.md, "Switch-on order").
-    for env, wanted in (("test", {f"{name}-test"}), ("prod", set())):
+    # Each cluster has only its own one (docs/platform-tree.md, "Switch-on order").
+    for env, wanted in (("test", {f"{name}-test"}), ("prod", {name})):
         live = load(f"platform/addons/namespaces/values-{env}.yaml")["namespaces"]
         assert {name, f"{name}-test"} & set(live) == wanted, env
 
@@ -382,12 +384,26 @@ def test_the_job_of_the_services_uses_the_image_of_the_brokers() -> None:
 
 
 @pytest.mark.parametrize("name", ["kafka", "valkey"])
-def test_the_project_has_no_secret_no_job_and_no_rights(name: str) -> None:
+def test_the_project_has_no_secret_and_only_the_rights_of_the_copy(name: str) -> None:
     spec = load(f"platform/projects/addon-{name}.yaml")["spec"]
     assert "clusterResourceWhitelist" not in spec
     kinds = {item["kind"] for item in spec["namespaceResourceWhitelist"]}
-    assert not kinds & {"Secret", "SealedSecret", "Job", "Role", "RoleBinding"}
-    assert load(f"platform/rbac/{name}.yaml") == {"local": [], "test": [], "prod": []}
+    assert not kinds & {"Secret", "Job"}
+    pins = load(f"platform/rbac/{name}.yaml")
+    assert pins["local"] == []
+    for env, home in (("test", f"{name}-test"), ("prod", name)):
+        role, binding = pins[env]
+        assert role["metadata"]["namespace"] == home
+        assert role["rules"] == [
+            {
+                "apiGroups": [""],
+                "resources": ["secrets"],
+                "resourceNames": [f"{name}-tls"],
+                "verbs": ["create", "patch"],
+            }
+        ]
+        account = {"kind": "ServiceAccount", "name": "tls-copy", "namespace": home}
+        assert binding["subjects"] == [account]
 
 
 def test_no_operator_of_kafka_and_no_way_in_from_outside() -> None:
@@ -427,7 +443,9 @@ def test_the_tenancy_drill_syncs_the_job_of_the_library(tmp_path: Path) -> None:
     text = text.replace("notification-service", "fixture-t24")
     jobs = [i for i in yaml.safe_load_all(text) if i and i["kind"] == "Job"]
     fixture = load("tests/fixtures/platform/tenancy/src/t24-kafka/job.yaml")
-    assert fixture["metadata"]["name"] == jobs[0]["metadata"]["name"]
+    # The hash comes from the values, so only its form is compared.
+    names = [item["metadata"]["name"] for item in (fixture, jobs[0])]
+    assert all(re.fullmatch("provision-fixture-t24-[0-9a-f]{10}", x) for x in names)
     assert fixture["spec"] == {**jobs[0]["spec"], "suspend": True}
 
 

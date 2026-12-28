@@ -13,24 +13,34 @@ migration must be safe to run again.
 {{- $migration := $v.migration -}}
 {{- if $migration.enabled -}}
 {{- $part := merge (dict "name" (printf "%s-migrate" $v.name) "part" "migration" "egress" $migration.egress "secrets" $migration.envFromSecrets) . -}}
+{{- $spec := include "vilna-service.migrationspec" $part -}}
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: {{ $part.name | quote }}
+  name: {{ include "vilna-service.hookname" (dict "root" .root "name" $part.name "spec" $spec) | quote }}
   namespace: {{ .root.Release.Namespace | quote }}
   labels:
     {{- include "vilna-service.extralabels" $part | nindent 4 }}
   annotations:
     argocd.argoproj.io/hook: PreSync
-    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    argocd.argoproj.io/hook-delete-policy: HookSucceeded,BeforeHookCreation
     vilna.io/migration-phase: {{ $migration.phase | quote }}
+{{ $spec }}
+{{- end -}}
+{{- end -}}
+
+{{/* Apart from the rest, because the name of the Job has a hash of it. */}}
+{{- define "vilna-service.migrationspec" -}}
+{{- $v := .v -}}
+{{- $migration := $v.migration -}}
 spec:
   backoffLimit: {{ int $migration.backoffLimit }}
   activeDeadlineSeconds: {{ int $migration.activeDeadlineSeconds }}
+  ttlSecondsAfterFinished: 86400
   template:
     metadata:
       labels:
-        {{- include "vilna-service.extrapodlabels" $part | nindent 8 }}
+        {{- include "vilna-service.extrapodlabels" . | nindent 8 }}
     spec:
       restartPolicy: Never
       {{- include "vilna-service.extrapodspec" . | nindent 6 }}
@@ -40,7 +50,7 @@ spec:
           imagePullPolicy: IfNotPresent
           command:
             {{- toYaml $migration.command | nindent 12 }}
-          {{- with include "vilna-service.extraenv" $part | trim }}
+          {{- with include "vilna-service.extraenv" . | trim }}
           {{- . | nindent 10 }}
           {{- end }}
           resources:
@@ -54,5 +64,4 @@ spec:
         - name: tmp
           emptyDir:
             sizeLimit: 64Mi
-{{- end -}}
 {{- end -}}

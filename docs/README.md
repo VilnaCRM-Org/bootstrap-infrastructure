@@ -203,9 +203,8 @@ Continuous integration runs automatically on every pull request. You can also va
   namespace chart, egress classes and labels, the tenant AppProjects and
   `make test-platform-tenancy`.
 - [Kafka](kafka.md) describes the event bus, who owns which topic, the event
-  envelope and the drills. It is off in test and prod.
-- [Valkey](valkey.md) describes the cache and the notification history. It is
-  off in test and prod.
+  envelope and the drills.
+- [Valkey](valkey.md) describes the cache and the notification history.
 - [Observability](observability.md) describes the metrics store, where request
   metrics come from, every alert, the dashboards, the memory budget and how to enable it.
 - [Alert bridge](alert-bridge.md) turns alerts and restore drills into GitHub issues and a broken
@@ -220,13 +219,13 @@ Continuous integration runs automatically on every pull request. You can also va
   `make test-platform-cluster CLUSTER=k3d|kind|canary` and the Argo CD bump steps.
 - [Edge](edge.md) describes the Traefik edge behind the tunnel: the Gateway for
   routes, exposure modes, the hostPort policy and the enable order.
-- [Edge protection and logs](edge-and-logs.md) describes the prepared Cloudflare rules, access log,
-  log store, archive and API audit log, all off, with the order to turn them on.
+- [Edge protection and logs](edge-and-logs.md) describes the country block at Cloudflare and,
+  prepared and off, more Cloudflare rules, access log, log store, archive and API audit log.
 - [Phase gates](phase-gates.md) describes the state of each story, the gates of the phases and
   the lists of issues to close.
 - [Switching on prod](prod-switch-on.md) is the ordered list of the platform switches for prod.
 - [Backend launch](backend-launch.md) lists what the four backend services need, who delivers it,
-  whether it fits, and the order in which they are switched on in test. All of it is off.
+  whether it fits, and the order in which they are switched on in test. The stores are on in test and prod.
 - [CRM launch](crm-launch.md) is the order of all steps for the second service, `crm`, with the way back.
 - [Shadow canary](shadow-canary.md) lets only tests reach a new version before its first
   visitor: the guard, the tokens and the order to switch it on. All of it is off.
@@ -237,7 +236,7 @@ Continuous integration runs automatically on every pull request. You can also va
 - [Flag events](flag-events.md) describes the way of an evaluation into Kafka and the A/B analysis that ends a harmful
   experiment. All of it is off.
 - [In-cluster databases](databases.md) describes PostgreSQL with CloudNativePG: logins, Pooler,
-  sizing, backups, the owner steps and the switch-on order. It is off in every environment.
+  sizing, backups, the owner steps and the switch-on order. It is on in test and prod.
 - [Holding page](holding-page.md) describes the `holding-page` add-on (S39.12),
   its enabling condition and the hand-over to the website route;
   [time to first serve](time-to-first-serve.md) is the measurement record.
@@ -245,7 +244,7 @@ Continuous integration runs automatically on every pull request. You can also va
   Feature Flag relay: flag files, rollouts, alerts, limits and the switch-on order. It
   is off.
 - [Release report](release-report.md) describes the small public file that names the image
-  of a service without a public page, for its promotion to prod. It is off.
+  of a service without a public page, for its promotion to prod. In prod its route is still missing.
 - [Status page](status-page.md) describes the read-only text report about the test
   cluster behind Cloudflare Access: its rights, what it warns about and the
   enable order. It is on in test, and prod refuses it.

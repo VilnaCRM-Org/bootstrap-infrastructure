@@ -6,8 +6,9 @@
 # with the script of the platform. The project of Argo CD limits only the kinds.
 # Argo CD writes the tracking id itself and overwrites one from a chart. An object that
 # Argo CD writes without one counts as foreign. This policy always refuses: it has no
-# Audit mode, because `kafka: true` in the catalog depends on it (TN001). A client gets it
+# Audit mode, because `kafka: true` in the catalog depends on it (TN016). A client gets it
 # switched off: it would refuse a Kafka of the client in a namespace with this name.
+# The Role sealed-secrets-unseal may hold at most the rights of the chart; PT015 pins them.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -57,20 +58,50 @@ spec:
       expression: request.resource.group + '/' + request.resource.resource
     - name: pods
       expression: "variables.kind == 'batch/jobs' ? [object.spec.template] : []"
+    # The rights of Sealed Secrets: each rule is one of these, with these verbs at most.
+    - name: unsealRules
+      expression: >-
+        variables.kind != 'rbac.authorization.k8s.io/roles' || !has(object.rules) ||
+        object.rules.all(r, has(r.apiGroups) && r.apiGroups.size() == 1 &&
+        has(r.resources) && r.resources.size() == 1 &&
+        (r.apiGroups[0] + '/' + r.resources[0] == 'bitnami.com/sealedsecrets' ?
+        r.verbs.all(v, v in ['get', 'list', 'watch']) :
+        r.apiGroups[0] + '/' + r.resources[0] == 'bitnami.com/sealedsecrets/status' ?
+        r.verbs.all(v, v == 'update') :
+        r.apiGroups[0] + '/' + r.resources[0] == '/secrets' ?
+        r.verbs.all(v, v in ['create', 'get', 'update']) :
+        r.apiGroups[0] + '/' + r.resources[0] == '/events' ?
+        r.verbs.all(v, v in ['create', 'patch']) :
+        r.apiGroups[0] + '/' + r.resources[0] == '/namespaces' &&
+        r.verbs.all(v, v == 'get')))
   validations:
+    # Library charts before 0.14.0 name the Job provision-<service>, without a hash (issue
+    # 923). Remove this name for Jobs when no service pins one of them and no such Job is
+    # left: the policy also refuses the change that removes the finalizer of an old Job.
     - expression: >-
         (variables.application == 'observability' &&
         variables.kind in ['rbac.authorization.k8s.io/roles',
         'rbac.authorization.k8s.io/rolebindings'] &&
         object.metadata.name == 'kube-state-metrics') ||
+        (variables.application == 'sealed-secrets' &&
+        request.namespace == '{{ .Values.kafkaTenant.unsealNamespace }}' &&
+        object.metadata.name == 'sealed-secrets-unseal' &&
+        ((variables.kind == 'rbac.authorization.k8s.io/roles' && variables.unsealRules) ||
+        (variables.kind == 'rbac.authorization.k8s.io/rolebindings' &&
+        object.roleRef.kind == 'Role' && object.roleRef.name == 'sealed-secrets-unseal' &&
+        has(object.subjects) && object.subjects.all(s, s.kind == 'ServiceAccount' &&
+        s.name == 'sealed-secrets-controller' && s.namespace == 'sealed-secrets')))) ||
         variables.service != '' && (
         (variables.kind in ['/configmaps', 'batch/jobs'] &&
         object.metadata.name == variables.provision) ||
+        (variables.kind == 'batch/jobs' &&
+        object.metadata.name.matches('^' + variables.provision + '-[0-9a-f]{10}$')) ||
         (variables.kind == 'bitnami.com/sealedsecrets' &&
         object.metadata.name == 'kafka-user-' + variables.service))
       message: >-
-        a release other than kafka may write only the ConfigMap and the Job
-        provision-<service> and the SealedSecret kafka-user-<service> of its own service here
+        a release other than kafka may write only the ConfigMap provision-<service>, the Job
+        provision-<service>-<10 hex characters> (with library charts before 0.14.0
+        provision-<service>) and the SealedSecret kafka-user-<service> of its own service here
       reason: Forbidden
     - expression: >-
         variables.kind != 'batch/jobs' || (

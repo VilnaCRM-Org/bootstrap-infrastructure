@@ -31,7 +31,7 @@ serves `app` in both. The holding page may take it back ([CRM launch](crm-launch
 - The backend's own NetworkPolicy must admit pods labelled
   `app.kubernetes.io/name: traefik` in namespace `edge`.
 - **Release report.** `apex` may also admit `release-report`, for one exact path of each
-  reported service. It is not admitted yet ([release report](release-report.md)).
+  reported service. The edge admits it in test and prod ([release report](release-report.md)).
 - **Remaining overlap.** The holding page and the website may both claim the apex
   and `www`. For equal matches Gateway API lets the older route win, so the
   holding page keeps a host until it is removed from its `hostnames`
@@ -442,8 +442,8 @@ needs that policy removed by hand first.
    Traefik and for its chart. Check that the release supports the installed Gateway
    API version; upgrade the CRDs first when it needs a newer one.
 2. Update the pins of `edge` in `platform/versions.yaml`. Both releases must be 14
-   days old; delete `age_waiver` if it is still there
-   ([platform versions](platform-versions.md#age-waiver)). Take the image digest from
+   days old; delete the entry of `edge` in `age_waivers` if it is still there
+   ([platform versions](platform-versions.md#age-waivers)). Take the image digest from
    `ghcr.io/traefik/traefik` and compare it with Docker Hub.
 3. Run `uv run python scripts/platform_tree.py vendor --addon edge`. It replaces the
    archive in `charts/` and the versions. Compare the chart templates with the same

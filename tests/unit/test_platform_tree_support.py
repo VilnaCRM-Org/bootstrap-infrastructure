@@ -232,14 +232,17 @@ def overlay(env: str) -> dict[str, Any]:
                 },
                 "patch": patch,
             },
-            {
-                "target": {
-                    "group": "argoproj.io",
-                    "kind": "ApplicationSet",
-                    "name": "services",
-                },
-                "patch": yaml.safe_dump(pt.services_overlay_ops(env)),
-            },
+            *(
+                {
+                    "target": {
+                        "group": "argoproj.io",
+                        "kind": "ApplicationSet",
+                        "name": name,
+                    },
+                    "patch": yaml.safe_dump(pt.services_overlay_ops(env)),
+                }
+                for name in ("services", "services-kafka")
+            ),
         ],
     }
 
@@ -277,10 +280,13 @@ def make_tree(root: Path) -> Path:
     )
     write(root, "platform/projects/platform-root.yaml", copy.deepcopy(ROOT_PROJECT))
     write(root, "platform/projects/addon-argocd.yaml", copy.deepcopy(ADDON_PROJECT))
-    appsets = {"resources": ["addons.yaml", "services.yaml", "tenancy.yaml"]}
+    names = ("addons", "services", "services-kafka", "tenancy")
+    appsets = {"resources": [f"{name}.yaml" for name in names]}
     write(root, "platform/applicationsets/kustomization.yaml", appsets)
     write(root, "platform/applicationsets/addons.yaml", copy.deepcopy(APPSET))
     write(root, "platform/applicationsets/services.yaml", tps.expected_appset())
+    kafka = tps.expected_kafka_appset()
+    write(root, "platform/applicationsets/services-kafka.yaml", kafka)
     write(root, "platform/applicationsets/tenancy.yaml", tpt.expected_appset())
     return root
 
@@ -325,13 +331,10 @@ def add_tenancy(root: Path, *extra: str) -> Path:
         fixture = FIXTURES / f"tenants/{name}.yaml"
         source = fixture if fixture.is_file() else ROOT / TENANTS / f"{name}.yaml"
         tenant = yaml.safe_load(source.read_text(encoding="utf-8"))
-        # A real tenant may not have Kafka yet; the synthetic tree shows how it looks.
+        # The synthetic tree shows how Kafka looks, whatever the real tenant has.
         tenant["tenant"]["kafka"] = True
         write(root, f"{TENANTS}/{name}.yaml", tenant)
-    argv = ["projects", "--write", "--root", str(root)]
-    for name in extra:
-        argv += ["--allow-kafka", name]
-    code = tpt.main(argv)
+    code = tpt.main(["projects", "--write", "--root", str(root)])
     assert code == 0
     return root
 

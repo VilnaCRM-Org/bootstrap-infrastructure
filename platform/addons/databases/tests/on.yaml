@@ -3,7 +3,7 @@ enabled: true
 cluster:
   enabled: true
 databases:
-  core: {encryptedPassword: AgCore=}
+  core: {encryptedPassword: AgCore=, copy: {encryptedPassword: AgCoreCopy=}}
   gateway: {encryptedPassword: AgGateway=}
   users: {encryptedPassword: AgUsers=, copy: {encryptedPassword: AgUsersCopy=}}
 backup:

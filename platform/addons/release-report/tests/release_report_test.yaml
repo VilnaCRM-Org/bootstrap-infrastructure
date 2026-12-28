@@ -8,14 +8,16 @@ templates:
   - templates/service.yaml
   - templates/serviceaccount.yaml
 tests:
-  - it: renders nothing with the committed values of test
+  - it: is on in test
     values: [../values.yaml, ../values-test.yaml]
+    template: templates/deployment.yaml
     asserts:
-      - hasDocuments: {count: 0}
-  - it: renders nothing with the committed values of prod
+      - hasDocuments: {count: 1}
+  - it: is on in prod
     values: [../values.yaml, ../values-prod.yaml]
+    template: templates/deployment.yaml
     asserts:
-      - hasDocuments: {count: 0}
+      - hasDocuments: {count: 1}
   - it: renders nothing with the committed local values
     values: [../values.yaml, ../values-local.yaml]
     asserts:

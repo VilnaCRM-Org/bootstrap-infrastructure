@@ -43,13 +43,14 @@ def rendered_job(command: str) -> str:
     """Return what the library chart renders in the namespace of Kafka."""
     service = re.findall(r"template (\S+)", command)[0]
     name = f"provision-{service}"
+    job = f"{name}-0123456789"
     items: list[dict[str, Any]] = [
         {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": name}},
         {"apiVersion": "b/v1", "kind": "SealedSecret", "metadata": {"name": "s"}},
         {
             "apiVersion": "batch/v1",
             "kind": "Job",
-            "metadata": {"name": name, "annotations": {"hook": "Sync"}},
+            "metadata": {"name": job, "annotations": {"hook": "Sync"}},
             "spec": {"template": {"spec": JOB_SPEC}},
         },
     ]
@@ -83,7 +84,7 @@ class Cluster:
             (r"helm template admission-policies", rendered_policies),
             (r"helm template \S*-service", rendered_job),
             (r"get job .*-o json", self.job),
-            (r"logs -n kafka job/provision-(\S+)", self.job_log),
+            (r"logs -n kafka job/provision-\S+-[0-9a-f]{10}$", self.job_log),
             (r"--dry-run=server", self.admission),
             (r"get pod -n \S+ kafka-[12]$", 1),
             (r"get pod -n .*-o json", self.pod),
@@ -100,7 +101,7 @@ class Cluster:
                 "WARN Bootstrap broker kafka:9093 (id: -1) disconnected",
             ),
             (r"/client/wrong", "SaslAuthenticationException: failed"),
-            (r"iam-control\.properties .*echo|'x' \|.*iam-control", me.DENIED),
+            (r"echo 'x' \|.*iam-control", me.DENIED),
             (r"iam\.events\.v1.*/client/user-service", me.DENIED),
             (r"/client/user-service.*iam\.events\.v1", me.DENIED),
             (r"--group notification-history.*", me.DENIED),
@@ -147,7 +148,7 @@ class Cluster:
 
     def job_log(self, command: str) -> str:
         """Report changes the first time and none the second time."""
-        name = command.rpartition("provision-")[2]
+        name = command.rpartition("provision-")[2][:-11]
         self.jobs[name] = count = self.jobs.get(name, 0) + 1
         if name == "user-service" and count in (3, 4, 5):
             return "problem: x\nnothing was changed\n"
@@ -157,7 +158,8 @@ class Cluster:
         """Admit the objects that the drill tries first."""
         count = self.jobs["dry"] = self.jobs.get("dry", 0) + 1
         assert "--- input" in command
-        return "" if count <= 2 + len(me.platform_objects()) else 1
+        admitted = 3 + len(me.platform_objects()) + len(me.unseal_objects())
+        return "" if count <= admitted else 1
 
     def pod(self, _command: str) -> str:
         """Return a pod that is ready."""
@@ -303,6 +305,23 @@ def test_without_the_topics_the_drills_stop(
     assert [item["drill"] for item in evidence(repo)["results"]] == ["start"]
 
 
+@pytest.mark.parametrize("answer", ["", f"{me.NO_ANSWER} 143"])
+def test_a_failed_quorum_drill_gives_the_brokers_back(
+    cluster: Cluster, run: Any, answer: str
+) -> None:
+    cluster.add(r"must-fail", answer)
+    with pytest.raises(pt.E2EError, match="one broker"):
+        me.quorum_drill(run)
+    scaled = [call for call in cluster.calls if "statefulset/kafka --replicas" in call]
+    assert [call[-1] for call in scaled] == ["1", "3"]
+
+
+def test_the_refused_write_needs_no_producer_id(cluster: Cluster, run: Any) -> None:
+    me.quorum_drill(run)
+    plain = [call for call in cluster.calls if "enable.idempotence=false" in call]
+    assert len(plain) == 1 and "must-fail" in plain[0] and "acks=all" in plain[0]
+
+
 def test_keep_leaves_the_cluster(cluster: Cluster, deps: Any, repo: Path) -> None:
     argv = ["--root", str(repo), "--keep", "--only", "memory", "--network", "own"]
     assert me.main(argv, deps) == 0
@@ -343,6 +362,7 @@ FAILURES = [
     ("policy", r"--dry-run=server", "", "the policy admits: the grants"),
     ("isolation", r"'own'", "AuthorizationException", "own topic failed"),
     ("isolation", r"'own'", "TimeoutException", "own topic failed"),
+    ("isolation", r"'own'", f"{me.NO_ANSWER} 143", "own topic failed"),
     ("isolation", r"user-events", "TimeoutException", "read shows no message"),
     ("isolation", r"/client/anonymous", "TimeoutException", "no login was not"),
     ("isolation", r"/client/wrong", "", "a wrong password was not refused"),
@@ -357,7 +377,9 @@ FAILURES = [
     ("broker", r"nohup", 1, "the producer did not start"),
     ("broker", r"counts", "", "no counts"),
     ("broker", r"counts", "counts 0 0 0 0", "nothing was written"),
-    ("quorum", r"must-fail", "", "a write succeeded with one broker"),
+    ("quorum", r"must-fail", "", "with one broker succeeded"),
+    ("quorum", r"must-fail", f"{me.NO_ANSWER} 143", "one broker got no answer"),
+    ("quorum", r"echo 'back'", f"{me.NO_ANSWER} 143", "the next write did not happen"),
     ("failover", r"set us:kept", "READONLY", "cannot write"),
     ("failover", r"get us:kept", "", "the key is gone"),
     ("history", r"printf 'event", "TimeoutException", "cannot write the events"),
@@ -431,6 +453,49 @@ def test_a_restore_that_is_not_complete_fails(
     cluster.add(pattern, answer)
     with pytest.raises(pt.E2EError, match=message):
         me.restore_drill(run, me.stage_consumer(run))
+
+
+def test_the_drills_do_not_wait_for_a_pod_that_has_ended(
+    cluster: Cluster, deps: Any, repo: Path
+) -> None:
+    """tls-copy runs every ten minutes; its finished pod would never be Ready again."""
+    cluster.add(r"wait pod --all", 1)
+    assert me.main(["--root", str(repo)], deps) == 0
+    waits = [call for call in cluster.calls if " wait pod " in call]
+    assert len(waits) == 1 + len(me.VALKEY_USERS)
+    assert all("-l !batch.kubernetes.io/job-name " in call for call in waits)
+
+
+def test_no_sealed_secret_of_prod_reaches_the_cluster(
+    cluster: Cluster, run: Any
+) -> None:
+    """Prod has real sealed values, and the cluster of the drills cannot open them."""
+    applied: list[str] = []
+
+    def store(command: str) -> str:
+        name = re.findall(r"template (\S+)", command)[0]
+        sealed = {"encryptedData": {"password": "AgB" + "x" * 700}}
+        items = [
+            {"kind": "SealedSecret", "metadata": {"name": name}, "spec": sealed},
+            {"kind": "StatefulSet", "metadata": {"name": name}},
+        ]
+        return "\n---\n".join(json.dumps({"apiVersion": "v1", **i}) for i in items)
+
+    def keep(command: str) -> str:
+        applied.append(command)
+        return ""
+
+    cluster.add(r"helm template (kafka|valkey) ", store)
+    cluster.add(r"^kubectl apply -f -$", keep)
+    me.install_addons(run)
+    me.restore_drill(run, me.stage_consumer(run))
+    sent = [text for text in applied if '"StatefulSet"' in text]
+    assert [re.findall(r'"name": "(\w+)"', text) for text in sent] == [
+        ["kafka"],
+        ["valkey"],
+        ["kafka"],
+    ]
+    assert not any("SealedSecret" in text or "AgBx" in text for text in applied)
 
 
 def test_a_pod_that_is_gone_or_ends_is_not_ready(cluster: Cluster, run: Any) -> None:

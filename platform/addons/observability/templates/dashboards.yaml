@@ -11,6 +11,11 @@
 {{- $text := $.Files.Get "dashboards/service.yaml" | replace "SERVICE" $service.name | replace "NAMESPACE" $service.namespace }}
 {{- $_ := set $documents (printf "service-%s" $service.name) $text }}
 {{- end }}
+{{- range $namespace := .Values.workloads }}
+{{- $name := trimSuffix "-test" $namespace }}
+{{- $text := $.Files.Get "dashboards/workload.yaml" | replace "SERVICE" $name | replace "NAMESPACE" $namespace }}
+{{- $_ := set $documents (printf "service-%s" $name) $text }}
+{{- end }}
 # Dashboards as code. `readonly` refuses every write, and the data is an empty volume, so
 # nothing but Git can change a dashboard. The proxy reaches the store and nothing else.
 apiVersion: v1

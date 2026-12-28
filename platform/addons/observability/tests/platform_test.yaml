@@ -113,6 +113,20 @@ tests:
       - exists: {path: 'data["platform.yaml"]'}
       - matchRegex: {path: 'data["service-website.yaml"]', pattern: 'exported_namespace="website-test",name="website"'}
       - notMatchRegex: {path: 'data["service-website.yaml"]', pattern: SERVICE|NAMESPACE}
+  - it: a service without a route has a dashboard of its pods in test and in prod
+    values: [../values.yaml, ../values-test.yaml]
+    template: templates/dashboards.yaml
+    documentIndex: 1
+    asserts:
+      - matchRegex: {path: 'data["service-user-service.yaml"]', pattern: 'exported_namespace="user-service-test",name="user-service"'}
+      - notMatchRegex: {path: 'data["service-user-service.yaml"]', pattern: SERVICE|NAMESPACE|traefik_}
+      - notExists: {path: 'data["service-user-service-test.yaml"]'}
+  - it: the dashboard in prod reads the namespace of prod
+    values: [../values.yaml, ../values-prod.yaml]
+    template: templates/dashboards.yaml
+    documentIndex: 1
+    asserts:
+      - matchRegex: {path: 'data["service-user-service.yaml"]', pattern: 'exported_namespace="user-service",name="user-service"'}
   - it: nobody may connect to the dashboards, and they reach only the store
     values: [../values.yaml, ../values-test.yaml]
     template: templates/dashboards.yaml

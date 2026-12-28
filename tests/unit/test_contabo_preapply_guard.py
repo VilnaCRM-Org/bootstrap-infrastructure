@@ -4720,7 +4720,14 @@ def test_mail_must_be_an_object() -> None:
         guard.parse_stack_config(text, "main")
 
 
-@pytest.mark.parametrize("stack", ["main", "rehearsal"])
-def test_mail_is_off_in_both_committed_stacks(stack: str) -> None:
-    path = ROOT / "pulumi" / "clusters" / f"Pulumi.{stack}.yaml"
-    assert guard.load_stack_config(path).mail is None
+def test_mail_is_on_in_the_committed_stack_of_prod_only() -> None:
+    def mail(stack: str) -> guard.MailConfig | None:
+        path = ROOT / "pulumi" / "clusters" / f"Pulumi.{stack}.yaml"
+        return guard.load_stack_config(path).mail
+
+    assert mail("rehearsal") is None
+    assert mail("main") == guard.MailConfig(
+        "brevo-code:96b83d4afcba6ab04fb834abc24c4c77",
+        ("b1.vilnacrm-com.dkim.brevo.com", "b2.vilnacrm-com.dkim.brevo.com"),
+        "none",
+    )

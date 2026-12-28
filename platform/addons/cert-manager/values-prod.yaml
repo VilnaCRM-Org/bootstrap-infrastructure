@@ -1,8 +1,29 @@
-# Off until test is proven. Two controllers and webhooks on different nodes.
-enabled: false
+# Do not turn it back off: the stores need its certificates (docs/kafka.md).
+# Two controllers and webhooks on different nodes.
+enabled: true
 # WireGuard address of each k3s server (advertise-address, pulumi/clusters/Pulumi.main.yaml).
 apiServer:
   cidrs: [10.89.0.1/32, 10.89.0.2/32, 10.89.0.3/32]
+# The private CA of the cluster signs the certificates of the stores (docs/kafka.md).
+issuers:
+  privateCa:
+    enabled: true
+    commonName: vilnacrm-prod-ca
+storeCertificates:
+  # The brokers accept exactly the subject CN=kafka as a super user.
+  - name: kafka-tls
+    commonName: kafka
+    namespace: kafka
+    dnsNames:
+      - kafka.kafka.svc
+      - kafka.kafka.svc.cluster.local
+      - "*.kafka-headless.kafka.svc.cluster.local"
+  - name: valkey-tls
+    commonName: valkey
+    namespace: valkey
+    dnsNames:
+      - "*.valkey.svc"
+      - "*.valkey.svc.cluster.local"
 cert-manager:
   replicaCount: 2
   podDisruptionBudget:

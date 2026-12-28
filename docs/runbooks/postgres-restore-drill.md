@@ -56,7 +56,7 @@ answer.
 
 ## Turn the drill on
 
-The add-on [databases](../databases.md) is off. Do this after its first base backup exists. One pull request for test, later one for prod.
+The add-on [databases](../databases.md) is on in test and prod. Do this after its first base backup exists. One pull request for test, later one for prod.
 
 1. Move the files into the add-on: `templates/`, `files/restore-drill` and `tests/` of `charts/restore-drill` to the same folders of
    `platform/addons/databases`, and `restoreDrill` of its `values.yaml` into the values of the add-on. Delete the chart. It cannot
