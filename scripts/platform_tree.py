@@ -66,6 +66,20 @@ DAEMON_START_SECONDS = 30.0
 DEFAULT_ROOT = Path(__file__).resolve().parents[1]
 
 LOOPBACK = "127.0.0.1"
+# The public registry of AWS, where Argo CD gets Redis, often refuses a shared address
+# such as a GitHub runner (429). An e2e node first asks two others for the same digest.
+# The entry of k3d covers the whole registry, so each image of it must be under
+# docker/library/ and pinned by digest. A unit test checks that.
+AWS_REGISTRY = "ecr-public.aws.com"
+MIRRORS = ("mirror.gcr.io", "registry-1.docker.io")
+K3D_REGISTRIES = {
+    "mirrors": {
+        AWS_REGISTRY: {
+            "endpoint": [f"https://{mirror}" for mirror in MIRRORS],
+            "rewrite": {"^docker/library/": "library/"},
+        }
+    }
+}
 ARGOPROJ = "argoproj.io"
 ARGOPROJ_KINDS = frozenset(
     {
@@ -2345,12 +2359,38 @@ def _pinned_refs(repo: Path) -> set[str]:
     }
 
 
+def _mirror_on_kind(cfg: E2EConfig, deps: Deps) -> None:
+    """Pull the images of ``AWS_REGISTRY`` from a mirror and give them their own name.
+
+    The containerd of kind cannot rewrite the path of an image, so a mirror entry like
+    the one of k3d would not work. Without a copy the node asks ``AWS_REGISTRY``.
+    """
+    node = ["docker", "exec", f"{cfg.name}-control-plane"]
+    prefix = f"{AWS_REGISTRY}/docker/"
+    for ref in sorted(_pinned_refs(cfg.repo)):
+        if not ref.startswith(prefix):
+            continue
+        # The node looks for the name with the digest and without the tag.
+        name = re.sub(r":[^:/@]+@", "@", ref)
+        for mirror in MIRRORS:
+            copy = f"{mirror}/{name.removeprefix(prefix)}"
+            tag = ["ctr", "--namespace", "k8s.io", "images", "tag", copy, name]
+            try:
+                _call(deps.runner, [*node, "crictl", "pull", copy], timeout=120)
+                _call(deps.runner, [*node, *tag], timeout=60)
+                break
+            except ToolError as exc:
+                print(f"e2e: {exc}", flush=True)
+
+
 def _create_cluster(cfg: E2EConfig, deps: Deps, state: E2EState, image: str) -> None:
     """Create the cluster; k3d publishes its API on 127.0.0.1 only."""
     tool = state.tools[cfg.cluster]
     state.cluster_started = True
     wait = f"{cfg.timeout}s"
     if cfg.cluster == "k3d":
+        registries = cfg.work / "registries.yaml"
+        registries.write_text(json.dumps(K3D_REGISTRIES), encoding="utf-8")
         _call(
             deps.runner,
             [
@@ -2361,6 +2401,8 @@ def _create_cluster(cfg: E2EConfig, deps: Deps, state: E2EState, image: str) -> 
                 "--image",
                 image,
                 "--k3s-arg=--disable=traefik@server:0",
+                "--registry-config",
+                str(registries),
                 "--kubeconfig-update-default=false",
                 "--kubeconfig-switch-context=false",
                 "--api-port",
@@ -2377,6 +2419,7 @@ def _create_cluster(cfg: E2EConfig, deps: Deps, state: E2EState, image: str) -> 
         argv = [tool, "create", "cluster", "--name", cfg.name, "--image", image]
         argv += ["--kubeconfig", str(cfg.kubeconfig), "--wait", wait]
         _call(deps.runner, argv, timeout=cfg.timeout + 120)
+        _mirror_on_kind(cfg, deps)
     cfg.kubeconfig.chmod(0o600)
 
 
