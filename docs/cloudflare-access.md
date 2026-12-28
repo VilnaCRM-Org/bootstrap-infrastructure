@@ -661,7 +661,7 @@ gateway** (way back below), because every limit per address could then be passed
 Way back, in both: `api` cannot simply leave `hosts`, since its record is protected. **Take away the route of the gateway first:** the
 host answers 404, and no other host is touched. The listener can go later; that [restarts Traefik](edge.md#restart-traefik) for all hosts. To remove the name, use the steps for a record above.
 Keep `apiLogin.enabled: true` in test as long as the record exists. Alone, the login opens nothing, so it can stay. Its
-application is protected as well: only a [withdrawal](#withdraw) removes it.
+application is protected as well: only a [withdrawal](#withdrawal-reverting-zerotrust) removes it.
 
 While test [stands in for a lost prod site](runbooks/site-loss.md), `api.vilnacrm.com` is not served: the API of test has other data
 and a login.
