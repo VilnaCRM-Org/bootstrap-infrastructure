@@ -23,11 +23,11 @@ them still needs and from whom, and the order in which they are switched on in t
 
 | Part | State after the merge |
 | --- | --- |
-| Four tenants | Argo CD creates eight namespaces, `<service>` and `<service>-test`, on **both** clusters, as for every tenant: quota, limits and network policies. No pod runs there. `deploy.test` and `deploy.prod` are `false`, except `deploy.test` of user-service, which is on since step 9, and `deploy.prod` of user-service, which is on since the [launch there](#user-service-to-prod) |
+| Four tenants | Argo CD creates eight namespaces, `<service>` and `<service>-test`, on **both** clusters, as for every tenant: quota, limits and network policies. No pod runs there. `deploy.test` and `deploy.prod` are `false`, except both of user-service (since step 9 and the [launch in prod](#user-service-to-prod)) and `deploy.test` of api-gateway (since [step 4 there](#the-gateway-in-test)) |
 | Projects | Eight new Argo CD projects for the services and seven for the add-ons |
 | Traefik | May read the two gateway namespaces, their Secrets included, as in every namespace with routes. None may be there |
 | Admission policies | Bindings of the new controllers and of the gateway, each only in its own namespaces; the binding of Traefik only in the namespaces with routes; no Secret in `api-gateway` and `api-gateway-test`; in test one more image for every service namespace, Schemathesis by digest; a new policy against [renamed metrics](observability.md#metrics-of-the-pods) |
-| Seven add-ons: `argo-rollouts-<service>`, `mail-test`, `api-gateway-access` and `api-gateway-secrets` | Applications without objects. Those of the gateway are on in test since [its first step](#the-gateway-in-test) |
+| Seven add-ons: `argo-rollouts-<service>`, `mail-test`, `api-gateway-access` and `api-gateway-secrets` | Applications without objects. Those of the gateway are on [in test](#the-gateway-in-test) and [in prod](#the-gateway-in-prod) |
 | Sealed Secrets | The namespaces of three services are listed. The add-on is on in test and prod |
 | Observability, edge | They render the same objects as before |
 | Library chart `vilna-service` | Version 0.12.0 with the egress classes `mail` and `logs` is published and signed, 0.13.0 too. 0.14.0 follows with the merge that adds it. No service uses one of them before its own pull request |

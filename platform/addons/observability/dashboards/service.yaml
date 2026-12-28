@@ -1,4 +1,5 @@
-# One dashboard per entry of `services` (S36.19). SERVICE and NAMESPACE are replaced.
+# One dashboard per entry of `services` (S36.19). SERVICE, NAMESPACE and
+# APPLICATION are replaced; the last one is the namespace without `-test`.
 title: "Service: SERVICE"
 rows:
   - title: Visitors
@@ -43,4 +44,4 @@ rows:
       - title: Average duration of a deploy by Argo CD, 1 hour
         unit: seconds
         queries:
-          - {expr: 'sum by (name) (increase_pure(argocd_app_sync_duration_seconds_total{namespace="observability",name=~"SERVICE-(test|prod)"}[1h])) / sum by (name) (increase_pure(argocd_app_sync_total{namespace="observability",name=~"SERVICE-(test|prod)"}[1h]))', legend: '{{name}}'}
+          - {expr: 'sum by (name) (increase_pure(argocd_app_sync_duration_seconds_total{namespace="observability",name=~"APPLICATION-(test|prod)"}[1h])) / sum by (name) (increase_pure(argocd_app_sync_total{namespace="observability",name=~"APPLICATION-(test|prod)"}[1h]))', legend: '{{name}}'}

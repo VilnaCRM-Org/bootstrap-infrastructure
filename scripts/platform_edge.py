@@ -39,7 +39,7 @@ WEB_PORT = 8000
 LOAD_PORT = 8001
 TLS_PORT = 8443
 TLS_VALUES = f"{CHART}/tests/values/origin-tls.yaml"
-# The host of the gateway in prod: prepared, not in the values of prod. Test has it.
+# The host of the gateway in prod, for the check with every part on.
 API_VALUES = f"{CHART}/tests/values/api-host.yaml"
 SHADOW_VALUES = f"{CHART}/tests/values/shadow.yaml"
 GUARD = "shadow-guard"

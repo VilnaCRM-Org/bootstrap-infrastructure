@@ -20,7 +20,6 @@ tests:
       - equal: {path: 'spec.egress[1].ports', value: [{protocol: TCP, port: 6443}]}
   - it: gives the gateway the pods of its own environment only
     values: [../values.yaml, ../values-prod.yaml]
-    set: {enabled: true}
     template: templates/rbac.yaml
     asserts:
       - hasDocuments: {count: 12}

@@ -1,7 +1,6 @@
 # The secrets of the API gateway, away from its own namespace, where Traefik could read
-# them (ADR-52). Prepared for option 1 of docs/backend-launch.md, "Decision: secrets of the
-# gateway". Nothing uses it before the owner has decided and the gateway can read a Secret
-# through the Kubernetes API.
+# them (ADR-52): option 1 of docs/backend-launch.md, "Decision: secrets of the gateway". The
+# gateway reads them through the Kubernetes API.
 enabled: false
 # Namespace of the gateway, set per environment.
 gatewayNamespace: ""

@@ -1333,7 +1333,8 @@ def test_check_renders_both_environments_enabled(cluster: Cluster) -> None:
     assert plain == values * 2
     guard = cluster.switches[2]["providers"]["kubernetesCRD"]
     assert guard["namespaces"] == [pe.WEBSITES["test"]]
-    # Both environments have the host of the gateway, and prod is checked once more with its file.
+    # Both environments have the host of the gateway, and prod is checked once more
+    # with its file.
     edges = [item for item in cluster.switches if item]
     prepared = [
         edges[at]["providers"]["kubernetesGateway"]["namespaces"] for at in (4, 9, 10)
