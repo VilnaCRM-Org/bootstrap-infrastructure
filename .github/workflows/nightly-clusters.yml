@@ -267,8 +267,9 @@ jobs:
       matrix:
         # start: a clean computer (S10.1, S10.4, S10.5); tilt: S10.3; faults: a broken
         # hook Job and a Secret with data (S36.32, S10.2); backends: the whole product
-        # with stand-ins for the services without an image (S10.2, S10.4).
-        scenario: [start, tilt, faults, backends]
+        # with stand-ins for the services without an image (S10.2, S10.4); hooks: no release
+        # is judged by the hook Job of an earlier one (issue 923).
+        scenario: [start, tilt, faults, backends, hooks]
     steps:
       - name: Check out the repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5

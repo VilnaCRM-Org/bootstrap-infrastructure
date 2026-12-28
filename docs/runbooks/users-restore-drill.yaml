@@ -1,0 +1,43 @@
+# Two extra policies for docs/runbooks/users-restore-drill.md, only while the drill runs. The chart adds the same two
+# rules to its own policies when `restore.enabled` is true; Argo CD would put a change by hand to those back.
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: users-drill-operator
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: cloudnative-pg
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              cnpg.io/cluster: pg-restore
+      ports:
+        - protocol: TCP
+          port: 8000
+        - protocol: TCP
+          port: 5432
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: users-drill-pg
+spec:
+  podSelector:
+    matchLabels:
+      cnpg.io/cluster: pg
+    matchExpressions:
+      - key: cnpg.io/poolerName
+        operator: DoesNotExist
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: pg-restore-check
+      ports:
+        - protocol: TCP
+          port: 5432
