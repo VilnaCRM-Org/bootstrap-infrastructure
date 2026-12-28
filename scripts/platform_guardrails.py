@@ -33,6 +33,7 @@ from pathlib import Path
 from typing import Any
 
 import platform_tree as pt
+import platform_workload_risks as pwr
 import platform_workloads as pw
 import yaml
 
@@ -393,7 +394,7 @@ def workload_needs(renders: Renders) -> Needs:
     """Return what each workload lacks; prod alone has more than one node."""
     needs: Needs = {}
     for (name, env), docs in renders.items():
-        for doc, risks in pw.workload_risks(docs, name, many=env == "prod"):
+        for doc, risks in pwr.workload_risks(docs, name, many=env == "prod"):
             by_env = needs.setdefault((name, object_id(doc, name)), {})
             by_env.setdefault(env, set()).update(risks)
     return needs
@@ -413,7 +414,7 @@ def workload_findings(renders: Renders, reasons: Reasons) -> Iterator[pt.Finding
     for name, what, risk, text in _unexplained(
         workload_needs(renders), "workloads", reasons
     ):
-        rule = "GR007" if risk in pw.DISRUPTION else "GR006"
+        rule = "GR007" if risk in pwr.DISRUPTION else "GR006"
         yield _finding(rule, name, "workloads", f"{what}: {risk} {text}")
 
 

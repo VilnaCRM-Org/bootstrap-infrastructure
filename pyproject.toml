@@ -118,6 +118,7 @@ known_first_party = [
     "platform_tenancy",
     "platform_tree",
     "platform_versions",
+    "platform_workload_risks",
     "platform_workloads",
     "r2_backup_inventory",
     "r2_objects",
@@ -359,6 +360,7 @@ source_modules = [
     "scripts.platform_tenancy",
     "scripts.platform_tree",
     "scripts.platform_versions",
+    "scripts.platform_workload_risks",
     "scripts.platform_workloads",
     "scripts.service_render_rules",
 ]

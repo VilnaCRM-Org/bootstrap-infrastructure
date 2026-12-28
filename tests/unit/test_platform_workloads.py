@@ -12,7 +12,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 
-import platform_workloads as pw  # noqa: E402
+import platform_workload_risks as pw  # noqa: E402
 
 LABELS = {"app": "demo"}
 PROBE = {"httpGet": {"path": "/health", "port": 8080}}
