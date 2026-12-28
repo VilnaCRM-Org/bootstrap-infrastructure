@@ -37,6 +37,14 @@ spec:
         - podSelector:
             matchLabels:
               app.kubernetes.io/name: kafka-provision
+        {{- if .Values.exporter.enabled }}
+        - podSelector:
+            matchLabels:
+              {{- include "kafka.exporterSelector" . | nindent 14 }}
+        - podSelector:
+            matchLabels:
+              {{- include "kafka.exporterUserSelector" . | nindent 14 }}
+        {{- end }}
       ports:
         - protocol: TCP
           port: 9093

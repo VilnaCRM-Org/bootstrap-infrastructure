@@ -35,6 +35,13 @@ tests:
               - {apiGroups: ['*'], apiVersions: ['*'], operations: [CREATE, UPDATE], resources: ['*'], scope: Namespaced}
       - lengthEqual: {path: spec.matchConditions, count: 1}
       - lengthEqual: {path: spec.validations, count: 7}
+  - it: lets the add-on observability write only the Roles of its two readers
+    values: [../values-prod.yaml]
+    documentIndex: 0
+    asserts:
+      - matchRegex:
+          path: spec.validations[0].expression
+          pattern: "object\\.metadata\\.name in \\['kube-state-metrics', 'observability-scrape'\\]\\) \\|\\|"
   - it: admits only the pinned image of the add-on kafka
     values: [../values-prod.yaml]
     documentIndex: 0

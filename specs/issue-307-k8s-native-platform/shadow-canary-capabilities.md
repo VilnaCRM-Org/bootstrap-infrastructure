@@ -42,7 +42,7 @@ The run used the tag `v3.8.3`, whose index has another digest.
   `RespectIgnoreDifferences=true`. [The chart](../../docs/vilna-service-chart.md) says why that option would be harmful.
   The Application ignores only the weights, as before. With that and self-heal on, Argo CD undid nothing (see below).
 - **S37.9:** can close as not applicable, as its story says for a missing `setMirrorRoute`.
-- **Proposed to be dropped:** S37.14, S37.9, T37.4.4, T37.5.3 and T37.15.2. The reasons are in
+- **Dropped by the owner:** S37.14. **Proposed to be dropped:** S37.9, T37.4.4, T37.5.3 and T37.15.2. The reasons are in
   [their own record](e37-proposed-drops.md). The owner decides.
 - **Relay host:** the flag relay (pull request 924) has no public host yet. When it gets one, it is a host of the organisation,
   so the header rules of S37.3 hold.

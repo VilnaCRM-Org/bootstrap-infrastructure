@@ -39,6 +39,7 @@ images:
   docker.io/gofeatureflag/go-feature-flag: {licence: MIT, bundle: true}
   docker.io/library/python: {licence: Python-2.0, bundle: true}
   docker.io/apache/kafka: {licence: Apache-2.0, bundle: true}
+  docker.io/danielqsj/kafka-exporter: {licence: Apache-2.0, bundle: true}
   docker.io/valkey/valkey: {licence: BSD-3-Clause, bundle: false, reason: "Cache of our own backend services"}
   ghcr.io/cloudnative-pg/cloudnative-pg: {licence: Apache-2.0, bundle: false, reason: "Databases of our own backend services"}
   ghcr.io/cloudnative-pg/postgresql: {licence: PostgreSQL, bundle: false, reason: "Databases of our own backend services"}
@@ -58,6 +59,7 @@ charts:
 # docs/platform-components.md is written from this file by `platform_bundle.py table`.
 languages:
   Go:
+    - docker.io/danielqsj/kafka-exporter
     - quay.io/argoproj/argocd
     - quay.io/argoproj/argo-rollouts
     - quay.io/jetstack/cert-manager-controller
