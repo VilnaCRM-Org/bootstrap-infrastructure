@@ -1,7 +1,7 @@
 # S36.43: contract for the PostgreSQL logs
 
 What the add-on `databases` ([pull request 905](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/905),
-S2.2) must write, and what the log collector (S9.3, `charts/platform-logs`) will then keep. This
+S2.2) must write, and what the log collector (S9.3, `platform/addons/logs`) will then keep. This
 is the contract. Neither side is switched on.
 
 **State on 2026-12-26, with 905 on `main`:** the add-on logs statements above 500 ms, logins and no bind values, as

@@ -64,7 +64,7 @@ an environment where the add-on `kafka` is off ([Kafka](kafka.md#turn-it-on)).
 | NetworkPolicy `egress-<class>` | one per class in `egress`, selecting only pods that carry the class label |
 | NetworkPolicy `egress-synthetic-load` | only with `syntheticLoad` for the environment: pods labelled `vilna.io/egress-synthetic-load: "true"` reach Traefik in `edge` on TCP 8001. `allow-same-namespace` then leaves these pods out, so they reach that port and DNS and nothing else. It is no egress class, and it needs `ingress.from: edge` (TN001). Every cluster renders the same catalog, so `test: true` also adds it to `<name>-test` on the prod cluster, where nothing runs. |
 | RoleBinding `edge-traefik` | only with `ingress.from: edge`: binds Traefik of the [edge](edge.md) to the ClusterRole `edge-traefik-<env>`, which reads routes, Services, ConfigMaps and Secrets of the namespace. The edge creates that role only for its own environment and only while it is on; without the role the binding grants nothing. |
-| ConfigMap `kafka-ca`, `valkey-ca` | the public certificate of the authority of that store, key `ca.crt`, for a tenant whose egress reaches the store. It comes from `authorities` in `platform/tenancy/values.yaml`, per environment; while that is empty there is no ConfigMap. Only public CA certificates are accepted (TN017). Both names are reserved: a service chart must not create them. |
+| ConfigMap `databases-ca`, `kafka-ca`, `valkey-ca` | the public certificate of the authority of that store, key `ca.crt`, for a tenant whose egress reaches the store. It comes from `authorities` in `platform/tenancy/values.yaml`, per environment; while that is empty there is no ConfigMap. Only public CA certificates are accepted (TN017). The names are reserved: a service chart must not create them. |
 | ResourceQuota `tenancy` | `requests.cpu`, `requests.memory`, `limits.memory`, `requests.storage`, `persistentvolumeclaims`, `requests.ephemeral-storage`, `limits.ephemeral-storage`, `count/configmaps`, `count/secrets`, `count/services`, `count/jobs.batch` and `pods` from `sizes`; `services.loadbalancers` and `services.nodeports` are `"0"` |
 | ResourceQuota `deny-other-priority` | test namespaces only: `pods: "0"` scoped to PriorityClass `NotIn [vilna-test]`; every test pod must name `vilna-test` (an unclassed pod has the class `""` and is refused) |
 | ResourceQuota `deny-platform-priority` | prod namespaces only: `pods: "0"` scoped to PriorityClass `In [vilna-platform, system-cluster-critical, system-node-critical]` |
@@ -89,7 +89,7 @@ a canary, its load Job, and the two minutes in which two hourly Jobs overlap.
 | Load, 2 pods of the CronJob and 1 of the canary | 150m | 192Mi | 384Mi | 3 | 3 |
 | Finished Jobs that are kept | 0 | 0 | 0 | 0 | 2 |
 | Together | 200m | 320Mi | 640Mi | 5 | 5 |
-| Quota | 500m | 512Mi | 1Gi | 10 | 10 |
+| Quota | 500m | 512Mi | 1Gi | 10 | 20 |
 
 The five pods request 320Mi of ephemeral storage and have limits of 1280Mi, of 1Gi and 2Gi. A
 service with other values must do this sum again: two pods of the website may become four pods with
@@ -119,13 +119,31 @@ unchanged; S4.9 rechecks them against the node budget.
 | `configmaps` | `count/configmaps` | 20 | 40 |
 | `secrets` | `count/secrets` | 20 | 40 |
 | `services` | `count/services` | 10 | 10 |
-| `jobs` | `count/jobs.batch` | 10 | 20 |
+| `jobs` | `count/jobs.batch` | 20 | 20 |
 | `defaultEphemeral` | LimitRange default request | 64Mi | 64Mi |
 | `defaultEphemeralLimit` | LimitRange default limit | 256Mi | 256Mi |
 | `maxEphemeral` | LimitRange maximum | 1Gi | 2Gi |
 
 The LimitRange default fills `limits.ephemeral-storage` for containers that set
 none, so the quota can track it.
+
+#### Jobs in a namespace
+
+`count/jobs.batch` also counts finished Jobs, which use no CPU and no memory. When a hook Job
+has [a new name with each release](vilna-service-chart.md#names-of-the-hook-jobs), the Jobs of
+failed releases stay beside each other until their `ttlSecondsAfterFinished` is over. The
+fullest namespace is `user-service-test`. Its chart has its own hook Jobs, and once they get new
+names too, it needs:
+
+| | Jobs, at most |
+| --- | --- |
+| The reaper CronJob: 1 that runs, 1 that succeeded and 3 that failed | 5 |
+| Each failed release that is kept for an hour: the migration, the registration of the OAuth client and three gate Jobs | 5 |
+| The next release | 5 |
+
+With 10, one release that fails in its last gate is enough to refuse a Job of the next one, and
+then the reaper cannot start either. With 20, two failed releases in one hour leave room for
+exactly the third.
 
 ## Scheduling priority (S38.5)
 

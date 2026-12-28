@@ -30,6 +30,7 @@ resources:
   - addon-kafka.yaml
   - addon-valkey.yaml
   - addon-uptime-page.yaml
+  - addon-logs.yaml
   - addon-cluster-view.yaml
   - platform-tenancy.yaml
   - api-gateway.yaml

@@ -43,7 +43,9 @@ spec:
       kind: ServiceAccount
     - group: apps
       kind: Deployment
-    # The check of a restored copy.
+    # The check of a restored copy, and the copy of the certificate of the server.
+    - group: batch
+      kind: CronJob
     - group: batch
       kind: Job
     - group: rbac.authorization.k8s.io

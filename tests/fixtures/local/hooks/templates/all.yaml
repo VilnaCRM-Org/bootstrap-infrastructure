@@ -1,0 +1,10 @@
+{{- /* The migration Job of the library chart, alone. With `fixed` it gets back the name and
+the policy from before issue 923, to show that the test still finds the fault. */}}
+{{- $service := index .Values "vilna-service" }}
+{{- $job := include "vilna-service.migration" (dict "root" . "v" $service) | fromYaml }}
+{{- $_ := set $job.metadata.annotations "argocd.argoproj.io/hook" .Values.phase }}
+{{- if .Values.fixed }}
+{{- $_ := set $job.metadata "name" (printf "%s-migrate" $service.name) }}
+{{- $_ := set $job.metadata.annotations "argocd.argoproj.io/hook-delete-policy" "BeforeHookCreation" }}
+{{- end }}
+{{ toYaml $job }}

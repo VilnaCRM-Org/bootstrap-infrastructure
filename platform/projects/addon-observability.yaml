@@ -45,6 +45,8 @@ spec:
     - server: https://kubernetes.default.svc
       namespace: kafka-test
     - server: https://kubernetes.default.svc
+      namespace: logs
+    - server: https://kubernetes.default.svc
       namespace: user-service
     - server: https://kubernetes.default.svc
       namespace: user-service-test

@@ -42,7 +42,7 @@ The others name the digests and texts they need in their hand-over.
 | | Pull request | Contains | Must be seen before the next one |
 | --- | --- | --- | --- |
 | A | api-gateway-service: ready for the platform | Package 1 | Image and chart are published and signed |
-| B | bootstrap: gateway in test, part 1 | Namespaces, Kafka grants, controller with the eviction right, access and Roles; log store, database and release code as far as their packages are ready | All Applications of test are Healthy |
+| B | bootstrap: gateway in test, part 1 | Namespaces, Kafka grants, controller with the eviction right, access and Roles; log store; database with two logins and the CA. The release code follows in a pull request of its own | All Applications of test are Healthy |
 | C | api-gateway-service and bootstrap: sealed values of test and prod | Only ciphertext, made by the owner | The offline checks pass |
 | D | bootstrap: `deploy.test: true`, `kafka: true` | The switch, metrics, Sealed Secrets for `api-gateway-secrets` (its controller starts only when that namespace exists), the listener `api` of test, the empty namespaces of prod. Restarts the monitoring and Traefik of test | Release 1 runs in test and its checks pass |
 | E | Release 1, then release 2 | Written by the robot | Release 2 was healthy in test for 30 minutes |

@@ -123,6 +123,6 @@ def test_the_local_cluster_runs_when_its_own_files_change_and_at_night() -> None
     jobs = load(LOCAL)["jobs"]
     assert jobs["scenario"]["strategy"]["matrix"] == {"scenario": ["start"]}
     night = load(WORKFLOWS / "nightly-clusters.yml")["jobs"]["local"]
-    scenarios = ["start", "tilt", "faults", "backends"]
+    scenarios = ["start", "tilt", "faults", "backends", "hooks"]
     assert night["strategy"]["matrix"] == {"scenario": scenarios}
     assert jobs["service-install"]["uses"] == "./.github/workflows/service-install.yml"

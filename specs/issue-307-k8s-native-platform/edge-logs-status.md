@@ -10,7 +10,7 @@ and in the pre-apply guard. Memory is per node; M is measured, E is an estimate.
 
 | Story | Criterion | State | What is there, what is missing | Memory per node |
 | --- | --- | --- | --- | --- |
-| S9.3 logs | line with trace id searchable | prepared | chart `charts/platform-logs`, tested in a local k3s. To turn it on, the add-on `namespaces` first needs a reviewed exception for the Pod Security level (proposal 9). System logs are not collected (proposal 10) | store 10 to 28 MiB, 156 in a burst (M), one node only |
+| S9.3 logs | line with trace id searchable | prepared | add-on `platform/addons/logs`, on in the values of test, tested in a local k3s. To turn it on, the add-on `namespaces` first needs a reviewed exception for the Pod Security level (proposal 9). System logs are not collected (proposal 10) | store 10 to 28 MiB, 156 in a burst (M), one node only |
 | | from the text of the story: the store takes the push of the API gateway | partly | the owner decided against the push. Network rule `gateway.enabled` for the reading of `iam-control` in test, off; a query of its form worked with the store (M). Needs changes in api-gateway-service (`docs/edge-and-logs.md`, "Let the API gateway read") | not measured under its load |
 | | Vector down: pods go on, alert | prepared | pod kept running, lines caught up, also from a rotated file; alert rule tested, but no alert reaches a person yet (`docs/observability.md`) | Vector 60 MiB, 171 in a burst (M), every node |
 | S36.7 WAF | probe gets 403 and a log line | partly | the free managed rules of Cloudflare are on (S36.9); own probe rule prepared; the line comes with S36.10 | 0 |
@@ -111,8 +111,8 @@ existing token gets a new right. The names of the rights are those of the dashbo
 12. **S14.18: keep only the network of the source address.** The story asks for the address, and
     the rule for our logs is that none holds a full address of a visitor.
 13. **S9.3, S16.15: how the API gateway uses the store. Decided on 2026-12-26:** it does not push. It writes to
-    its own output, and only `iam-control` reads: in test directly, with a network rule that is off now, in prod
-    only through a small proxy with a login, which does not exist yet.
+    its own output, and only `iam-control` reads: in test directly, in prod only through a small proxy with a login.
+    The chart has both, and PT017 refuses the direct way in prod.
     Every other program writes to its own output.
 14. **S16.15: settled by proposal 13.** The collector shortens the address of the visitor in the
     decisions of the gateway, so the gateway writes the full one, by the contract.

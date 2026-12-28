@@ -1,5 +1,0 @@
-enabled: false
-store:
-  retention: 3d
-  storage: 10Gi
-  maxDisk: 8GiB
