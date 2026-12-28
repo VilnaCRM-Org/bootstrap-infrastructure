@@ -703,4 +703,6 @@ def test_the_lists_are_short_and_hold_no_app() -> None:
     assert ro.MERGERS == {"website": owner, "crm": owner, "user-service": owner}
     assert all(rr.SHA_RE.fullmatch(sha) for sha in ro.BASELINES.values())
     assert set(ro.BASELINES) == set(ro.MERGERS)
+    # Until the owner names both, no release of the gateway passes.
+    assert "api-gateway-service" not in {*ro.MERGERS, *ro.BASELINES}
     assert web.GITHUB_API == "https://api.github.com"

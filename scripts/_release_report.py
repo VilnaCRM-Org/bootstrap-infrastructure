@@ -26,7 +26,7 @@ REPORT_PATH = "/platform/release/{service}.json"
 # The host of the website of each environment serves the report.
 HOSTS: Mapping[str, str] = {"test": "vilnacrmtest.com", "prod": "vilnacrm.com"}
 # Services whose version no public page names.
-REPORTED = ("user-service",)
+REPORTED = ("user-service", "api-gateway-service")
 SERVICES = (*SITES, *REPORTED)
 # The reporter writes every 30 seconds. An older report means that it has stopped.
 MAX_AGE = 180
@@ -44,17 +44,21 @@ ROUTE: Mapping[str, tuple[str, ...]] = {
 }
 
 
-def check_route(root: Path, env: str) -> None:
+def check_route(root: Path, service: str, env: str) -> None:
     """Raise unless the reviewed values of ``env`` give the path to the report.
 
-    Without its route the website answers the same path, and may say anything.
+    Without its route the website answers the same path, and may say anything. Each
+    service has a route of its own, so the values must name it too.
     """
-    for addon, patterns in ROUTE.items():
+    named = rf"^services: \[(?:[^]]* )?{re.escape(service)}[],]"
+    routes = {**ROUTE, "release-report": (*ROUTE["release-report"], named)}
+    for addon, patterns in routes.items():
         path = root / f"platform/addons/{addon}/values-{env}.yaml"
         text = path.read_text(encoding="utf-8")
         if not all(re.search(item, text, re.MULTILINE) for item in patterns):
             raise StateError(
-                f"the release report is off in {env} ({path.name}, {addon})"
+                f"the release report of {service} is off in {env}"
+                f" ({path.name}, {addon})"
             )
 
 

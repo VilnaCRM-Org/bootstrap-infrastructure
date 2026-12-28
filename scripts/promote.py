@@ -41,7 +41,7 @@ from pathlib import Path
 from typing import Any
 
 from _canary_gate import CHART_FILES, analysis_gap
-from _dark_gate import RECORD_PATH, dark_gap, record_gap
+from _dark_gate import GAPS, RECORD_PATH, record_gap
 from _deploy_switch import is_deployed
 from _holds import HOLD_LABEL, active_holds
 from _release_change import ChangeError
@@ -226,7 +226,7 @@ class Selector:
 
     def _canary_gap(self, sha: str) -> str:
         files = self._chart(sha)
-        gap = dark_gap if self.service in REPORTED else analysis_gap
+        gap = GAPS.get(self.service, analysis_gap)
         return gap(files, "test") or gap(files, "prod")
 
     def _record_gap(self, seen: Seen, sha: str) -> str:
@@ -387,7 +387,7 @@ def _observed(
     known = {item.source_sha for item in named}
     try:
         if service in REPORTED:
-            check_route(root, "test")
+            check_route(root, service, "test")
             commit = only(running(world.opener, service, "test", named, world.now))
         else:
             commit = observe(world.opener, SITES[service]["test"])

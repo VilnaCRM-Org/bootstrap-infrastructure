@@ -254,7 +254,12 @@ ADDON_EXTRA_NAMESPACES: dict[str, tuple[str, ...]] = {
         "website-test",
     ),
     "kafka": ("kafka-test",),
-    "release-report": ("user-service", "user-service-test"),
+    "release-report": (
+        "api-gateway",
+        "api-gateway-test",
+        "user-service",
+        "user-service-test",
+    ),
     "replicator": ("edge",),
     "restore-drill": ("databases",),
     "sealed-secrets": (

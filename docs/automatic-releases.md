@@ -16,7 +16,7 @@ How a release works is in [Service release](service-release.md).
 | Release file and publish run | `deploy/chart/release.yaml` and the runs of `publish.yml` in the repository of the service |
 | Lists of trust | `MERGERS` and `BASELINES` in `scripts/_release_origin.py` have an entry for each service. A service without one is refused |
 | Key | The token of a run is limited to the repository of its service |
-| Start of `promote.yml` | The end of a run for `crm` starts a promotion run for `crm`, on `CRM_PROMOTION_AUTOMATION_ENABLED`; the same for `user-service`, on `USER_SERVICE_PROMOTION_AUTOMATION_ENABLED` |
+| Start of `promote.yml` | The end of a run for `crm` starts a promotion run for `crm`, on `CRM_PROMOTION_AUTOMATION_ENABLED`; the same for `user-service`, on `USER_SERVICE_PROMOTION_AUTOMATION_ENABLED`, and for `api-gateway-service`, on `API_GATEWAY_PROMOTION_AUTOMATION_ENABLED` |
 
 **The App merges only where the rules protect it.** Before each merge `release-pr.yml` reads the active rules of the service.
 It refuses the merge when one of these is missing: the rules of `main`, the required check `release / Release shape` from

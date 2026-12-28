@@ -38,7 +38,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from _deploy_switch import is_deployed
+from _deploy_switch import TENANTS, is_deployed
 from _holds import HOLD_LABEL, active_holds
 from _release_http import GitHub, HttpError, Opener, default_opener
 from _release_origin import OWNER_LOGIN
@@ -115,17 +115,20 @@ Which AnalysisRun to open, when you can read the prod cluster:
 # The chart of a service without a public page names its Rollout and analyses itself.
 REPORTED_CHECKS = """
 Which object to open, when you can read the prod cluster, all in the namespace
-`{service}`:
+`{tenant}`:
 
-- The Application `{service}-prod` in `argocd`. Its last operation says whether the sync
+- The Application `{tenant}-prod` in `argocd`. Its last operation says whether the sync
   has ended, and its health names what is not ready. The release report says healthy
   only after a whole sync that ended well.
-- The AnalysisRun of the Rollout `{service}-web` whose phase is `Failed` or `Error`.
+- The AnalysisRun of the Rollout `{rollout}` whose phase is `Failed` or `Error`.
   `status.message` names the metric; compare its last `value` with its
-  `successCondition`.
-- No such run of this deployment: look whether the canary pod was ready, and at the Job
-  that migrates the database, which runs before the pods.
+  `successCondition` or `failureCondition`.
+- No such run of this deployment: look whether every new pod was ready, also those
+  without an analysis (`iam-control` of the gateway), and at the Job that migrates the
+  database, which runs before the pods.
 """
+# The Rollout of a service whose chart does not call it `<service>-web`.
+ROLLOUTS = {"api-gateway-service": "iam-gateway"}
 MAX_DIGITS = 10
 
 
@@ -242,7 +245,12 @@ def _notes(verdict: str, service: str, times: Times) -> tuple[str, str]:
     if verdict != FAILED:
         return "", ""
     checks = REPORTED_CHECKS if service in REPORTED else FAILED_CHECKS
-    hint = checks.format(service=service)
+    # The namespace and the Application have the name of the tenant.
+    hint = checks.format(
+        service=service,
+        tenant=TENANTS.get(service, service),
+        rollout=ROLLOUTS.get(service, f"{service}-web"),
+    )
     if times.first is None or times.last is None:
         return "", hint
     line = (
@@ -356,7 +364,7 @@ def _asker(
         records = [record for _commit, record in named]
 
         def ask() -> set[str]:
-            check_route(root, "prod")
+            check_route(root, service, "prod")
             return running(opener, service, "prod", records, clock.wall)
 
         return ask

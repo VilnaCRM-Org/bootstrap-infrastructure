@@ -132,12 +132,17 @@ def digests(pods, repository):
     return sorted(found)
 
 
-def report(api, service, environment, now):
-    """Return the report about one service."""
-    namespace = service if environment == "prod" else f"{service}-{environment}"
+def report(api, service, environment, now, tenant=None):
+    """Return the report about one service.
+
+    ``service`` is the repository, which names the image. The namespace and the
+    Application have the name of the ``tenant``, which differs only for the gateway.
+    """
+    tenant = tenant or service
+    namespace = tenant if environment == "prod" else f"{tenant}-{environment}"
     app = api.get(
         "/apis/argoproj.io/v1alpha1/namespaces/argocd/applications/"
-        f"{service}-{environment}"
+        f"{tenant}-{environment}"
     )
     pods = api.get(f"/api/v1/namespaces/{namespace}/pods", limit=MAX_PODS)
     if dig(pods, "metadata", "continue"):
@@ -166,12 +171,12 @@ def stop(_number, _frame):
     raise TimeoutError
 
 
-def update(api, service, environment, target):
+def update(api, service, environment, target, tenant=None):
     """Write one report, or remove the old one when the state is unclear."""
     signal.signal(signal.SIGALRM, stop)
     signal.setitimer(signal.ITIMER_REAL, ROUND_SECONDS)
     try:
-        write(report(api, service, environment, time.time()), target)
+        write(report(api, service, environment, time.time(), tenant), target)
         print(f"{service}: written", file=sys.stderr, flush=True)
     except Exception as error:  # No report is right whatever went wrong.
         target.unlink(missing_ok=True)
@@ -183,8 +188,10 @@ def update(api, service, environment, target):
 
 def main(environ, rounds=None, public=PUBLIC):
     """Write the reports again and again; ``rounds`` ends the loop in a test."""
-    services = environ["REPORT_SERVICES"].split()
-    targets = {name: public / REPORT.format(service=name) for name in services}
+    # `<repository>`, or `<repository>=<tenant>` when the tenant has another name.
+    pairs = [item.partition("=") for item in environ["REPORT_SERVICES"].split()]
+    tenants = {name: tenant or name for name, _, tenant in pairs}
+    targets = {name: public / REPORT.format(service=name) for name in tenants}
     # The volume outlives a crash of this container: never serve the report before it.
     for target in targets.values():
         target.unlink(missing_ok=True)
@@ -193,7 +200,8 @@ def main(environ, rounds=None, public=PUBLIC):
     )
     while rounds is None or rounds > 0:
         for service, target in targets.items():
-            update(api, service, environ["REPORT_ENVIRONMENT"], target)
+            environment = environ["REPORT_ENVIRONMENT"]
+            update(api, service, environment, target, tenants[service])
         rounds = None if rounds is None else rounds - 1
         time.sleep(int(environ["REPORT_INTERVAL_SECONDS"]))
 

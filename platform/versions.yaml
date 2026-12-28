@@ -173,7 +173,7 @@ addons:
       path: platform/addons/argocd
       # renovate: datasource=helm registryUrl=https://argoproj.github.io/argo-helm depName=argo-cd addon=argocd
       version: 10.20.2
-      digest: sha256:6c9c27b9f5c3e796f5dbd3ca24e18ed466cf50085b09414c33e3026b3e813a68
+      digest: sha256:e27aef591f7028b396fe1271c1d147991cbd8ddf358b3bff98591b0a06c090a6
     released: 2026-11-30
     adopted: 2026-12-17
     images:
@@ -205,7 +205,7 @@ addons:
       path: platform/addons/admission-policies
       upstream: false
       version: 0.1.0
-      digest: sha256:63442b4076277a60a30f4068282b95575e50f6655661d6fab085155061919066
+      digest: sha256:531929c41fe6f0acfb0756940bc0e040474afd47d88d5af5ee9a8c1369f64ed2
     # Own chart without images; released is the date of the pinned Kubernetes
     # 1.34.13, the only upstream it depends on.
     released: 2026-10-28
@@ -307,7 +307,7 @@ addons:
       path: platform/addons/databases
       # renovate: datasource=helm registryUrl=https://cloudnative-pg.github.io/charts depName=cloudnative-pg addon=databases
       version: 0.30.0
-      digest: sha256:0cf43b2c84acd9c6a318586b89eff1148e21c50334c406088ee89713198332ab
+      digest: sha256:c42a8d6211ea005738b939463b9af30521c30aff0866b7390cf94dd6268efa01
     # CloudNativePG 1.31.0, the youngest part.
     released: 2026-12-10
     adopted: 2026-12-24
@@ -535,7 +535,7 @@ addons:
       path: platform/addons/logs
       upstream: false
       version: 0.1.0
-      digest: sha256:3cf9e892ddca652978297f0b17542307c69338f78f566f0890d4760f4a7ae1ea
+      digest: sha256:afb9e45d7781f8f8ea04ef958966ff6226996bf22b14106629a48d78e4a89109
     released: 2026-11-30
     adopted: 2026-12-27
     images:
@@ -642,7 +642,7 @@ addons:
       path: platform/addons/release-report
       upstream: false
       version: 0.1.0
-      digest: sha256:7adac9986854d4e11eb0a03e66af1cdf36e71cb9d6fb6590333202fd7fe9b198
+      digest: sha256:0cfc8ddadfd355b6a58adda055c67dded136841b819f0e658376f9002c5249d7
     released: 2026-11-15
     adopted: 2026-12-27
     images:
@@ -687,7 +687,7 @@ addons:
       path: platform/addons/api-gateway-secrets
       upstream: false
       version: 0.1.0
-      digest: sha256:73b5c80d95a50b58574dda4cba1090f319fff10ef68a7c471f0fc820b3ad74b1
+      digest: sha256:9c42799dda2b528acf74f8f1b990318c02b2505c6a5839757cc16846d40f55c3
     # Own chart without images; released is the date of the pinned Kubernetes
     # 1.34.13, the only upstream it depends on.
     released: 2026-10-28
@@ -739,7 +739,7 @@ addons:
       path: platform/addons/valkey
       upstream: false
       version: 0.1.0
-      digest: sha256:16ac05068e7b32b726cccfab037156a5390c266605297c7bbfe2bc2256fea38c
+      digest: sha256:b962db1baffcee62eb3ac2f9eb1345ff2312c358af678a6bf5ae0603918a38b1
     released: 2026-12-13
     adopted: 2026-12-27
     images:

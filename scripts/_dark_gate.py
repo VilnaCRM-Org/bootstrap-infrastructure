@@ -5,6 +5,10 @@ canary. In its place the reviewed chart must run the checks that need no visitor
 queries about the canary pods in test and prod, and in test the smoke test after the
 sync. The keys are those of the chart of user-service.
 
+The chart of the API gateway is built on the library chart and routes its canary by
+weight. So its gate is the one of the website, plus the synthetic load: before the
+public name exists, only that load reaches the canary.
+
 The availability record of the service must also be signed, because the service then
 runs in prod, with or without traffic.
 """
@@ -16,7 +20,16 @@ from datetime import datetime, timezone
 from typing import Any
 
 import yaml
-from _canary_gate import MAX_MINUTES, _at, _ends_in_time, _merged, _positive, _visible
+from _canary_gate import (
+    LIBRARY,
+    MAX_MINUTES,
+    _at,
+    _ends_in_time,
+    _merged,
+    _positive,
+    _visible,
+    analysis_gap,
+)
 
 RECORD_PATH = "deploy/flags/availability-record.yaml"
 SMOKE, HEALTH = "canary-smoke", "canary-health"
@@ -75,6 +88,27 @@ def dark_gap(files: Mapping[str, str], env: str) -> str:
         ),
     }
     return next((reason for reason, passed in gates.items() if not passed), "")
+
+
+def library_gap(files: Mapping[str, str], env: str) -> str:
+    """Return why the canary of a library chart is not measured without visitors."""
+    gap = analysis_gap(files, env)
+    if gap:
+        return gap
+    values = _merged(
+        yaml.safe_load(files["values.yaml"]),
+        yaml.safe_load(files[f"values-{env}.yaml"]),
+    )
+    if _at(values, LIBRARY, "syntheticLoad", "enabled") is not True:
+        return f"the synthetic load is off in {env}, and no visitor replaces it"
+    return ""
+
+
+# Which gate reads the chart of a service without a public page.
+GAPS: Mapping[str, Callable[[Mapping[str, str], str], str]] = {
+    "user-service": dark_gap,
+    "api-gateway-service": library_gap,
+}
 
 
 def _signed(text: str, now: int) -> bool:

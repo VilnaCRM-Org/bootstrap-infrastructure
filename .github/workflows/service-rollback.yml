@@ -17,6 +17,7 @@ on:
           - website
           - crm
           - user-service
+          - api-gateway-service
       tag:
         description: Tag to go back to, for example prod/20261222.1. Empty means the release before the current one.
         required: false
@@ -52,7 +53,7 @@ jobs:
     # Not the group of the promotion: a waiting promotion would cancel a waiting
     # rollback. GitHub refuses the slower of two writes.
     concurrency:
-      group: service-rollback${{ fromJSON('{"crm":"-crm","user-service":"-user-service","website":""}')[inputs.service] }}
+      group: service-rollback${{ fromJSON('{"api-gateway-service":"-api-gateway-service","crm":"-crm","user-service":"-user-service","website":""}')[inputs.service] }}
       cancel-in-progress: false
     permissions:
       contents: read
@@ -67,7 +68,7 @@ jobs:
           python-version: '3.11'
       # Without a repository the token would reach every one of the App.
       - name: Refuse a run without a known service
-        run: '[[ "$SERVICE" == website || "$SERVICE" == crm || "$SERVICE" == user-service ]]'
+        run: '[[ "$SERVICE" == website || "$SERVICE" == crm || "$SERVICE" == user-service || "$SERVICE" == api-gateway-service ]]'
       - name: Mint a token for this one repository
         id: app
         uses: actions/create-github-app-token@1b10c78c7865c340bc4f6099eb2f838309f1e8c3
