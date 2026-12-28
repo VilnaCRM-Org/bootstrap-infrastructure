@@ -675,7 +675,7 @@ addons:
       path: platform/addons/kafka
       upstream: false
       version: 0.1.0
-      digest: sha256:04d58cc7789bda58ccf9084c7b6eae989410c39004c384418963fa6fb144da91
+      digest: sha256:feeb3a4462f2d9160fb9726629a2ef0ff135eef8f4e9796149f53311e77a8a37
     released: 2026-10-20
     adopted: 2026-12-23
     images:
@@ -736,7 +736,7 @@ addons:
       path: platform/addons/backup-copy
       upstream: false
       version: 0.1.0
-      digest: sha256:06ee6b1694310940310d382882b45cec6acccd83335db668a9218bed28af18aa
+      digest: sha256:466a75fa110bf53d3f9bd1cea3aa1c342a87b2be21f500185460201d5ba74629
     released: 2026-12-09
     adopted: 2026-12-27
     images:
@@ -764,7 +764,7 @@ addons:
       path: platform/addons/restore-drill
       upstream: false
       version: 0.1.0
-      digest: sha256:09893240abceccf7e9656ad4314f658ca3c58d6d8e340e9cd209a2fefbf8bf39
+      digest: sha256:c7346422a7b8d5e97ed76cf9d8b6bd20f2d8f606e236e26ddddaa40c2fa5c953
     released: 2026-12-10
     adopted: 2026-12-27
     images:
