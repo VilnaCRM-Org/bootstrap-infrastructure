@@ -187,7 +187,7 @@ are two more alerts: `ShadowTokenAging` (older than 23 days, warning) and `Shado
 critical).
 
 `local-path` does not enforce the size of a volume, and the alert about it only warns: it
-stops nothing, and [nobody receives it yet](#who-sees-an-alert). What limits the store
+stops nothing, and [for prod nobody receives it yet](#who-sees-an-alert). What limits the store
 is its retention and the number of its series. The kubelet of k3s evicts pods when less than
 5 percent of the disk is free, whatever filled it, so `NodeDiskLow` fires before that.
 Where `metrics.storageClass` puts the store on another volume, only `MetricsVolumeFilling` warns before it is full.
