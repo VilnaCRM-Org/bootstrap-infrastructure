@@ -1,0 +1,286 @@
+{{- if and .Values.enabled .Values.exporter.enabled }}
+{{- $labels := include "valkey.labels" (dict "root" . "name" "valkey-exporter") }}
+{{- $userLabels := include "valkey.labels" (dict "root" . "name" "exporter-user") }}
+{{- $pods := list }}
+{{- range $store := list "valkey" "valkey-history" }}
+{{- range $i := until (int $.Values.replicas) }}
+{{- $pods = append $pods (printf "%s-%d" $store $i) }}
+{{- end }}
+{{- end }}
+{{- $image := .Values.exporter.image }}
+{{- if not (regexMatch "^sha256:[0-9a-f]{64}$" ($image.digest | default "")) }}
+{{- fail "exporter.image.digest must match ^sha256:[0-9a-f]{64}$" }}
+{{- end }}
+# How full each store is and whether its replica follows (docs/valkey.md, "Metrics"). Nothing
+# here is part of the pods of the stores, so no change of this file restarts one. The
+# exporter holds no data and may be missing: then the alert MetricsSourceMissing fires.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: valkey-exporter
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- $labels | nindent 4 }}
+automountServiceAccountToken: false
+---
+# vmagent names the pod to ask in `/scrape?target=`. Each answer is one INFO.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: valkey-exporter
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- $labels | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "valkey.selector" (dict "root" . "name" "valkey-exporter") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- $labels | nindent 8 }}
+    spec:
+      serviceAccountName: valkey-exporter
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      priorityClassName: vilna-platform
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: valkey-exporter
+          image: {{ printf "%s:%s@%s" $image.repository $image.tag $image.digest | quote }}
+          args:
+            # No server of its own: /metrics shows only the exporter.
+            - --redis.addr=
+            - --redis.user=exporter
+            - --tls-ca-cert-file=/tls/ca.crt
+            - --connection-timeout=5s
+            # Its user may run INFO and CLUSTER INFO only.
+            - --config-command=-
+            - --set-client-name=false
+            - --exclude-latency-histogram-metrics
+            - --exclude-slowlog-metrics
+            - --exclude-commandlog-metrics
+          env:
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.exporter }}
+                  key: password
+          ports:
+            - name: metrics
+              containerPort: 9121
+          # /health does not ask a store, so a lost store never restarts this pod.
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: metrics
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: metrics
+            periodSeconds: 20
+            failureThreshold: 6
+          securityContext:
+            {{- include "valkey.securityContext" . | nindent 12 }}
+          resources:
+            {{- toYaml .Values.resources.exporter | nindent 12 }}
+          volumeMounts:
+            - name: tls
+              mountPath: /tls
+              readOnly: true
+      volumes:
+        # Only the certificate of the authority, never the private key of the stores.
+        - name: tls
+          secret:
+            secretName: {{ .Values.secrets.tls }}
+            defaultMode: 0440
+            items:
+              - key: ca.crt
+                path: ca.crt
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: valkey-exporter
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- $labels | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "valkey.selector" (dict "root" . "name" "valkey-exporter") | nindent 4 }}
+  ports:
+    - name: metrics
+      port: 9121
+      targetPort: metrics
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: valkey-exporter
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- $labels | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "valkey.selector" (dict "root" . "name" "valkey-exporter") | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: observability
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: vmagent
+      ports:
+        - protocol: TCP
+          port: 9121
+  egress:
+    {{- include "valkey.dnsEgress" . | nindent 4 }}
+    {{- include "valkey.storesEgress" . | nindent 4 }}
+---
+# Adds these two clients to what networkpolicy.yaml lets in.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: valkey-metrics
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- $labels | nindent 4 }}
+spec:
+  podSelector:
+    matchExpressions:
+      - {key: app.kubernetes.io/name, operator: In, values: [valkey, valkey-history]}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - {key: app.kubernetes.io/name, operator: In, values: [valkey-exporter, exporter-user]}
+      ports:
+        - protocol: TCP
+          port: 6379
+---
+# Gives the running servers the user `exporter`. This Job holds the password `platform`.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: exporter-user
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- $userLabels | nindent 4 }}
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: exporter-user
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- $userLabels | nindent 4 }}
+data:
+  exporter-user.sh: |
+    {{- .Files.Get "files/exporter-user.sh" | nindent 4 }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: exporter-user
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- $userLabels | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "valkey.selector" (dict "root" . "name" "exporter-user") | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  egress:
+    {{- include "valkey.dnsEgress" . | nindent 4 }}
+    {{- include "valkey.storesEgress" . | nindent 4 }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: exporter-user
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- $userLabels | nindent 4 }}
+spec:
+  # Apart from tls-copy and the Jobs that start every 5 minutes.
+  schedule: "8-59/10 * * * *"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 300
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      # Four silent pods take 200 seconds.
+      activeDeadlineSeconds: 300
+      template:
+        metadata:
+          labels:
+            {{- $userLabels | nindent 12 }}
+        spec:
+          restartPolicy: Never
+          serviceAccountName: exporter-user
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          priorityClassName: vilna-batch
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 999
+            runAsGroup: 1000
+            fsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: exporter-user
+              image: {{ include "valkey.image" . | quote }}
+              command:
+                - /bin/sh
+                - /app/exporter-user.sh
+                {{- range $pods }}
+                - {{ . }}
+                {{- end }}
+              env:
+                - name: DOMAIN
+                  value: {{ .Values.namespace }}.svc.cluster.local
+              securityContext:
+                {{- include "valkey.securityContext" . | nindent 16 }}
+              resources:
+                {{- toYaml .Values.resources.exporterUser | nindent 16 }}
+              volumeMounts:
+                - name: script
+                  mountPath: /app
+                  readOnly: true
+                - name: secrets
+                  mountPath: /run/secrets/valkey
+                  readOnly: true
+          volumes:
+            - name: script
+              configMap:
+                name: exporter-user
+            - name: secrets
+              projected:
+                defaultMode: 0440
+                sources:
+                  - secret:
+                      name: {{ .Values.secrets.acl }}
+                      items: [{key: platform, path: platform/password}]
+                  - secret:
+                      name: {{ .Values.secrets.exporter }}
+                      items: [{key: password, path: exporter/password}]
+                  - secret:
+                      name: {{ .Values.secrets.tls }}
+                      items: [{key: ca.crt, path: ca/ca.crt}]
+{{- end }}

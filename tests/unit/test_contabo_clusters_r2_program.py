@@ -23,6 +23,7 @@ MAIN_BUCKETS = [
     "backups-pg",
     "log-archive",
     "backups-copy-locked",
+    "backups-pg-locked",
     "pulumi-state-backup",
     "key-escrow",
 ]
@@ -30,6 +31,7 @@ REHEARSAL_BUCKETS = ["backups-etcd-rehearsal", "backups-pg-rehearsal"]
 MAIN_LOCKS = {
     "log-archive": {"type": "Age", "max_age_seconds": 34560000},
     "backups-copy-locked": {"type": "Age", "max_age_seconds": 2592000},
+    "backups-pg-locked": {"type": "Age", "max_age_seconds": 2592000},
     "key-escrow": {"type": "Indefinite"},
 }
 

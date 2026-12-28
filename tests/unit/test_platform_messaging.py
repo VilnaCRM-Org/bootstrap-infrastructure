@@ -13,6 +13,7 @@ import re
 import shutil
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +25,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 pt = importlib.import_module("platform_tree")
 ADDONS = ROOT / "platform/addons"
 KAFKA = ADDONS / "kafka"
+VALKEY = ADDONS / "valkey"
 FIXTURES = ROOT / "tests/fixtures/platform/messaging"
 GRANTS = yaml.safe_load((KAFKA / "files/grants.yaml").read_text(encoding="utf-8"))
 KINDS = {
@@ -356,7 +358,7 @@ def test_the_add_ons_are_pinned_and_off_in_local(name: str) -> None:
     assert values["enabled"] is False
     image = values["image"]
     images = [image, values["tlsCopy"]["image"]]
-    images[1:1] = [values["exporter"]["image"]] if name == "kafka" else []
+    images[1:1] = [values["exporter"]["image"]] if "exporter" in values else []
     keys = {"name": "repository", "tag": "tag", "digest": "digest"}
     assert pin["images"] == [{k: i[v] for k, v in keys.items()} for i in images]
     chart = load(f"platform/addons/{name}/Chart.yaml")
@@ -688,3 +690,106 @@ def test_a_pod_of_the_cache_stops_when_it_would_have_to_guess(
 ) -> None:
     code, primary, seconds = start_cache(tmp_path, "valkey-0", answers)
     assert (code, primary, seconds) == (1, "", 90)
+
+
+# ------------------------------------------------------- user of the metrics of Valkey
+
+FAKE_SERVER = """#!/bin/sh
+echo "$*" >> "$FAKE/log"
+case "$*" in
+  *"-h away.example"*) echo "Could not connect" >&2; exit 1 ;;
+  *"-h late.example"*"acl list")
+    [ "$(grep -c "late.example.*acl list" "$FAKE/log")" -ge 3 ] || exit 1
+    cat "$FAKE/users" ;;
+  *"acl list") cat "$FAKE/users" ;;
+  *"-h refuses.example"*) echo "ERR no" ;;
+  *) echo OK ;;
+esac
+"""
+PASSWORD = "e" * 24
+
+
+@pytest.fixture
+def metrics_user(tmp_path: Path) -> Callable[..., tuple[int, str, list[str]]]:
+    """Run the real exporter-user.sh; return its exit code, output and changes."""
+    tools = {"valkey-cli": FAKE_SERVER, "timeout": '#!/bin/sh\nshift\nexec "$@"\n'}
+    tools["sleep"] = "#!/bin/sh\n"
+    for name, text in tools.items():
+        (tmp_path / name).write_text(text, encoding="utf-8")
+        (tmp_path / name).chmod(0o755)
+    service = "user user-service on #0 ~us:* resetchannels -@all +get\n"
+    (tmp_path / "users").write_text(service, encoding="utf-8")
+
+    def run(*pods: str, own: str = PASSWORD) -> tuple[int, str, list[str]]:
+        for name, text in {"platform": "p" * 24, "exporter": own}.items():
+            (tmp_path / name).mkdir(exist_ok=True)
+            (tmp_path / name / "password").write_text(text, encoding="utf-8")
+        env = {"PATH": f"{tmp_path}:/usr/bin:/bin", "FAKE": str(tmp_path)}
+        env |= {"SECRETS": str(tmp_path), "DOMAIN": "example"}
+        argv = ["sh", str(VALKEY / "files/exporter-user.sh"), *pods]
+        done = subprocess.run(  # nosec B603
+            argv, env=env, capture_output=True, text=True, check=False, timeout=60
+        )
+        log = tmp_path / "log"
+        lines = log.read_text(encoding="utf-8").splitlines() if log.is_file() else []
+        text = done.stdout + done.stderr
+        assert PASSWORD not in text + "".join(lines) and "p" * 24 not in "".join(lines)
+        return done.returncode, text, [x for x in lines if not x.endswith("acl list")]
+
+    return run
+
+
+def test_the_metrics_get_one_user_with_two_rights(
+    metrics_user: Callable[..., tuple[int, str, list[str]]], tmp_path: Path
+) -> None:
+    code, text, changes = metrics_user("valkey-0", "valkey-history-0")
+    # printf %s "$PASSWORD" | sha256sum
+    digest = "06d0fefb1dec95440c204430f4071dec05f9bf467031409aa3262b7c2031216c"
+    rule = f"acl setuser exporter reset on #{digest} +info +cluster|info"
+    assert (code, text) == (0, "valkey-0: changed\nvalkey-history-0: changed\n")
+    # Only this user, so no login of a service can change.
+    assert [line.partition(" acl ")[2] for line in changes] == [rule[4:]] * 2
+    # What Valkey 9.2.2 listed after that command.
+    listed = f"user exporter on #{digest} resetchannels -@all +info +cluster|info\n"
+    with (tmp_path / "users").open("a", encoding="utf-8") as users:
+        users.write(listed)
+    (tmp_path / "log").unlink()
+    assert metrics_user("valkey-0") == (0, "valkey-0: no change\n", [])
+
+
+@pytest.mark.parametrize("own", ["", "e" * 23, "e" * 129, "e" * 24 + ";", "p" * 24])
+def test_a_bad_password_of_the_metrics_changes_nothing(
+    metrics_user: Callable[..., tuple[int, str, list[str]]], tmp_path: Path, own: str
+) -> None:
+    code, text, _changes = metrics_user("valkey-0", own=own)
+    assert code == 1 and "nothing was changed" in text
+    assert not (tmp_path / "log").exists()
+
+
+def test_one_silent_pod_does_not_stop_the_others(
+    metrics_user: Callable[..., tuple[int, str, list[str]]],
+) -> None:
+    # The network rules of the new pod of the Job come late.
+    assert metrics_user("late")[:2] == (0, "late: changed\n")
+    code, text, _changes = metrics_user("away", "refuses", "valkey-1")
+    assert code == 1 and "valkey-1: changed" in text
+    assert "away does not answer" in text and "refuses refused the user" in text
+
+
+@pytest.mark.skipif(shutil.which("helm") is None, reason="helm is not installed")
+@pytest.mark.parametrize("env", ["test", "prod"])
+def test_the_metrics_change_nothing_that_runs_in_a_store(env: str) -> None:
+    def render(*more: str) -> dict[tuple[str, str], Any]:
+        argv = ["helm", "template", "valkey", str(VALKEY), *more]
+        argv += ["--values", str(VALKEY / f"values-{env}.yaml")]
+        text = subprocess.run(argv, capture_output=True, text=True, check=True).stdout
+        items = [item for item in yaml.safe_load_all(text) if item]
+        return {(item["kind"], item["metadata"]["name"]): item for item in items}
+
+    off = render()
+    on = render("--set", "exporter.enabled=true", "--set", "sealed.exporter=AgBmaXh0")
+    assert {key: on[key] for key in off} == off
+    assert ("CronJob", "exporter-user") in on and (
+        "CronJob",
+        "exporter-user",
+    ) not in off

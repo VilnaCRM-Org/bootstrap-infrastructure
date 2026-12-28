@@ -1,0 +1,94 @@
+{{- if .Values.enabled }}
+{{- range $target := .Values.targets }}
+{{- if has $target.namespace (list "valkey" "valkey-test") }}
+{{- $own := `namespace="observability",job="valkey-exporter"` }}
+{{- $stores := list }}
+{{- range $.Values.messaging }}
+{{- if and (eq .namespace $target.namespace) (has .name (list "valkey" "valkey-history")) }}
+{{- $stores = append $stores . }}
+{{- end }}
+{{- end }}
+{{- if not $stores }}
+{{- fail (printf "the target %s needs the stores valkey and valkey-history in messaging" $target.namespace) }}
+{{- end }}
+# What each store of Valkey says about its memory and its replica (docs/valkey.md, "Metrics").
+# One exporter asks the pod that `target` names. The rules about the pods are in messaging.yaml.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: valkey-exporter
+spec:
+  namespaceSelector:
+    matchNames: [{{ $target.namespace }}]
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: valkey-exporter
+  endpoints:
+    {{- range $store := $stores }}
+    {{- range $i := until (int .replicas) }}
+    - port: metrics
+      path: /scrape
+      params:
+        target: ["rediss://{{ $store.name }}-{{ $i }}.{{ $target.namespace }}.svc.cluster.local:6379"]
+      relabelings:
+        - {action: replace, targetLabel: store, replacement: {{ $store.name }}}
+        - {action: replace, targetLabel: store_pod, replacement: {{ $store.name }}-{{ $i }}}
+      metricRelabelings:
+        - action: keep
+          sourceLabels: [__name__]
+          regex: redis_up|redis_memory_used_bytes|redis_memory_max_bytes|redis_master_link_up
+    {{- end }}
+    {{- end }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: valkey
+spec:
+  groups:
+    - name: valkey
+      rules:
+        # A full store refuses every write (`noeviction`), so logins and rate limits fail.
+        - alert: ValkeyNearlyFull
+          expr: >-
+            max by (store) (redis_memory_used_bytes{ {{- $own }}} / on (store_pod)
+            group_left () max by (store_pod) (redis_memory_max_bytes{ {{- $own }}} > 0)) > 0.8
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: >-
+              {{ "{{ $labels.store }}" }} uses {{ "{{ $value | humanizePercentage }}" }} of its
+              memory. When it is full, it refuses every write.
+        {{- range $stores }}
+        {{- $labels := printf "%s,store=\"%s\"" $own .name }}
+        {{- if gt (int .replicas) 1 }}
+        # A replica counts only while its link to the primary is up. A new copy takes seconds.
+        - alert: ValkeyReplicaMissing
+          expr: >-
+            (sum(redis_master_link_up{ {{- $labels }}}) or vector(0)) < {{ sub (int .replicas) 1 }}
+            and on () max(redis_up{ {{- $labels }}}) == 1
+          for: 10m
+          labels:
+            severity: warning
+            store: {{ .name }}
+          annotations:
+            summary: >-
+              {{ .name }} has no replica that follows it for 10 minutes. The loss of one more pod
+              loses its data.
+        {{- end }}
+        # Without its user a store answers the exporter with an error, and `redis_up` is 0.
+        # A restarted pod gets the user back within 10 minutes.
+        - alert: MetricsSourceMissing
+          expr: (sum(redis_up{ {{- $labels }}}) or vector(0)) < {{ int .replicas }}
+          for: 20m
+          labels:
+            job: valkey-exporter
+            store: {{ .name }}
+            severity: warning
+          annotations:
+            summary: Not every pod of {{ .name }} is measured, so nobody is told that it is full.
+        {{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
