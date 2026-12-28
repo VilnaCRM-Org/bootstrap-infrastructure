@@ -112,7 +112,10 @@ tests:
       - exists: {path: 'data["edge.yaml"]'}
       - exists: {path: 'data["platform.yaml"]'}
       - matchRegex: {path: 'data["service-website.yaml"]', pattern: 'exported_namespace="website-test",name="website"'}
-      - notMatchRegex: {path: 'data["service-website.yaml"]', pattern: SERVICE|NAMESPACE}
+      - notMatchRegex: {path: 'data["service-website.yaml"]', pattern: SERVICE|NAMESPACE|APPLICATION}
+      - matchRegex: {path: 'data["service-website.yaml"]', pattern: 'argocd_app_sync_total\{[^}]+name=~"website-\(test'}
+      # The Application of the gateway has the name of its tenant, not of its Rollout.
+      - matchRegex: {path: 'data["service-iam-gateway.yaml"]', pattern: 'argocd_app_sync_total\{[^}]+name=~"api-gateway-\(test'}
   - it: a service without a route has a dashboard of its pods in test and in prod
     values: [../values.yaml, ../values-test.yaml]
     template: templates/dashboards.yaml

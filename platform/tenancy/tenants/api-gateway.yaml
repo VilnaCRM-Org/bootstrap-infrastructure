@@ -4,17 +4,20 @@ tenant:
   ingress:
     from: edge
     ports: [8080]
-  # The metrics of `iam-gateway`. Those of `iam-control` are on 8081, next to its API; that
-  # port follows with the metrics (docs/backend-launch.md, "Switch on the metrics").
-  scrapePorts: [9092]
+  # The metrics of `iam-gateway` and, on 8081 next to its API, those of `iam-control`.
+  scrapePorts: [9092, 8081]
   # `logs` is for the control service, which reads the access log. In prod the policy of the
   # store must not admit it (docs/backend-launch.md, "The log store").
   egress: [databases, kafka, valkey, logs]
   # True only when Kafka runs: docs/kafka.md, "Turn it on".
-  kafka: false
+  kafka: true
   gateway: true
   size: small
-  # Both off until the launch of the service (docs/backend-launch.md).
+  # The synthetic load enters over the host `api` of the edge, which only test has.
+  syntheticLoad:
+    test: true
+    prod: false
+  # Prod stays off until the launch there (docs/backend-launch.md).
   deploy:
-    test: false
+    test: true
     prod: false

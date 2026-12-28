@@ -2,7 +2,7 @@
 """Checks of the edge add-on ``platform/addons/edge`` (S3.1, S4.10).
 
 ``check`` renders the add-on with ``enabled: true`` for test and prod, whatever the
-committed values say, and reports rules ED001 to ED011. It renders each
+committed values say, and reports rules ED001 to ED012. It renders each
 environment three times: plain, with the entry point of the synthetic load and with the
 HTTPS listeners of S3.2, which are off everywhere so far. ``e2e`` is a
 phase of ``platform_tree.py e2e``. It enables the add-ons as docs/edge.md does: a
@@ -39,7 +39,7 @@ WEB_PORT = 8000
 LOAD_PORT = 8001
 TLS_PORT = 8443
 TLS_VALUES = f"{CHART}/tests/values/origin-tls.yaml"
-# The host of the gateway in test: prepared, and in no values file of a cluster.
+# The host of the gateway in prod: prepared, not in the values of prod. Test has it.
 API_VALUES = f"{CHART}/tests/values/api-host.yaml"
 SHADOW_VALUES = f"{CHART}/tests/values/shadow.yaml"
 GUARD = "shadow-guard"
@@ -51,6 +51,11 @@ LOAD = "load"
 LOAD_SERVICE = f"{TRAEFIK}-{LOAD}"
 LOAD_GATEWAY = f"{ADDON}-{LOAD}"
 LOAD_PODS = {"vilna.io/egress-synthetic-load": "true"}
+# The pod of the e2e that stands for them.
+LOAD_CLIENT = {"app": "e2e-load"}
+# The gateway believes this header (S16.5), so only the tunnel may bring it.
+ADDRESS_HEADER = "CF-Connecting-IP"
+DROP_ADDRESS = "drop-client-address"
 METRICS_PORT = 9100
 METRICS_PORT_NAME = "metrics"
 CHECKED_ENVIRONMENTS = ("test", "prod")
@@ -255,6 +260,38 @@ def _load_problems(docs: Docs, load: bool) -> Iterator[str]:
         yield f"Service {LOAD_SERVICE} must be ClusterIP with only port {LOAD_PORT}"
     elif not _selects(_dig(service, "selector"), _pod_labels(docs)):
         yield f"the selector of Service {LOAD_SERVICE} does not match the Traefik pods"
+
+
+def _drops_address(docs: Docs, name: str) -> bool:
+    """Whether every request of this entry point loses the client address."""
+    option = f"--entryPoints.{name}.http.middlewares="
+    used = [item for item in _arguments(docs) if item.startswith(option)]
+    chains = [item.removeprefix(option).split(",") for item in used]
+    return [f"{DROP_ADDRESS}@file" in chain for chain in chains] == [True]
+
+
+def _address_problems(docs: Docs) -> Iterator[str]:
+    """ED012: with the host of the gateway, only the tunnel may name the client.
+
+    The network policy admits only the connector to the entry point of the tunnel
+    (ED004). Every other entry point for requests must drop the header.
+    """
+    if "edge/api" not in _listeners(docs):
+        return
+    data = _dig(_find(docs, "ConfigMap", f"{TRAEFIK}-file-provider"), "data")
+    files = data.values() if isinstance(data, dict) else ()
+    path = ("http", "middlewares", DROP_ADDRESS)
+    drops = [_dig(yaml.safe_load(text), *path) for text in files]
+    if drops != [{"headers": {"customRequestHeaders": {ADDRESS_HEADER: ""}}}]:
+        yield f"the middleware {DROP_ADDRESS} must drop exactly {ADDRESS_HEADER}"
+    names = {name for _port, name in _entry_points(docs)}
+    for name in sorted(names & {"web", "websecure", LOAD}):
+        if _drops_address(docs, name) is not (name == LOAD):
+            word = "drop" if name == LOAD else "keep"
+            yield f"the entry point {name} must {word} {ADDRESS_HEADER}"
+        alias = DROP_ALIASES.replace(".web.", f".{name}.")
+        if alias not in _arguments(docs):
+            yield f"the entry point {name} must drop header aliases with {alias}"
 
 
 def _budget_ok(budget: Any, replicas: int) -> bool:
@@ -642,6 +679,7 @@ def findings(
         ("ED010", _gateway_problems(docs)),
         ("ED010", _load_problems(docs, load)),
         ("ED011", _guard_problems(docs)),
+        ("ED012", _address_problems(docs)),
     ]
     if env == "prod":
         # Prod holds every kind; test has no PodDisruptionBudget.
@@ -746,7 +784,7 @@ def run_check(root: Path, helm: str, runner: pt.Runner) -> list[pt.Finding]:
         found += findings(env, docs, pin, project, tls=True)
         docs = render(helm, root, env, ADDON, runner, _report_values(root, env))
         found += findings(env, docs, pin, project, load=True)
-        if env == "test":
+        if env == "prod":
             api = pt._merge(_plain_values(True), pt._load_yaml_file(root / API_VALUES))
             docs = render(helm, root, env, ADDON, runner, api)
             found += findings(env, docs, pin, project, load=True)
@@ -949,6 +987,12 @@ def _exec(
 
 def _request(session: Session, host: str, path: str = "/") -> str:
     """Send one request with forged address headers from the connector pod."""
+    script = _script(host, path, f"{EDGE_HOST} 80")
+    return _exec(session, "connector", script)
+
+
+def _script(host: str, path: str, target: str) -> str:
+    """The shell line that sends one request with every address header."""
     lines = [
         f"GET {path} HTTP/1.1",
         f"Host: {host}",
@@ -958,8 +1002,7 @@ def _request(session: Session, host: str, path: str = "/") -> str:
     lines += [f"Forwarded: for={FORGED_ADDRESS}", "Connection: close", "", ""]
     text = "\\r\\n".join(lines)
     # The sleep keeps the client side open: Traefik drops a half-closed request.
-    script = f"(printf '{text}'; sleep 2) | nc -w 5 {EDGE_HOST} 80 || true"
-    return _exec(session, "connector", script)
+    return f"(printf '{text}'; sleep 2) | nc -w 5 {target} || true"
 
 
 def _answer(session: Session, host: str, path: str = "/") -> str:
@@ -1277,6 +1320,78 @@ def _check_header_names(session: Session, host: str) -> None:
         _note(f"header {name!r} is {'dropped' if ' 200 ' in first else 'refused'}")
 
 
+def _load_policy() -> dict[str, Any]:
+    """Let one pod beside the connector reach the entry point of the load.
+
+    In the namespace of a service only a Job with the fixed k6 script may have the label
+    of the load, and k6 is not what sends the forged headers.
+    """
+    space = {"matchLabels": {"kubernetes.io/metadata.name": CONNECTOR_NAMESPACE}}
+    source = {"namespaceSelector": space, "podSelector": {"matchLabels": LOAD_CLIENT}}
+    ports = [{"protocol": "TCP", "port": LOAD_PORT}]
+    return {
+        "apiVersion": "networking.k8s.io/v1",
+        "kind": "NetworkPolicy",
+        "metadata": {"name": "e2e-load", "namespace": ADDON},
+        "spec": {
+            "podSelector": {"matchLabels": {"app.kubernetes.io/name": TRAEFIK}},
+            "policyTypes": ["Ingress"],
+            "ingress": [{"from": [source], "ports": ports}],
+        },
+    }
+
+
+def _install_load(session: Session, host: str) -> None:
+    """Turn on the host of the gateway and the load, with the values of test.
+
+    The website stands for the gateway behind the load, because its tenant has the way
+    there and the header echo runs in its namespace.
+    """
+    chart = session.repo / CHART
+    values = pt._load_yaml_file(chart / "values-test.yaml")
+    local = pt._load_yaml_file(chart / "values-local.yaml")
+    listener, wanted = values["gateway"]["listeners"]["api"], values[TRAEFIK]
+    watched = local[TRAEFIK]["providers"]["kubernetesGateway"]["namespaces"]
+    spaces = {"namespaces": sorted([*watched, *listener["namespaces"]])}
+    files = wanted["providers"]["file"]
+    more = {
+        "gateway": {"listeners": {"api": listener}},
+        TRAEFIK: {
+            "ports": wanted["ports"],
+            "service": wanted["service"],
+            "providers": {"kubernetesGateway": spaces, "file": files},
+        },
+    }
+    _merge_local(session, ADDON, more)
+    _sync(session, "turn on the host api and the synthetic load", [ADDON])
+    text = (session.repo / ECHO_MANIFEST).read_text(encoding="utf-8")
+    route = next(d for d in yaml.safe_load_all(text) if d["kind"] == "HTTPRoute")
+    route["metadata"]["name"] = f"{route['metadata']['name']}-{LOAD}"
+    route["spec"]["parentRefs"] = [{"name": LOAD_GATEWAY, "namespace": ADDON}]
+    route["spec"]["hostnames"] = [host]
+    pod = _pod(session, CONNECTOR_NAMESPACE, LOAD, LOAD_CLIENT)
+    _apply(session, [route, _load_policy(), pod])
+    target = ("--namespace", CONNECTOR_NAMESPACE, f"pod/{LOAD}")
+    end = session.deadline()
+    session.kube.retry("wait", "--for=condition=Ready", *target, deadline=end)
+
+
+def _check_load_address(session: Session, host: str) -> None:
+    """A pod of the cluster cannot name a client address; the tunnel still can."""
+    target = f"{LOAD_SERVICE}.{ADDON}.svc.cluster.local {LOAD_PORT}"
+    script, end = _script(host, ECHO_PATH, target), session.deadline()
+    answer = _exec(session, LOAD, script)
+    while " 200 " not in answer.partition("\n")[0]:
+        if session.kube.monotonic() >= end:
+            raise pt.E2EError(f"no 200 for the load of {host}: {answer!r}")
+        session.kube.sleep(POLL_SECONDS)
+        answer = _exec(session, LOAD, script)
+    if CLIENT_ADDRESS in answer or FORGED_ADDRESS in answer:
+        raise pt.E2EError(f"the load names a client address: {answer!r}")
+    _note(f"{ADDRESS_HEADER} of a pod in the cluster is dropped")
+    _check_headers(session, host)
+
+
 def _open_edge_namespace(session: Session) -> None:
     """Let the policy decide alone in ``edge``.
 
@@ -1340,6 +1455,8 @@ def run_e2e(session: Session) -> None:
         _install_tls(session, hosts)
         _check_tls(session, www)
         _check_header_names(session, www)
+        _install_load(session, www)
+        _check_load_address(session, www)
         _open_edge_namespace(session)
         _check_policy(session)
     except (pt.E2EError, pt.ToolError):

@@ -38,6 +38,8 @@ resources:
   - platform-tenancy.yaml
   - api-gateway.yaml
   - api-gateway-test.yaml
+  - api-gateway-kafka.yaml
+  - api-gateway-test-kafka.yaml
   - core-service.yaml
   - core-service-test.yaml
   - crm.yaml

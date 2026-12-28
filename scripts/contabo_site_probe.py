@@ -4,6 +4,8 @@ The host list comes from the committed ``Pulumi.<stack>.yaml`` files through the
 pre-apply guard, so a new host is probed without a change here:
 
 * a served public host with a page (apex, www, app) must answer 200;
+* the public host ``api`` must answer 200 on ``/version.json``, which needs no login; in
+  test it is behind Cloudflare Access and counts as such a host (S16.5, S16.11);
 * the uptime page, which runs in test under a host of the prod zone, must answer 200 as
   long as the test stack has its route;
 * a host behind Cloudflare Access must redirect a visitor without a login to the
@@ -40,8 +42,12 @@ LOGIN_DOMAIN = ".cloudflareaccess.com"
 TIMEOUT = 15
 ATTEMPTS = 3
 PAUSE = 20
-# The other public hosts (api, shadow-api, flags) have no page to ask for.
-PAGE_KEYS = frozenset({"apex", "www", "app"})
+# Public host -> the path that answers anybody with 200. The others (shadow-api, flags)
+# have none.
+PAGE_PATHS = {"apex": "/", "www": "/", "app": "/", "api": "/version.json"}
+API_KEY = "api"
+API_APPLICATION = f"zt-app-{API_KEY}"
+PUBLIC_RECORD = "zt-dns-public-"
 
 
 # Radar serves its read-only tools for agents here (docs/kube-access.md).
@@ -76,10 +82,20 @@ def _uptime_targets(rules: Sequence[Mapping[str, object]]) -> list[Target]:
     return [Target(host, False)] if host in hosts else []
 
 
+def _open_pages(config: guard.StackConfig) -> set[str]:
+    """Return the public hosts that answer without a login."""
+    keys = set(PAGE_PATHS) if config.public_serve else set()
+    return keys - ({API_KEY} if config.api_access_team else set())
+
+
 def targets(config: guard.StackConfig, teams: Mapping[str, str]) -> list[Target]:
     """Return the hosts that this stack publishes."""
     found = []
     for (type_token, name), item in guard.zero_trust_expected(config).items():
+        key = name.removeprefix(PUBLIC_RECORD)
+        if name == API_APPLICATION and API_KEY not in config.public_hosts:
+            # The login exists one apply before the name.
+            continue
         if type_token == guard.ZT_ACCESS_APPLICATION_TYPE:
             team = teams.get(str(config.account_id))
             agents = "oauthConfiguration" in item.inputs
@@ -87,9 +103,8 @@ def targets(config: guard.StackConfig, teams: Mapping[str, str]) -> list[Target]
                 found.append(Target(item.inputs["domain"], True, team, agents, path))
         elif type_token == guard.ZT_TUNNEL_CONFIG_TYPE:
             found.extend(_uptime_targets(item.inputs["config"]["ingresses"]))
-        elif name.startswith("zt-dns-public-") and config.public_serve:
-            if name.removeprefix("zt-dns-public-") in PAGE_KEYS:
-                found.append(Target(item.inputs["name"], False))
+        elif key != name and key in _open_pages(config):
+            found.append(Target(item.inputs["name"], False, path=PAGE_PATHS[key]))
     return sorted(found, key=lambda target: (target.host, target.path))
 
 

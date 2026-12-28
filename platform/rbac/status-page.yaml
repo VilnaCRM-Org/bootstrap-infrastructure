@@ -102,5 +102,26 @@ test:
     metadata: {name: status-page-reader, namespace: user-service-test}
     roleRef: *role
     subjects: *reader
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata: {name: status-page-reader, namespace: api-gateway-test}
+    rules:
+      - apiGroups: ['']
+        resources: [pods, events]
+        verbs: [list]
+      - apiGroups: [apps]
+        resources: [deployments]
+        verbs: [list]
+      - apiGroups: [gateway.networking.k8s.io]
+        resources: [gateways, httproutes]
+        verbs: [list]
+      - apiGroups: [argoproj.io]
+        resources: [rollouts]
+        verbs: [list]
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata: {name: status-page-reader, namespace: api-gateway-test}
+    roleRef: *role
+    subjects: *reader
 local: []
 prod: []

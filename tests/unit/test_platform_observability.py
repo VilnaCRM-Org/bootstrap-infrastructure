@@ -152,7 +152,7 @@ def test_no_rules_or_a_failed_render_fails(
 
 
 # Ports that also serve an API, so a tenant opens them only together with its metrics.
-OPENED_LATER = {"notification-service-test": {8080}, "api-gateway-test": {8081}}
+OPENED_LATER = {"notification-service-test": {8080}}
 
 
 def test_the_prepared_backend_values_keep_what_runs_and_match_the_tenants() -> None:
@@ -167,7 +167,8 @@ def test_the_prepared_backend_values_keep_what_runs_and_match_the_tenants() -> N
     assert all(item in clients for item in now["metrics"]["clients"])
     assert later[OPERATOR]["watchNamespaces"] == ["observability", *later["watch"]]
     ports = {item["namespace"]: set(item["ports"]) for item in later["targets"]}
-    for namespace in later["watch"]:
+    # The log store is an add-on with monitors of its own, not a tenant.
+    for namespace in set(later["watch"]) - {"logs"}:
         service = namespace.removesuffix("-test")
         file = ROOT / f"platform/tenancy/tenants/{service}.yaml"
         opened = set(load(file)["tenant"]["scrapePorts"])
@@ -273,7 +274,9 @@ def test_a_deployed_service_needs_a_dashboard(tmp_path: Path) -> None:
 @pytest.mark.parametrize(("query", "code"), [("a{} > 0", 0), ("b{} > 0", 1)])
 def test_lint_renders_every_environment(capsys: Any, query: str, code: int) -> None:
     seen = []
-    drawn = [named_board(item["name"]) for item in po._tenants(ROOT)]
+    names = [po._board(item) for item in po._tenants(ROOT)]
+    assert "service-iam-gateway" in names and "service-api-gateway" not in names
+    drawn = [named_board(name.removeprefix("service-")) for name in names]
 
     def runner(argv: list[str], **_kwargs: Any) -> Any:
         seen.append(next(Path(arg).name for arg in argv if "values-" in arg))

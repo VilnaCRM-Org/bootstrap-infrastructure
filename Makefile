@@ -203,7 +203,7 @@ test-flag-events: ## Run the pipeline and the alerts of the prepared chart flag-
 	docker run --rm --network none -v "$(CURDIR)/$(FLAG_EVENTS):/chart:ro" $(VMALERT_TOOL_IMAGE) \
 		unittest --files=/chart/tests/alerts.yaml
 
-test-platform-tenancy: ## Render and check the tenancy chart and catalog (TN001-TN017) with the pinned helm, on the repository and the fixture catalog, and the Argo CD render priority (PT013) and the Prometheus operator CRDs (PT016); unit-test every add-on chart that has a tests directory with helm-unittest, and the observability and flags rules with vmalert-tool; test the proxy of the uptime page in its image; check that every metric of the alerts and dashboards is collected and that the requests fit the memory budget; check the enabled edge render (ED001-ED011).
+test-platform-tenancy: ## Render and check the tenancy chart and catalog (TN001-TN017) with the pinned helm, on the repository and the fixture catalog, and the Argo CD render priority (PT013) and the Prometheus operator CRDs (PT016); unit-test every add-on chart that has a tests directory with helm-unittest, and the observability and flags rules with vmalert-tool; test the proxy of the uptime page in its image; check that every metric of the alerts and dashboards is collected and that the requests fit the memory budget; check the enabled edge render (ED001-ED012).
 	$(MAKE) test-platform-logs
 	$(MAKE) test-platform-logs-start
 	$(MAKE) test-flag-events

@@ -317,7 +317,7 @@ ENFORCED = [
 def add_tenancy(root: Path, *extra: str) -> Path:
     """Add the real chart and catalog plus fixture tenants and generated projects.
 
-    The tree has no admission policies, so its website is not deployed (TN016).
+    The tree has no admission policies, so no service is deployed (TN016).
     """
     shutil.copytree(ROOT / "platform/tenancy", root / "platform/tenancy")
     website = load(root, f"{TENANTS}/website.yaml")
@@ -333,6 +333,7 @@ def add_tenancy(root: Path, *extra: str) -> Path:
         tenant = yaml.safe_load(source.read_text(encoding="utf-8"))
         # The synthetic tree shows how Kafka looks, whatever the real tenant has.
         tenant["tenant"]["kafka"] = True
+        tenant["tenant"]["deploy"] = {"test": False, "prod": False}
         write(root, f"{TENANTS}/{name}.yaml", tenant)
     code = tpt.main(["projects", "--write", "--root", str(root)])
     assert code == 0

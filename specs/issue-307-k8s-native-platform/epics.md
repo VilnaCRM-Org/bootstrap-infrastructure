@@ -3953,7 +3953,7 @@ As a platform maintainer, I want Strimzi, Valkey, Loki and Alloy YAML moved out 
 
 **Repository:** `api-gateway-service` · **Phase:** P2 · **Size:** 6 days · **Human-only:** no
 
-As a service developer, I want the edge to always overwrite the client-address header from `CF-Connecting-IP` and the gateway to trust the forwarded client address because only the edge can reach it (the path is cloudflared, edge `HTTPRoute`, gateway; NetworkPolicies admit the edge only from the `cloudflared` namespace and the gateway only from the `edge` namespace; `GATEWAY_PROXY_TRUSTED_CIDRS` stays and holds the cluster pod CIDR as a coarse second check, the NetworkPolicy being the boundary), and with the existing PROXY protocol v2 acceptance verified and kept as a client switch for on-prem installs, so that the gateway sees real client addresses behind the Cloudflare Tunnel.
+As a service developer, I want the edge to pass on only the `CF-Connecting-IP` of the tunnel and the gateway to trust the forwarded client address because only the edge can reach it (the path is cloudflared, edge `HTTPRoute`, gateway; NetworkPolicies admit the edge only from the `cloudflared` namespace and the gateway only from the `edge` namespace; `GATEWAY_PROXY_TRUSTED_CIDRS` stays and holds the cluster pod CIDR as a coarse second check, the NetworkPolicy being the boundary), and with the existing PROXY protocol v2 acceptance verified and kept as a client switch for on-prem installs, so that the gateway sees real client addresses behind the Cloudflare Tunnel.
 
 **Acceptance criteria:**
 

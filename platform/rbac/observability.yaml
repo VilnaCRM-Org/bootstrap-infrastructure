@@ -298,6 +298,42 @@ test: &test
     metadata: {name: kube-state-metrics, namespace: user-service-test}
     roleRef: *pods-ref
     subjects: *kube-state-metrics
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata: {name: observability-scrape, namespace: argo-rollouts-api-gateway}
+    rules: *targets
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata: {name: observability-scrape, namespace: argo-rollouts-api-gateway}
+    roleRef: *targets-ref
+    subjects: *vmagent
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata: {name: observability-operator, namespace: api-gateway-test}
+    rules: *operator-rules
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata: {name: observability-operator, namespace: api-gateway-test}
+    roleRef: *operator-ref
+    subjects: *operator
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata: {name: observability-scrape, namespace: api-gateway-test}
+    rules: *targets
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata: {name: observability-scrape, namespace: api-gateway-test}
+    roleRef: *targets-ref
+    subjects: *vmagent
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata: {name: kube-state-metrics, namespace: api-gateway-test}
+    rules: *workloads
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata: {name: kube-state-metrics, namespace: api-gateway-test}
+    roleRef: *pods-ref
+    subjects: *kube-state-metrics
   - &scrape-databases-role
     apiVersion: rbac.authorization.k8s.io/v1
     kind: Role
@@ -327,6 +363,24 @@ test: &test
     metadata: {name: kube-state-metrics, namespace: valkey-test}
     roleRef: *pods-ref
     subjects: *kube-state-metrics
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata: {name: observability-operator, namespace: logs}
+    rules: *operator-rules
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata: {name: observability-operator, namespace: logs}
+    roleRef: *operator-ref
+    subjects: *operator
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata: {name: observability-scrape, namespace: logs}
+    rules: *targets
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata: {name: observability-scrape, namespace: logs}
+    roleRef: *targets-ref
+    subjects: *vmagent
 # As in test, without the targets edge and cloudflared and without the crm.
 local:
   - *victoria-metrics-operator-role

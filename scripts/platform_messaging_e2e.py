@@ -1098,6 +1098,47 @@ def store_metrics(run: Run, pod: str) -> str:
     return run.shell(OBSERVABILITY, SCRAPER, script)[1]
 
 
+def run_cronjob(run: Run, name: str, number: int) -> str:
+    """Start a CronJob of Valkey at once and return the log of its Job."""
+    job = f"{name}-{number}"
+    run.kube.run("create", "job", "-n", VALKEY, job, f"--from=cronjob/{name}")
+    done = ("--for=condition=Complete", "--timeout=430s")
+    run.kube.run("wait", "-n", VALKEY, f"job/{job}", *done)
+    return run.kube.run("logs", "-n", VALKEY, f"job/{job}")
+
+
+def valkey_login_drill(run: Run) -> None:
+    """A Job gives the running cache and its Sentinels the login of the gateway."""
+    sentinels = [f"valkey-sentinel-{i}" for i in (0, 1, 2)]
+    ports = {"valkey-0": 6379, "valkey-1": 6379, **dict.fromkeys(sentinels, 26379)}
+    fields = "jsonpath={.items[*].metadata.uid}"
+    uids = ("get", "pods", "-n", VALKEY, *ports, "-o", fields)
+    before = run.kube.run(*uids)
+    # Sealed Secrets would write this mark together with a new login.
+    items = pt._objects(pt._yaml().safe_load_all(render_addon(run, VALKEY, "prod")))
+    marks = [pt._dig(item, "spec", "template", "data") for item in items]
+    mark = next(item["_sealed"] for item in marks if item and "_sealed" in item)
+    patch = json.dumps({"stringData": {"_sealed": mark}})
+    run.kube.run("patch", "secret", "-n", VALKEY, "valkey-acl", "-p", patch)
+    service = "api-gateway-service"
+    for pod, port in ports.items():
+        script = (
+            'REDISCLI_AUTH="$(cat /run/valkey/password)" valkey-cli --tls --cacert '
+            f"/etc/valkey/tls/ca.crt -p {port} --user platform acl deluser {service}"
+        )
+        run.kube.run("exec", "-n", VALKEY, pod, "--", "sh", "-c", script)
+        text = ask(run, service, pod, "ping", port)
+        expect("WRONGPASS" in text, f"{pod}: the login is still there: {text}")
+    first, second = (run_cronjob(run, "gateway-login", number) for number in (1, 2))
+    expect(first.count(": changed") == len(ports), f"the first run: {first}")
+    expect(second.count(": no change") == len(ports), f"the second run: {second}")
+    for pod, port in ports.items():
+        text = ask(run, service, pod, "ping", port)
+        expect(text == "PONG", f"{pod}: the login does not work: {text}")
+    expect(run.kube.run(*uids) == before, "a pod of a store was replaced")
+    run.record("valkey login", pods=len(ports), restarted=0)
+
+
 def valkey_metrics_drill(run: Run) -> None:
     """The Job gives running stores the user of the metrics; nothing restarts."""
     pods = [f"{name}-{i}" for name in ("valkey", "valkey-history") for i in (0, 1)]
@@ -1112,17 +1153,7 @@ def valkey_metrics_drill(run: Run) -> None:
     )
     before = run.kube.run(*argv)
     for number in (1, 2):
-        job = f"exporter-user-{number}"
-        run.kube.run("create", "job", "-n", VALKEY, job, "--from=cronjob/exporter-user")
-        run.kube.run(
-            "wait",
-            "-n",
-            VALKEY,
-            f"job/{job}",
-            "--for=condition=Complete",
-            "--timeout=300s",
-        )
-        text = run.kube.run("logs", "-n", VALKEY, f"job/{job}")
+        text = run_cronjob(run, "exporter-user", number)
     expect(text.count(": no change") == len(pods), f"the second run changed: {text}")
     for pod in pods:
         text = store_metrics(run, pod)
@@ -1354,6 +1385,7 @@ DRILLS: tuple[tuple[str, Callable[[Run, Path], None]], ...] = (
     ("isolation", lambda run, _chart: isolation_drill(run)),
     ("valkey-isolation", lambda run, _chart: valkey_isolation_drill(run)),
     ("valkey-metrics", lambda run, _chart: valkey_metrics_drill(run)),
+    ("valkey-login", lambda run, _chart: valkey_login_drill(run)),
     ("broker", lambda run, _chart: broker_drill(run)),
     ("quorum", lambda run, _chart: quorum_drill(run)),
     ("volume", lambda run, _chart: volume_drill(run)),
@@ -1367,7 +1399,8 @@ DRILLS: tuple[tuple[str, Callable[[Run, Path], None]], ...] = (
 
 NO_JOBS = "!batch.kubernetes.io/job-name"
 WITHOUT_TOPICS = {
-    *("policy", "valkey-isolation", "valkey-metrics", "failover", "promotion", "memory")
+    *("policy", "valkey-isolation", "valkey-metrics", "valkey-login"),
+    *("failover", "promotion", "memory"),
 }
 
 

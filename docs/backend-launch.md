@@ -17,13 +17,13 @@ them still needs and from whom, and the order in which they are switched on in t
 | user-service | Tenant, controller, Sealed Secrets, mail catcher, Schemathesis, metrics of its pods, release check | Databases, Kafka, Valkey, flags; merge of its pull request, its sealed values; first reviewed commit |
 | notification-service | Tenant, controller, Sealed Secrets, metrics of its pods, release check | Kafka with the right to read `notifications` and the topic of core-service, another place for its unread count, Valkey history; merge of its pull request, its sealed values; first reviewed commit |
 | core-service | Tenant with port 9090, controller, Sealed Secrets, metrics of its pods, release check | Databases with two logins, Valkey; public key of user-service, sealed values; first reviewed commit |
-| api-gateway | Tenant, controller, host `api`, load, recording rules, rights at the Kubernetes API, Jobs and monitoring in its project, a place for its secrets, two database logins, log store. [What is on](#the-gateway-in-test) | Its sealed values, its first image and the first reviewed commit |
+| api-gateway | Tenant with `deploy.test` on, controller, host `api`, load, recording rules, rights at the Kubernetes API, Jobs and monitoring in its project, a place for its secrets, two database logins, log store. [What is on](#the-gateway-in-test) | Its first published image and its first administrator |
 
 ## What the merge does
 
 | Part | State after the merge |
 | --- | --- |
-| Four tenants | Argo CD creates eight namespaces, `<service>` and `<service>-test`, on **both** clusters, as for every tenant: quota, limits and network policies. No pod runs there. `deploy.test` and `deploy.prod` are `false`, except `deploy.test` of user-service, which is on since step 9, and `deploy.prod` of user-service, which is on since the [launch there](#user-service-to-prod) |
+| Four tenants | Argo CD creates eight namespaces, `<service>` and `<service>-test`, on **both** clusters, as for every tenant: quota, limits and network policies. No pod runs there. `deploy.test` and `deploy.prod` are `false`, except both of user-service (since step 9 and the [launch in prod](#user-service-to-prod)) and `deploy.test` of api-gateway (since [step 4 there](#the-gateway-in-test)) |
 | Projects | Eight new Argo CD projects for the services and seven for the add-ons |
 | Traefik | May read the two gateway namespaces, their Secrets included, as in every namespace with routes. None may be there |
 | Admission policies | Bindings of the new controllers and of the gateway, each only in its own namespaces; the binding of Traefik only in the namespaces with routes; no Secret in `api-gateway` and `api-gateway-test`; in test one more image for every service namespace, Schemathesis by digest; a new policy against [renamed metrics](observability.md#metrics-of-the-pods) |
@@ -31,7 +31,7 @@ them still needs and from whom, and the order in which they are switched on in t
 | Sealed Secrets | The namespaces of three services are listed. The add-on is on in test and prod |
 | Observability, edge | They render the same objects as before |
 | Library chart `vilna-service` | Version 0.12.0 with the egress classes `mail` and `logs` is published and signed, 0.13.0 too. 0.14.0 follows with the merge that adds it. No service uses one of them before its own pull request |
-| `release-pr.yml` | A manual run may name the four repositories. It refuses each one until its reviewed baseline is set. user-service has one, and a schedule. The check also knows the version lines of `Cargo.toml` and `Cargo.lock`, for every service |
+| `release-pr.yml` | A manual run may name the four repositories. It refuses each one until its reviewed baseline is set. user-service and api-gateway-service have one; only user-service has a schedule. The check also knows the version lines of `Cargo.toml` and `Cargo.lock`, for every service |
 
 **The gateway has two names.** Its tenant, namespace and Application are `api-gateway`, because the plan, the chart
 `vilna-service` and the network rules use this name. Its repository, chart and image are `api-gateway-service`.
@@ -43,7 +43,7 @@ with the public keys of the tokens. Its namespace has a route, and Traefik v3.8.
 routes. The owner accepted that only while no Secret is there ([ADR-52](edge.md#access-of-traefik)). Taking this right from
 Traefik does not work: without it, it loads no route at all.
 
-**The owner chose option 1 on 2026-12-26.** Its platform side is on in test, without a sealed value yet, and off in prod. Options 2 and 3 are not built.
+**The owner chose option 1 on 2026-12-26.** Its platform side is on in test, with the sealed values, and off in prod. Options 2 and 3 are not built.
 
 | Option | How | Risk and cost |
 | --- | --- | --- |
@@ -80,17 +80,26 @@ Switch it on in this order:
    `platform/addons/sealed-secrets/values-test.yaml`, in `ADDON_EXTRA_NAMESPACES["sealed-secrets"]` of
    `scripts/platform_tree.py`, in the destinations of `platform/projects/addon-sealed-secrets.yaml` and in
    `platform/rbac/sealed-secrets.yaml`. Without the namespace the controller does not
-   start. A value that was sealed before is opened as soon as the controller has the rights.
+   start. A value that was sealed before is opened as soon as the controller has the rights. Done in test.
 3. The owner seals each value and puts it into `secrets.<name>.encrypted` of
    `platform/addons/api-gateway-secrets/values-test.yaml`. `sealing-test.crt` is the public certificate of the controller
-   ([how to get it](platform-tree.md#switch-on-order)). The command reads the value from the standard input. End with Ctrl-D
-   twice and without Enter, or a line break becomes part of the password:
+   ([how to get it](platform-tree.md#switch-on-order)). Take the script of api-gateway-service, in an up-to-date checkout of
+   its `main`. It makes every password itself, checks the certificate and prints only sealed values:
 
    ```bash
-   kubeseal --raw --scope strict --cert sealing-test.crt --namespace api-gateway-secrets --name iam-valkey --from-file=/dev/stdin
+   scripts/service/seal-values.py --env test --cert sealing-test.crt
    ```
 
-   The two passwords of the database have a [command of their own](databases.md#owner-steps), because each has two forms.
+   It prints 15 lines for test, and all of them belong together, because some passwords have two forms. **Never mix two runs.**
+   Four go into `deploy/chart/values-test.yaml` of api-gateway-service. Eleven go into this repository: eight into
+   `api-gateway-secrets`, two into `databases` and one into `valkey` (the present values of the gateway there are replaced), each in its
+   `values-test.yaml`. Merge the eleven together with the switch in test (step 4 of
+   [the gateway in test](#the-gateway-in-test)): before it, Sealed Secrets may not open the eight. The same commit needs the new
+   digests of these three charts in `platform/versions.yaml`:
+
+   ```bash
+   for a in api-gateway-secrets databases valkey; do uv run python scripts/platform_versions.py digest --chart "platform/addons/$a"; done
+   ```
 4. In prod the same steps follow with `values-prod.yaml` and the certificate of prod.
 
 ## Rights at the Kubernetes API
@@ -119,12 +128,12 @@ State: **ready** = in this repository, off; **ready, off** = the same, and it ne
 | Chart in `deploy/chart`, signed image and chart | The service | api-gateway-service and core-service have a complete chart. So has user-service in its open pull request. **Templates named `.yaml.txt` do render:** Helm renders every file in `templates/` except `NOTES.txt` and those that begin with `_` (tried with the pinned v3.22.1 and with v4.3.2). So the name keeps nothing off; only a value does. No chart of the four is public in the registry on 2026-12-27 |
 | Publishing switched on: `USER_SERVICE_PUBLISH_ENABLED`, `NOTIFICATION_SERVICE_PUBLISH_ENABLED`, `CORE_SERVICE_PUBLISH_ENABLED`, `API_GATEWAY_PUBLISH_ENABLED`, the environment `publish` with its signing key | Owner | open |
 | Values sealed for the cluster, with `kubeseal`. The checks of user-service and core-service stop the publishing while a placeholder is left | Owner, after Sealed Secrets runs | open |
-| `kafka: true` in the tenant | Platform. The admission control, the rights of Sealed Secrets in `kafka-test` and the second Application are there. What is left is the [switch-on of Kafka](kafka.md#turn-it-on), then one line per tenant. The Application of the gateway is `api-gateway-service-test-kafka`, not named after its tenant: the grants and the policy know it by the name of its chart. Its project keeps the name of the tenant | user-service: done. The others: open |
+| `kafka: true` in the tenant | Platform. The admission control, the rights of Sealed Secrets in `kafka-test` and the second Application are there. What is left is the [switch-on of Kafka](kafka.md#turn-it-on), then one line per tenant. The Application of the gateway is `api-gateway-service-test-kafka`, not named after its tenant: the grants and the policy know it by the name of its chart. Its project keeps the name of the tenant | user-service and api-gateway: done. The others: open |
 | Topics, users, ACLs and sealed Kafka passwords, declared under `kafka` of the library chart | The service, with library chart 0.9.0 or higher | user-service: declared and on, with 0.9.1. The others: open, their charts use 0.8.0. core-service needs none yet; its planned topics `customer.*` do not have the prefix `core.` that the grants give it |
 | ConfigMaps `kafka-ca` and `valkey-ca` in the namespace of the service | Platform: the tenancy chart writes them for each tenant with the egress class, from `authorities` in `platform/tenancy/values.yaml`. No replicator is needed for them | ready. `authorities` is filled for test and prod. The [certificates](#owner-decisions) come from a private authority on each cluster |
 | A setting for the private CA of Valkey. Without it a service trusts only public roots and cannot connect | user-service, notification-service, core-service; the gateway has it | open |
 | `followRedirects: false` in each endpoint of a ServiceMonitor | The services and the library chart; the policy requires it | The policy and the library chart (0.13.0) are ready. **A service with a ServiceMonitor of its own must set it, or Argo CD cannot sync it.** Open in user-service, notification-service, core-service and the gateway |
-| `BASELINES` and `MERGERS` in `scripts/_release_origin.py`. Without them no release pull request opens | Owner names the [first reviewed commit](#owner-decisions) | user-service: set. The others: open |
+| `BASELINES` and `MERGERS` in `scripts/_release_origin.py`. Without them no release pull request opens | Owner names the [first reviewed commit](#owner-decisions) | user-service and api-gateway-service: set. The others: open |
 | Promotion to prod: `promote.yml` and `service-rollback.yml` | Platform | user-service: ready, off, by its [image digest](service-release.md#a-service-without-a-public-page). The other three: open, not needed for test |
 | Routes in the gateway: the Job `route-register` (S7.7 of the plan) applies `deploy/routes/<service>.json` | Platform, in the library chart. The gateway admits its account with `serviceAccounts` | ready in the library chart, off ([Route registration](route-registration.md)). The client and the gateway that accepts the token are open. Until then the gateway has no route to a service. core-service only after its issues are closed |
 | Time of the arm64 build: emulated, with a limit of 60 minutes, never timed | Each service times it. Platform offers a native runner if it is too slow | open |
@@ -179,11 +188,11 @@ State: **ready** = in this repository, off; **ready, off** = the same, and it ne
 | The load of a canary: `api-gateway-test` in `loadNamespaces`, Jobs with the name `iam-gateway-load` | Platform | ready. The checks add the gateway to the load together with its host |
 | Recording rules `service:*` for `iam-gateway` | Platform | ready, [step 5 of the metrics](#switch-on-the-metrics) |
 | Plain HTTP on 8080 between edge and gateway | Both | ready. The [owner](#owner-decisions) accepts its ADR 0040 |
-| Header with the address of the client. Until then all clients share the limits of one edge pod, so the host must not be published | Platform, as [decided](#owner-decisions), with open point 1 of ADR-52 | open |
+| Header with the address of the client | Platform: `CF-Connecting-IP` of the tunnel, and no other header ([Edge](edge.md#client-address)). All clients of the synthetic load share one limit | ready. The [proof from outside](edge.md#prove-the-client-address-of-the-gateway) is open and comes with the public name |
 | Its project may write Job, ServiceMonitor and PrometheusRule, still no Secret, Role or RoleBinding | Platform | ready. Then the chart sets `platformGrants.monitoring`, `migrate.enabled` and `bootstrap.enabled` |
 | A restart without a release (`spec.restartAt`), because the gateway reads its passwords once at its start | Platform | ready. The controller of the gateway, and no other, may `create` on `pods/eviction` in the namespace of the gateway. An eviction respects its PodDisruptionBudget |
 | Its Jobs `iam-migrate` and `iam-bootstrap` are admitted | Platform | ready, nothing to change: they run the image of the gateway, and the policy of the load judges only Jobs of Argo Rollouts or with the label of the load. Tried on a k3d cluster with the policies of test, as Jobs and as pods |
-| Its metrics are read: 9092 of the gateway, 8081 of `iam-control` | Platform | ready for 9092. 8081 is also the control API, so the monitoring gets it only with the [metrics](#switch-on-the-metrics) |
+| Its metrics are read: 9092 of the gateway, 8081 of `iam-control` | Platform | ready. 8081 is also the control API, which asks every caller for a token. Besides the services only the namespace `observability` gets there |
 | Its rights at the Kubernetes API and the way there | Platform | ready, [`api-gateway-access`](#rights-at-the-kubernetes-api) |
 | Valkey user `api-gateway-service`, keys `rl:*`, `valkey-0.valkey-test.svc.cluster.local:6379` with TLS | Platform | ready, [off](valkey.md) |
 | Database `gateway` at `pg-rw.databases.svc:5432` with two logins, `iam_runtime` and `iam_owner`, and more than 34 connections: three `iam-control` pods of a rollout hold 34 | [Databases](databases.md#the-two-logins-of-the-gateway): 40 and 10 connections. The passwords come through [`api-gateway-secrets`](#decision-secrets-of-the-gateway) | in test on; the owner seals the passwords. Prod follows after test |
@@ -281,15 +290,39 @@ Steps 1 and 2 stand alone. The release (step 5) waits for the open rows of the t
    controller, the [rights](#rights-at-the-kubernetes-api) and the Roles of [option 1](#option-1-in-detail). An Application may
    be faster than its namespace. Argo CD tries again for about three minutes; after that the next commit on `main` or a
    [manual sync](platform-tree.md#if-the-first-sync-fails) starts it.
-2. Done with the same merge: the [log store](#the-log-store) and the database with two logins. Still missing is the
-   [host](#the-host-api) on the edge without the public name. The canary analysis needs it, because the load enters there.
+2. Done with the same merge: the [log store](#the-log-store) and the database with two logins.
 3. The sealed values, by [option 1](#option-1-in-detail).
-4. When all Applications are Healthy: Sealed Secrets for `api-gateway-secrets`, the [metrics](#switch-on-the-metrics) with
-   `scrapePorts: [9092, 8081]`, `syntheticLoad: {test: true, prod: false}`, `kafka: true` and `deploy.test: true` in its
-   tenant. This merge restarts the monitoring.
+4. When all Applications are Healthy, one merge: Sealed Secrets for `api-gateway-secrets`, the [metrics](#switch-on-the-metrics) with
+   `scrapePorts: [9092, 8081]`, the metrics of the log store, `syntheticLoad: {test: true, prod: false}`, `kafka: true` and `deploy.test: true` in its
+   tenant. The dashboards of prod get a new file too, so the pod `perses` of prod restarts; no canary needs it. The edge gets the [host](#the-host-api) without the public name; the canary analysis needs it, because the load
+   enters there. The merge also creates two empty namespaces in prod, `api-gateway-secrets` and `argo-rollouts-api-gateway`, and the [status page](status-page.md)
+   lists `api-gateway-test`. Tenants and projects are the same on both clusters. So prod gets the network rules of the tenant too, also the one that lets the
+   monitoring reach 8081, the two Kafka projects of the gateway, and more destinations in the projects of the monitoring, Sealed Secrets and the
+   status page. No pod of the gateway runs there, so none of it has an effect yet. **It restarts the monitoring and Traefik of test**, so no canary of the website, the CRM or user-service may
+   run there at the merge and for 20 minutes after it. The Applications `api-gateway-test` and `api-gateway-service-test-kafka` appear
+   only with the first release. Way back: `deploy.test: false` stops the updates and keeps what runs.
+   **Then look at the status page of test:** `root`, `sealed-secrets`, `observability` and `status-page` must be Synced at the merged commit.
+   The merge changes their projects too, and an add-on that comes before its project waits for the next commit on `main`
+   ([why](observability.md#after-a-merge-that-also-changes-a-project)). Any merge that is due anyway starts it again.
+   Valkey does not restart: the CronJob `gateway-login` gives the running cache the new login of the gateway
+   ([how](valkey.md#the-login-of-the-gateway)). Before step 5, its newest Job in `valkey-test` must be complete and younger than the sync,
+   at most 20 minutes after the merge. Until then no pod of the gateway becomes ready.
 5. The first release.
 6. The first administrator, with the Job `iam-bootstrap`. Then the public name, after the
    [decisions](#owner-decisions) about the client address and about who may reach it.
+
+### The gateway in prod
+
+Only after the first release has worked in test. Each merge waits until every Application of the one before is Healthy.
+
+| # | Who | Do | Must be seen | Way back |
+| --- | --- | --- | --- | --- |
+| 1 | Nobody | The namespaces `api-gateway-secrets` and `argo-rollouts-api-gateway` came with the switch in test | Both exist in prod | |
+| 2 | Owner | The values of prod sealed with the certificate of prod | The offline checks pass | Revert |
+| 3 | Claude, owner merges | The platform parts in prod, one merge. **It restarts the monitoring and Traefik of prod**, so no canary may run there at the merge and for 20 minutes after it. It changes nothing that restarts PostgreSQL, Kafka or Valkey | All Applications of prod are Healthy | Revert, but never a namespace of `additionalNamespaces` that holds an opened value |
+| 4 | Owner | Promote the release. The branch `deploy/prod` of api-gateway-service appears | `git ls-remote https://github.com/VilnaCRM-Org/api-gateway-service deploy/prod` shows one line | |
+| 5 | Claude, owner merges | `deploy.prod: true` in the tenant, alone. **Never before step 4:** without the branch the updates of every service stop, the website too ([why](platform-tenancy.md#switching-a-service-on-and-off)) | `api-gateway-prod` and `api-gateway-service-kafka` are Healthy, and the pods run the promoted digest | `deploy.prod: false` stops the updates and keeps what runs |
+| 6 | Claude, owner merges | The public host, first in test, then in prod ([the host api](#the-host-api)) | The probe from outside passes | Take away the route of the gateway: the host answers 404. The record of the host is protected, so it cannot simply leave the stack file ([the way back](cloudflare-access.md#the-host-api)) |
 
 ### The log store
 
@@ -397,15 +430,10 @@ Step 5 needs only the certificate from the escrow file, so it can run beside ste
 
 ## The host api
 
-`api.vilnacrmtest.com` is prepared and not reachable. The edge has no listener for it, and no stack file lists the host.
-`platform/addons/edge/tests/values/api-host.yaml` holds the lines for the edge, and the check of the edge renders and tests
-them on every pull request: only `api-gateway-test` may own the host.
-
-When the gateway runs in test:
-
-1. Copy the lines of `api-host.yaml` to `platform/addons/edge/values-test.yaml` and keep the file: the check reads it. This restarts Traefik once.
-2. **Owner decides** who may reach the API in test, and approves the apply that adds `api` to `publicHosts.hosts` of the test
-   stack ([Hosts without a backend](cloudflare-access.md#hosts-without-a-backend-api-shadow-api-and-flags-s37)).
+The edge of test has the listener for `api.vilnacrmtest.com`, and only `api-gateway-test` may own the host. The name does not
+resolve: no stack file lists the host. [Edge](edge.md#the-host-api) says what must exist before a listener, and
+[Cloudflare Access](cloudflare-access.md#the-host-api) how the name is opened: in test for the team only, in prod only after the yes
+of the owner.
 
 ## The mail catcher
 

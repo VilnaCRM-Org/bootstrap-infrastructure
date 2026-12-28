@@ -77,11 +77,54 @@ from [cert-manager](kafka.md#how-the-certificate-gets-there).
 The passwords of the services are only in their own namespaces. A pod reads the Secrets only
 when it starts:
 
-- **New password of a service, or a renewed certificate:** restart the three StatefulSets, one
+- **New password of `api-gateway-service`:** nothing to restart here, [a CronJob](#the-login-of-the-gateway) sets it.
+- **New password of another service, or a renewed certificate:** restart the three StatefulSets, one
   after the other. Automate this before the first renewal of a certificate.
 - **New password `platform`:** the pods log in to each other with it, so an old and a new pod
   cannot work together. Delete all pods of the namespace at once. **This empties the cache**,
   with the lockout and rate-limit counters. The history comes back from its volume.
+
+## The login of the gateway
+
+A new login of `api-gateway-service` needs no restart and nobody with access to the cluster. The CronJob `gateway-login`
+(`gatewayLogin.enabled`, on in test) runs every 10 minutes. It logs in as `platform` to each pod of the cache, in prod
+to the three Sentinels too, and sets this one user with the hash of `valkey-acl` and the rules of the ConfigMap `valkey`. These
+are what a server reads when it starts, so a restarted pod has the same user. The history does not know the gateway, so the Job
+never goes there.
+
+- **It waits for the SealedSecret.** The chart writes a checksum of the sealed values into the SealedSecret, and Sealed Secrets
+  opens it as the key `_sealed` together with the logins. The pod of the Job does not start without that key. With an older one it
+  waits 2 minutes, then it changes nothing and fails. The next Job tries again. A value that cannot be opened thus shows as a failing Job.
+- **It touches nothing else.** No other user changes, no pod restarts, and open connections stay, also those of the gateway. The Job
+  has no right at the Kubernetes API and mounts only `platform`, the hash of the gateway, that checksum and `ca.crt`. No log has a
+  password or a hash.
+- **The old password stops at once** for new logins. A gateway that runs needs its own new Secret and a restart then, so change both in one merge.
+- **It is safe to run again.** For a server that has the login already, the log says `no change`.
+
+After a merge with a new value, this must be seen within 20 minutes in Argo CD or the [cluster view](kube-access.md):
+the newest Job `gateway-login-…` is complete and started after the sync. A complete Job means that every server has the login,
+so nobody needs its log. The pods of the stores have the same age as before.
+
+**Way back:** revert the sealed value, and the next Job sets the old login again. `gatewayLogin.enabled: false` stops the
+CronJob; the servers keep the login that they have.
+
+**After a leak** the new login is not enough, because open connections stay. When the Job is complete, run
+`CLIENT KILL USER api-gateway-service` as `platform` on each pod of the cache and each Sentinel. To shut the user out, first set
+`gatewayLogin.enabled: false` and wait until no Job runs, then `ACL DELUSER api-gateway-service`: the Job would bring it back.
+
+Why not a restart through Git, with an annotation on the pods: in test it empties the cache. In prod every service loses its
+connections, and it takes three merges, each after a look whether the SealedSecret is open. Each later password would need them again.
+
+Tried on 2026-12-28 with the pinned images, in the shape of test (one pod) and of prod (primary, replica, three Sentinels):
+
+- In containers: open connections of user-service and of the gateway answered through the whole change. A second run changed
+  nothing, and a restarted server had the same user. A bad hash, a wrong password of the platform and a silent pod failed the
+  Job and changed no login. No password or hash was in a log.
+- On three k3s nodes with the network policies and the real Sealed Secrets: while the SealedSecret was closed, the Job waited. Then it
+  set the login in every server, 12 seconds after the controller came back for a new Job and 68 seconds for one that had an older
+  checksum. No pod was replaced, and only this hash changed. The drill `valkey-login` repeats a part of it.
+
+Not tried: the sync by Argo CD, and the clusters themselves.
 
 ## Turn it on
 
@@ -229,7 +272,8 @@ Measured on 2026-12-24 on a GitHub runner ([run 51480668220](https://github.com/
 | Both volumes of the history are lost | 10 of 10 events are back from Kafka after 46.1 s, with the command above; the read marks are gone |
 | The replica of the history is promoted | Writes work 0.4 s after the command; the key is kept |
 
-The drill `valkey-metrics` came later; its result is in [Metrics](#metrics).
+The drills `valkey-metrics` and `valkey-login` came later; their results are in [Metrics](#metrics) and
+[The login of the gateway](#the-login-of-the-gateway).
 
 A stand-in read the events from Kafka, from `iam.events.v1`, and not the notification-service from
 `notifications`. A replica that has just

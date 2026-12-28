@@ -9,7 +9,9 @@ gateway:
     apex: {hostname: vilnacrmtest.com, namespaces: [holding-page, release-report, website-test]}
     www: {hostname: www.vilnacrmtest.com, namespaces: [holding-page, website-test]}
     app: {hostname: app.vilnacrmtest.com, namespaces: [crm-test, holding-page]}
-  loadNamespaces: [website-test, crm-test]
+    # Without a public name until `api` is in the hosts of the tunnel (docs/edge.md).
+    api: {hostname: api.vilnacrmtest.com, namespaces: [api-gateway-test]}
+  loadNamespaces: [website-test, crm-test, api-gateway-test]
 traefik:
   deployment:
     # A higher number restarts Traefik, without kubectl (docs/edge.md, "Restart Traefik").
@@ -17,10 +19,22 @@ traefik:
       vilna.io/restart: "1"
   # Entry point of the synthetic load. Both values are equal (ED010).
   ports:
-    load: {enabled: true}
+    load:
+      enabled: true
+      http:
+        middlewares: [drop-forwarded@file, drop-client-address@file]
   service:
     additionalServices:
       load: {enabled: true}
   providers:
     kubernetesGateway:
-      namespaces: [crm-test, edge, holding-page, release-report, website-test]
+      namespaces: [api-gateway-test, crm-test, edge, holding-page, release-report, website-test]
+    file:
+      content:
+        http:
+          middlewares:
+            # The gateway believes this header, and the load does not come from the tunnel.
+            drop-client-address:
+              headers:
+                customRequestHeaders:
+                  CF-Connecting-IP: ""

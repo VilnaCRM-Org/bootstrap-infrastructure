@@ -52,18 +52,13 @@ reaches the service:
 
 So the running service cannot change its own audit log, as long as its owner does not allow it.
 The platform grants no right on a table: only the service knows which ones are append-only. The
-migration Job of the gateway runs three things as `iam_owner`, in this order, before
-`iam-bootstrap` starts:
+migration Job `iam-migrate` of the gateway does it as `iam_owner`, before `iam-bootstrap` starts: it
+runs the migrations and then gives `iam_runtime` exactly its rights on each table and sequence, in
+one transaction. Nobody runs a file by hand. The Job fails when `iam_runtime` does not exist.
 
-1. The part of its `deploy/database/roles.sh` from `REVOKE ALL ON SCHEMA public` on, without
-   the lines that create roles or the database: the default rights for new tables.
-2. The migrations.
-3. `deploy/database/runtime-grants.sql`, which takes `UPDATE` and `DELETE` on the audit log and
-   every write on the tables of the audit chain and of the migrations away again.
-
-Without step 1 or 3 the service fails with `permission denied`; it never gets too much. All
-three ran on 2026-12-27 against this add-on, with the files of the gateway's commit `d7209eb`.
-The drill `rights` repeats the principle.
+If the Job has not run, the service fails with `permission denied`; it never gets too much. The
+gateway's team tested the Job on a PostgreSQL of their own (commit `39f0224`), not yet against this
+add-on. The drill `rights` repeats the principle.
 
 `iam_runtime` exists without a password until `databases.gateway.runtime.encryptedPassword` is
 sealed ([owner step 5](#owner-steps)), so nobody can log in with it before. `iam_owner` uses
@@ -542,7 +537,8 @@ commit. Take `sealing-test.crt` or `sealing-prod.crt` out of the escrow file as 
    (set -o pipefail; p=$(openssl rand -hex 32) || exit 1; for t in databases/gateway-runtime-login api-gateway-secrets/iam-control-database; do printf %s "$p" | kubeseal --raw --scope strict --namespace "${t%/*}" --name "${t#*/}" --cert sealing-test.crt --from-file=/dev/stdin; echo; done)
    ```
 
-   For prod run both again with `sealing-prod.crt`.
+   For prod run both again with `sealing-prod.crt`. When you seal all values of the gateway at once, its
+   [script](backend-launch.md#option-1-in-detail) prints these four lines too, and you need neither command.
 6. Accept or reject the backup plugin in the spike record.
 
 ## Switch-on order

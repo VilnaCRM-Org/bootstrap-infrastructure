@@ -227,7 +227,10 @@ ADDON_EXTRA_NAMESPACES: dict[str, tuple[str, ...]] = {
         "user-service-test",
     ),
     "observability": (
+        "api-gateway",
+        "api-gateway-test",
         "argo-rollouts",
+        "argo-rollouts-api-gateway",
         "argo-rollouts-crm",
         "argo-rollouts-user-service",
         "cert-manager",
@@ -257,6 +260,7 @@ ADDON_EXTRA_NAMESPACES: dict[str, tuple[str, ...]] = {
     "restore-drill": ("databases",),
     "sealed-secrets": (
         "kube-system",
+        "api-gateway-secrets",
         "backup-copy",
         "cert-manager",
         "databases",
@@ -272,6 +276,7 @@ ADDON_EXTRA_NAMESPACES: dict[str, tuple[str, ...]] = {
         ),
     ),
     "status-page": (
+        "api-gateway-test",
         "crm-test",
         "edge",
         "holding-page",

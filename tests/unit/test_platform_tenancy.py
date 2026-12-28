@@ -347,7 +347,12 @@ def test_t12_gateway_render_has_only_the_expected_rules() -> None:
     ]
     assert "ipBlock" not in yaml.safe_dump(policies["ingress-edge"])
     with_8081 = [name for name, rules in policies.items() if "8081" in str(rules)]
-    assert with_8081 == ["ingress-gateway-control"]
+    assert with_8081 == ["ingress-observability", "ingress-gateway-control"]
+    # Besides the services only the namespace of the metrics store gets there.
+    (scrape,) = policies["ingress-observability"]
+    assert [item["port"] for item in scrape["ports"]] == [9092, 8081]
+    space = {"kubernetes.io/metadata.name": "observability"}
+    assert scrape["from"] == [{"namespaceSelector": {"matchLabels": space}}]
     services = {
         doc["metadata"]["namespace"]: doc["spec"]["egress"]
         for doc in objects
@@ -973,7 +978,7 @@ def test_repository_projects_are_what_the_generator_writes(
 ) -> None:
     assert tpt.main(["projects", "--root", str(ROOT)]) == 0
     out = capsys.readouterr().out
-    assert out.count("# --- platform/projects/") == 16
+    assert out.count("# --- platform/projects/") == 18
     assert (ROOT / "platform/projects/website.yaml").read_text(encoding="utf-8") in out
     kustomization = load(ROOT, "platform/projects/kustomization.yaml")
     assert kustomization["resources"][:2] == ["platform-root.yaml", "addon-argocd.yaml"]
@@ -997,6 +1002,8 @@ def test_repository_projects_are_what_the_generator_writes(
                 for name in names
                 for end in ("", "-test")
             ),
+            "platform/projects/api-gateway-kafka.yaml",
+            "platform/projects/api-gateway-test-kafka.yaml",
             "platform/projects/user-service-kafka.yaml",
             "platform/projects/user-service-test-kafka.yaml",
             "platform/projects/platform-tenancy.yaml",
@@ -1260,16 +1267,16 @@ def test_external_policy_without_the_cgnat_except_is_tn008(
     assert found and {item.split()[0] for item in found} == {"TN008"}
 
 
-def test_kafka_true_is_allowed_and_only_user_service_has_it(site: Path) -> None:
+def test_kafka_true_is_allowed_and_two_services_have_it(site: Path) -> None:
     shutil.copy(TENANT_FILES / "probe-svc.yaml", site / "platform/tenancy/tenants")
     ck = tpt.Collector(site)
     assert "probe-svc" in [item.name for item in tpt._load_catalog(ck, None, [])]
     assert ck.findings == []
-    assert [
+    assert sorted(
         path.stem
         for path in (ROOT / "platform/tenancy/tenants").glob("*.yaml")
         if load(ROOT, f"platform/tenancy/tenants/{path.name}")["tenant"]["kafka"]
-    ] == ["user-service"]
+    ) == ["api-gateway", "user-service"]
 
 
 def test_tn001_rejects_irregular_catalog_entries(site: Path) -> None:

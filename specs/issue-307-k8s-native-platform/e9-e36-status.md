@@ -17,7 +17,7 @@ is a proposal, and the owner decides ([list](#proposed-drops)).
 | --- | --- | --- |
 | S9.1 (#468) Metrics store | Done | On in test and prod. The issue can be closed |
 | S9.2 (#469) Rules and Alertmanager | Done | The issue can be closed. The receiver is S36.17 |
-| S9.3 (#470) VictoriaLogs and Vector | Waits | For the first backend. The website writes no log that an alert needs |
+| S9.3 (#470) VictoriaLogs and Vector | Prepared | The add-on `logs`, on in test and off in prod ([Edge and logs](edge-logs-status.md)). Not seen on the cluster of test yet |
 | S9.4 (#471) alert-bridge | Code done, off | [Alert bridge](../../docs/alert-bridge.md): the program, its chart and the route, proven with the real vmalert and Alertmanager against a made-up GitHub. Open: the App of the owner, the published image, the add-on, and one real alert in test. The count of log lines needs the log store ([Edge and logs](../../docs/edge-and-logs.md)) |
 | S9.5 (#472) Interim AWS alert path | Closed | Superseded by ADR-47 |
 | S9.6 (#473) Flag relay and `flags-lint` | Partly done | This pull request: the relay as the add-on `flags`, off ([guide](../../docs/feature-flags.md)). Open: the switch-on, and `flags-lint` in the service repositories |
@@ -46,7 +46,7 @@ is a proposal, and the owner decides ([list](#proposed-drops)).
 | S36.12 (#694) Cloudflare cache | Partly done | The rule for static 404s is merged. The rest is a change of `pulumi/clusters` of its own, which needs a gated run on the live zone |
 | S36.13 (#695) Locked R2 buckets | Mostly done | Two locked buckets are in code: 400 days for all logs, 30 days for the backup copy. Open: tokens that can only write, a plan that shows their scope, and a recorded attempt to delete. See the proposed drops |
 | S36.14 (#696) Second copy of the backups | Waits | The databases. The etcd copy is checked by `R2 Backup Inventory` |
-| S36.15 (#697) Log archive | Waits | S9.3 |
+| S36.15 (#697) Log archive | Built, off | Waits for S9.3 in prod and for a token right ([Edge and logs](edge-logs-status.md)) |
 | S36.16 (#698) API server audit log | Waits | S9.3. It needs new node configuration, so a reinstall |
 | S36.17 (#699) Slack messages | Prepared, not live | This pull request: receiver without an address. Owner: channel, webhook, Sealed Secrets. Then a reviewed change of the checks lets the sealed address in ([steps](../../docs/observability.md#turn-on-a-receiver)). Deploy messages follow later |
 | S36.18 (#700) Platform dashboards | Done for what exists | This pull request: platform and edge, on in test and prod. Databases, Kafka and cost follow with their exporters |

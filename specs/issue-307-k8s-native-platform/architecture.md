@@ -792,7 +792,7 @@ Each record has status Accepted (decided by the product owner on 2026-12-05, app
 
 ### ADR-27 In-cluster edge protection with Coraza, and CloudFront as a values switch
 
-- Status: Accepted (2026-12-07, decision P-D1). Amends ADR-15 and ADR-19. Amended on 2026-12-12 by ADR-43: Coraza stays; CloudFront is replaced by Cloudflare caching (`edge.cdn`).
+- Status: Accepted (2026-12-07, decision P-D1). Amends ADR-15 and ADR-19. Amended on 2026-12-12 by ADR-43: Coraza stays; CloudFront is replaced by Cloudflare caching (`edge.cdn`). The host `api` may be public before Coraza blocks, until S36.7 (`specs/issue-356-api-gateway-launch/coraza.md`).
 - Context: AWS WAF on the CloudFront distributions of crm and website filters traffic today (managed rules, a per-IP limit of 10000 per 5 minutes, a country block, logs). The first plan had none of it. The product owner requires same-or-better capability (NFR-33). On-prem installs must stay possible and OSI-only.
 - Decision: the edge runs Coraza (Apache-2.0) with the OWASP Core Rule Set in blocking mode, a per-IP rate limit at least as strict as 10000 per 5 minutes, a GeoIP country block list that keeps the RU block (openly licensed database), TLS 1.2 or higher and WAF and block logs. (Superseded text since 2026-12-12: an HTTP to HTTPS redirect on port 80 beside ACME, and the `api` host passing TLS through so that the edge could not inspect it; Cloudflare sets Always Use HTTPS and the edge inspects every host, ADR-43.) CloudFront in front of website and crm is the Pulumi switch `cloudfront.enabled` (superseded text since 2026-12-12: the switch is `edge.cdn=cloudflare`, ADR-43): on for VilnaCRM prod (Shield Standard, edge cache with stale-if-error, brotli, IPv6, HTTP to HTTPS, the always-free tier only) and off on-prem. AWS WAF is not used on CloudFront.
 - Consequences: about 0.35 GB more memory in prod (superseded text: the 16 GB single-node budget is replaced by the three-node memory budget of strategy 3.3); WAF false positives need a tuning period (R41); the alias can belong to only one distribution, so the cutover moves it in one reviewed change and keeps the old distribution as rollback (R43).
@@ -1106,7 +1106,8 @@ Each record has status Accepted (decided by the product owner on 2026-12-05, app
      client-address header, `CF-Connecting-IP` included. Option (a) needs all
      of this: only `CF-Connecting-IP`, only in tunnel mode with the connector-only
      NetworkPolicy, a NetworkPolicy of the backend that admits only the Traefik
-     pods, and a passed header check in its environment.
+     pods, and a passed header check in its environment. With the
+     listener of the host `api`, the entry point of the synthetic load drops the header.
   2. The NetworkPolicy of namespace `edge` is the only thing that makes
      `CF-Connecting-IP` trustworthy. Any pod in namespace `cloudflared`, or a
      removed policy, breaks that trust.

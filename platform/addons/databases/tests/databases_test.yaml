@@ -17,6 +17,7 @@ tests:
       - equal: {path: metadata.name, value: pg}
   - it: test seals six Secrets for itself and one copy for user-service
     values: [../values.yaml, ../values-test.yaml]
+    set: {databases.gateway.runtime.encryptedPassword: ""}
     template: templates/secrets.yaml
     asserts:
       - hasDocuments: {count: 7}

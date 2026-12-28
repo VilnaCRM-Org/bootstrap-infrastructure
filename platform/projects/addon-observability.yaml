@@ -17,7 +17,13 @@ spec:
     - server: https://kubernetes.default.svc
       namespace: observability
     - server: https://kubernetes.default.svc
+      namespace: api-gateway
+    - server: https://kubernetes.default.svc
+      namespace: api-gateway-test
+    - server: https://kubernetes.default.svc
       namespace: argo-rollouts
+    - server: https://kubernetes.default.svc
+      namespace: argo-rollouts-api-gateway
     - server: https://kubernetes.default.svc
       namespace: argo-rollouts-crm
     - server: https://kubernetes.default.svc
