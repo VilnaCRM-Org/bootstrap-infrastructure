@@ -792,6 +792,68 @@ def test_cluster_create_failure_still_deletes(k3d: Harness, capsys: Any) -> None
     assert sorted(p.name for p in k3d.artifacts.iterdir()) == []
 
 
+def test_k3d_asks_the_mirrors_before_aws(k3d: Harness) -> None:
+    assert k3d.run("--keep") == 0
+    create = next(c for c in k3d.fake.calls if c[1:3] == ["cluster", "create"])
+    config = Path(create[create.index("--registry-config") + 1])
+    assert json.loads(config.read_text(encoding="utf-8")) == {
+        "mirrors": {
+            "ecr-public.aws.com": {
+                "endpoint": ["https://mirror.gcr.io", "https://registry-1.docker.io"],
+                "rewrite": {"^docker/library/": "library/"},
+            }
+        }
+    }
+    assert k3d.fake.ran("docker exec") == 0
+
+
+@pytest.mark.parametrize("broken", [0, 1, 2])
+def test_kind_copies_redis_from_the_first_mirror_that_answers(
+    kind: Harness, capsys: Any, broken: int
+) -> None:
+    mirrors = ["mirror.gcr.io", "registry-1.docker.io"]
+    for mirror in mirrors[:broken]:
+        kind.fake.fail[f"pull {mirror}"] = done(code=1, stderr=f"{mirror} is down")
+    assert kind.run() == 0
+    node = "docker exec ptree-test-control-plane"
+    digest = REDIS_IMAGE["digest"]
+    copies = [f"{mirror}/library/redis@{digest}" for mirror in mirrors[: broken + 1]]
+    expected = [f"{node} crictl pull {copy}" for copy in copies]
+    if broken < len(mirrors):
+        name = f"{REDIS_IMAGE['name']}@{digest}"
+        tag = f"ctr --namespace k8s.io images tag {copies[-1]} {name}"
+        expected.append(f"{node} {tag}")
+    calls = [" ".join(call) for call in kind.fake.calls]
+    assert [call for call in calls if "docker exec" in call] == expected
+    bootstrap = next(i for i, call in enumerate(calls) if "tree.py bootstrap" in call)
+    assert calls.index(expected[-1]) < bootstrap
+    assert capsys.readouterr().out.count("is down") == broken
+
+
+def test_kind_tries_the_next_mirror_when_the_copy_gets_no_name(
+    kind: Harness, capsys: Any
+) -> None:
+    kind.fake.fail["tag mirror.gcr.io"] = done(code=1, stderr="no space left")
+    assert kind.run() == 0
+    calls = [" ".join(call) for call in kind.fake.calls]
+    copies = [call for call in calls if "docker exec" in call]
+    digest = REDIS_IMAGE["digest"]
+    assert len(copies) == 4
+    assert copies[2].endswith(
+        f"crictl pull registry-1.docker.io/library/redis@{digest}"
+    )
+    assert "images tag registry-1.docker.io/library/redis@" in copies[3]
+    assert "no space left" in capsys.readouterr().out
+
+
+def test_every_image_of_the_mirrored_registry_fits_the_rewrite() -> None:
+    refs = [ref for ref in pt._pinned_refs(ROOT) if ref.startswith(pt.AWS_REGISTRY)]
+    assert refs
+    for ref in refs:
+        assert ref.startswith(f"{pt.AWS_REGISTRY}/docker/library/")
+        assert "@sha256:" in ref
+
+
 def test_install_tools_timeout(k3d: Harness, capsys: Any) -> None:
     k3d.fake.fail["install-tools"] = subprocess.TimeoutExpired("x", 1)
     assert k3d.run() == 3
