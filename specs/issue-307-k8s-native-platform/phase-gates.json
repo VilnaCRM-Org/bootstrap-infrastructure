@@ -1,5 +1,5 @@
 {
-  "asOf": "2026-12-26",
+  "asOf": "2026-12-27",
   "p0Items": [
     "S0.6",
     "S21.6",
@@ -31,9 +31,14 @@
     "notification-service": ""
   },
   "dropRecords": {
-    "S26.4": "https://github.com/VilnaCRM-Org/bootstrap-infrastructure/blob/main/specs/issue-307-k8s-native-platform/architecture.md#adr-52-traefik-is-the-edge-behind-the-tunnel"
+    "S26.4": "https://github.com/VilnaCRM-Org/bootstrap-infrastructure/blob/main/specs/issue-307-k8s-native-platform/architecture.md#adr-52-traefik-is-the-edge-behind-the-tunnel",
+    "S36.33": "https://github.com/VilnaCRM-Org/bootstrap-infrastructure/blob/main/specs/issue-307-k8s-native-platform/release-charts-status.md#decisions-of-the-owner",
+    "S36.41": "https://github.com/VilnaCRM-Org/bootstrap-infrastructure/blob/main/specs/issue-307-k8s-native-platform/release-charts-status.md#decisions-of-the-owner"
   },
-  "parityExceptions": {},
+  "parityExceptions": {
+    "PM-73": "https://github.com/VilnaCRM-Org/bootstrap-infrastructure/blob/main/specs/issue-307-k8s-native-platform/release-charts-status.md#decisions-of-the-owner",
+    "PM-204": "https://github.com/VilnaCRM-Org/bootstrap-infrastructure/blob/main/specs/issue-307-k8s-native-platform/release-charts-status.md#decisions-of-the-owner"
+  },
   "parityCheck": "",
   "paritySignature": "",
   "phases": [
@@ -226,7 +231,7 @@
           "stories": [
             "S5.4"
           ],
-          "fact": "Kafka is on main since 2026-12-26 (pull request 902), off in test and prod.",
+          "fact": "Kafka is on main since 2026-12-26 (pull request 902), and the values of test and prod switch it on.",
           "record": ""
         },
         {
@@ -295,7 +300,7 @@
           "stories": [
             "S23.1"
           ],
-          "fact": "It installs. PostgreSQL, Kafka and flags are not in it yet.",
+          "fact": "It installs. PostgreSQL is not in it yet.",
           "record": null
         },
         {
