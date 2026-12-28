@@ -1,10 +1,11 @@
 """Copy one certificate Secret from ``cert-manager`` into the own namespace.
 
-The same file as in the add-ons kafka and valkey, with one label more: with it the operator
-loads a renewed certificate into the running servers. cert-manager writes only into its own
-namespace, and the account of this Job may read exactly one Secret there. The write is a
-server-side apply: for it the API server checks the name also when it creates, so the
-account can write no other Secret here. Nothing of the content is ever printed.
+The same file as in the add-ons kafka and valkey, with one label more: with it the
+operator loads a renewed certificate into the running servers. cert-manager writes only
+into its own namespace, and the account of this Job may read exactly one Secret there.
+The write is a server-side apply: for it the API server checks the name also when it
+creates, so the account can write no other Secret here. Nothing of the content is ever
+printed.
 """
 
 from __future__ import annotations

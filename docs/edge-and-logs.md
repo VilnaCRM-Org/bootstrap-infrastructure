@@ -274,12 +274,13 @@ The policy is `scripts/k3s_audit_policy.yaml`. It has less than the story asks f
 ## Turn on the log store
 
 The add-on is `platform/addons/logs`, and Argo CD deploys it with its pin in `platform/versions.yaml`. Do these steps in this
-order, each in a pull request of its own, first for test. Argo CD tries a failed sync five times in 155 seconds and then
+order, each in a pull request of its own, first for test. Test took steps 1 and 2 in one merge; if the add-on is then
+faster than its namespace, a [manual sync](platform-tree.md#if-the-first-sync-fails) helps. Prod takes them one by one. Argo CD tries a failed sync five times in 155 seconds and then
 waits for the next commit, so a later step must find the earlier one in the cluster. The exact lines are in
 [the hand-over](../specs/issue-356-api-gateway-launch/logs-handover.md).
 
 1. The namespace `logs`, in the add-on `namespaces` and in `platform/projects/addon-namespaces.yaml`. Its Pod Security level
-   must be `privileged`, because the collector reads directories of the node; `baseline` refuses that too. So PT014 needs
+   must be `privileged`, because the collector reads directories of the node; `baseline` refuses that too. PT014 has
    a reviewed exception for this one name. Wait until the namespace exists.
 2. The add-on: its pin, its share of the memory and its entry in `platform/addon-exemptions.yaml`, because the collector runs as
    root to read the log files. A newer image must be 14 days old. Check that both pods are ready and that a search finds lines.

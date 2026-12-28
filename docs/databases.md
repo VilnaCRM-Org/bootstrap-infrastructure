@@ -76,9 +76,10 @@ it during a rollout of the service.
 
 **An old login goes in two steps.** A name in `retired` stays as a role that nobody can log in
 with. A later pull request takes it out of the list; then Argo CD deletes the object and the
-operator drops the role. **Not before prod has switched and synced with `retired: [gateway]`**:
-else the old object stays in prod with its login, because it carries `Prune=false`. That fails, and changes nothing else, while the role owns
-something: `gateway` owns nothing once the database and its schema belong to `iam_owner`. A table
+operator drops the role. That fails, and changes nothing else, while the role owns something:
+`gateway` owns nothing once the database and its schema belong to `iam_owner`. **Do it only after
+prod has switched and synced with `retired: [gateway]`**: else the old object stays in prod with
+its login, because it carries `Prune=false`. A table
 that `gateway` made itself would stay with it, so nothing may use the database `gateway` before
 the change. The gateway does not run in prod yet; look before the switch that the database has
 no table.
@@ -252,7 +253,7 @@ Memory of the add-on per environment:
 
 | | Requests | Limits |
 | --- | --- | --- |
-| Test (one node) | 0.7 GiB | 1.9 GiB |
+| Test (one node) | 0.8 GiB | 1.9 GiB |
 | Prod (three nodes) | 2.0 GiB | 5.1 GiB |
 
 Measured at rest: about 0.25 GiB with one instance and 0.65 GiB with three.
@@ -344,8 +345,8 @@ Never write a password into a statement: `ALTER ROLE … PASSWORD
 '…'` would be logged with it. Passwords change only through the sealed Secret; the operator
 hides its own statement.
 
-The log stays on the node until the collector of story S9.3 exists. Its Vector route is the open
-part of S36.43.
+In test the [log store](edge-and-logs.md) keeps these lines for 48 hours, cut to fields of a known
+form. In prod they stay on the node until the store is on there.
 
 ## Alerts
 
