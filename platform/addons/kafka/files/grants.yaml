@@ -15,9 +15,6 @@ owners:
   api-gateway-service:
     topicPrefixes: [iam.]
     users: [iam-control, iam-gateway, iam-gateway-bootstrap, iam-control-probe]
-    # For the drill of its state, never in prod. This list knows no operations: only the
-    # declaration of api-gateway-service keeps the user reading.
-    testUsers: [iam-state-drill]
     groupPrefixes: [iam-]
     transactionalPrefixes: [iam-]
   notification-service:

@@ -75,12 +75,12 @@ Switch it on in this order:
 
 1. One pull request makes the namespace: `api-gateway-secrets` with `enabled: true` in
    `platform/addons/namespaces/values-test.yaml`, and the Roles: `enabled: true` in
-   `platform/addons/api-gateway-secrets/values-test.yaml`. Done in test.
+   `platform/addons/api-gateway-secrets/values-test.yaml`. Done in both environments.
 2. One pull request, **after the namespace exists**, lets Sealed Secrets work there: `api-gateway-secrets` in `additionalNamespaces` of
    `platform/addons/sealed-secrets/values-test.yaml`, in `ADDON_EXTRA_NAMESPACES["sealed-secrets"]` of
    `scripts/platform_tree.py`, in the destinations of `platform/projects/addon-sealed-secrets.yaml` and in
    `platform/rbac/sealed-secrets.yaml`. Without the namespace the controller does not
-   start. A value that was sealed before is opened as soon as the controller has the rights.
+   start. A value that was sealed before is opened as soon as the controller has the rights. Done in both environments.
 3. The owner seals each value and puts it into `secrets.<name>.encrypted` of
    `platform/addons/api-gateway-secrets/values-test.yaml`. `sealing-test.crt` is the public certificate of the controller
    ([how to get it](platform-tree.md#switch-on-order)). The command reads the value from the standard input. End with Ctrl-D
@@ -91,7 +91,7 @@ Switch it on in this order:
    ```
 
    The two passwords of the database have a [command of their own](databases.md#owner-steps), because each has two forms.
-4. In prod the same steps follow with `values-prod.yaml` and the certificate of prod.
+4. For prod the owner does step 3 with `values-prod.yaml` and the certificate of prod.
 
 ## Rights at the Kubernetes API
 
@@ -191,7 +191,7 @@ State: **ready** = in this repository, off; **ready, off** = the same, and it ne
 | Log store at `victoria-logs.logs.svc:9428` | [Edge and logs](edge-and-logs.md#turn-on-the-log-store). The tenant may go there, class `logs` | in test on, with `iam-control` as the only reader besides the monitoring. Prod gets a proxy with a login. Without a store `iam-control` does not become ready |
 | Its decision Service on port 9091 for other services | Platform, when the first service needs it | not needed now |
 | A weekly CronJob for the drill of its state, and container CPU and memory for a part of the alert `IamGatewaySaturation` | Platform. The policy for CronJobs refuses it, and nothing scrapes these metrics | not needed for the first deploy |
-| Kafka users `iam-*` and the topics `iam.policy.state.v1`, `iam.events.v1`. Its chart has four Secrets and a declaration of its own; the platform expects one Secret `kafka-user-api-gateway-service` and `vilna-service.kafka` | api-gateway-service declares them, the [grants](kafka.md#names) permit them, and in test also `iam-state-drill` for the drill of the state; prod refuses that user. The platform does not enforce that it only reads: the declaration of the service must | open, in api-gateway-service |
+| Kafka users `iam-*` and the topics `iam.policy.state.v1`, `iam.events.v1`. Its chart has four Secrets and a declaration of its own; the platform expects one Secret `kafka-user-api-gateway-service` and `vilna-service.kafka` | api-gateway-service declares them, the [grants](kafka.md#names) permit them | open, in api-gateway-service |
 | Size | Platform | ready, [`small` holds it](#does-it-fit). Provisional: S16.10 measures it |
 
 ### core-service
@@ -285,7 +285,7 @@ Steps 1 and 2 stand alone. The release (step 5) waits for the open rows of the t
 3. The sealed values, by [option 1](#option-1-in-detail).
 4. When all Applications are Healthy, one merge: Sealed Secrets for `api-gateway-secrets`, the [metrics](#switch-on-the-metrics) with
    `scrapePorts: [9092, 8081]`, the metrics of the log store, `syntheticLoad`, `kafka: true` and `deploy.test: true` in its
-   tenant. The edge gets the [host](#the-host-api) without the public name; the canary analysis needs it, because the load
+   tenant. The dashboards of prod get a new file too, so the pod `perses` of prod restarts; no canary needs it. The edge gets the [host](#the-host-api) without the public name; the canary analysis needs it, because the load
    enters there. The merge also creates the two empty namespaces of the gateway in prod, and the [status page](status-page.md)
    lists `api-gateway-test`. **It restarts the monitoring and Traefik of test**, so no canary of the website, the CRM or user-service may
    run there at the merge and for 20 minutes after it. The Applications `api-gateway-test` and `api-gateway-service-test-kafka` appear
@@ -303,7 +303,7 @@ Only after the first release has worked in test. Each merge waits until every Ap
 | 1 | Nobody | The namespaces `api-gateway-secrets` and `argo-rollouts-api-gateway` came with the switch in test | Both exist in prod | |
 | 2 | Owner | The values of prod sealed with the certificate of prod | The offline checks pass | Revert |
 | 3 | Claude, owner merges | The platform parts in prod, one merge. **It restarts the monitoring and Traefik of prod**, so no canary may run there at the merge and for 20 minutes after it. PostgreSQL, Kafka and Valkey do not restart. The Pooler does, one pod after the other, so user-service may see refused connections for a few seconds ([the switch](databases.md#the-switch-in-prod)). It also creates the empty namespace `logs` | All Applications of prod are Healthy, and user-service answers | Revert, but never a namespace of `additionalNamespaces` that holds an opened value |
-| 3a | Owner, then Claude | The password of the proxy, sealed ([how](edge-and-logs.md#the-proxy-of-prod)). Then one merge: Sealed Secrets and the metrics for `logs`, and the log store with its proxy. It restarts the monitoring again | `iam-control` can read through the proxy | Switch the add-on off |
+| 3a | Owner, then Claude | The password of the proxy, sealed ([how](edge-and-logs.md#the-proxy-of-prod)). Then the [remaining steps of the log store](edge-and-logs.md#turn-on-the-log-store) for prod, each in a merge of its own. The one for the metrics restarts the monitoring again | `iam-control` can read through the proxy | Switch the add-on off |
 | 4 | Owner | Promote the release. The branch `deploy/prod` of api-gateway-service appears | `git ls-remote https://github.com/VilnaCRM-Org/api-gateway-service deploy/prod` shows one line | |
 | 5 | Claude, owner merges | `deploy.prod: true` in the tenant, alone. **Never before step 4:** without the branch the updates of every service stop, the website too ([why](platform-tenancy.md#switching-a-service-on-and-off)) | `api-gateway-prod` and `api-gateway-service-kafka` are Healthy, and the pods run the promoted digest | `deploy.prod: false` stops the updates and keeps what runs |
 | 6 | Claude, owner merges | The public host, first in test, then in prod ([the host api](#the-host-api)) | The probe from outside passes | Take away the route of the gateway: the host answers 404. The record of the host is protected, so it cannot simply leave the stack file ([the way back](cloudflare-access.md#the-host-api)) |
