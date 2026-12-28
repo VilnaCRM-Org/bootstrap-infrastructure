@@ -1,0 +1,16 @@
+# vmauth in front of the metrics (templates/view.yaml, make test-platform-metrics-view). A
+# path must match as a whole. These addresses only read; `/write`, `/api/v1/import`,
+# `/api/v1/admin/tsdb/delete_series`, `/snapshot`, `/federate`, `/metrics` and every other
+# one gets an error.
+unauthorized_user:
+  # Queries at once. The analysis of a canary asks the same store, so the view must not
+  # fill it. More wait 10 seconds and then get a 429.
+  max_concurrent_requests: 4
+  url_map:
+    - src_paths:
+        - /api/v1/(query|query_range|series|labels|metadata)
+        - /api/v1/label/[A-Za-z0-9_:]+/values
+      url_prefix: http://vmsingle-metrics:8428
+    # The state of the alerts. The store itself answers with an empty list.
+    - src_paths: [/api/v1/rules]
+      url_prefix: http://vmalert-metrics:8080

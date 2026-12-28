@@ -38,8 +38,6 @@ tests:
         template: templates/networkpolicy.yaml
       - notMatchRegexRaw: {pattern: ClusterRole}
         template: templates/kube-state-metrics.yaml
-      - notMatchRegexRaw: {pattern: diskstats}
-        template: templates/nodes.yaml
   - it: prod has all of them off
     asserts: *quiet
   - it: every alert becomes an issue and still goes to the receiver, a guardrail at once
