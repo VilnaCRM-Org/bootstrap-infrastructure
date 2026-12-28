@@ -3533,7 +3533,7 @@ def test_public_hosts_all_four_in_program_order_when_listed() -> None:
 
 
 def test_public_hosts_without_a_backend_are_ready_but_not_in_use() -> None:
-    """S3.7: one record per host and one tunnel config; only test names api."""
+    """S3.7: one record per host and one tunnel config; both name api."""
     later = ("api", "shadow-api", "flags")
     everything = _public_config(
         serve=True, edgeService=PUBLIC_EDGE, hosts=["apex", "www", "app", *later]
@@ -3560,9 +3560,7 @@ def test_public_hosts_without_a_backend_are_ready_but_not_in_use() -> None:
     for name in ("main", "rehearsal"):
         text = (root / f"Pulumi.{name}.yaml").read_text(encoding="utf-8")
         zone = yaml.safe_load(text)["config"]["contabo-clusters:zeroTrust"]
-        # The host api has its name in test first.
-        named = {"main": set(), "rehearsal": {"api"}}[name]
-        assert set(zone["publicHosts"]["hosts"]) & set(later) == named
+        assert set(zone["publicHosts"]["hosts"]) & set(later) == {"api"}
         # The login of the host api comes first in test, and prod has none.
         login = zone["publicHosts"].get("apiLogin")
         assert login == (
@@ -3969,13 +3967,12 @@ def test_committed_uptime_page_names_one_tunnel_in_both_stacks() -> None:
 
 
 def test_committed_public_hosts_follow_enable_order_and_survive_rewrite() -> None:
-    """Both stacks publish the M-WEB set (S3.10), and test the gateway (S16.11)."""
+    """Both stacks publish the M-WEB set (S3.10) and the gateway (S16.11)."""
     root = Path(__file__).resolve().parents[2] / "pulumi" / "clusters"
     for name, zone in (("main", "vilnacrm.com"), ("rehearsal", "vilnacrmtest.com")):
         text = (root / f"Pulumi.{name}.yaml").read_text(encoding="utf-8")
         committed = guard.parse_stack_config(text, name)
-        pages = ("apex", "www", "app")
-        everything = pages if name == "main" else (*pages, "api")
+        everything = ("apex", "www", "app", "api")
         assert committed.public_hosts == everything
         # Prod may go back with serve: false; the records stay (step 18, way back).
         assert committed.public_serve or name == "main"

@@ -507,7 +507,7 @@ enables it. The object is `zeroTrust.publicHosts` in the stack file:
 | Key | Meaning |
 | --- | --- |
 | `enabled` | Declares one proxied CNAME per listed host to the ingress tunnel. Needs `zeroTrust.enabled` and a real `zoneId` (not the Access IdP or team). Only the boolean `true` counts; the switches sit inside `zeroTrust`, so Pulumi's string rewrite of top-level values does not touch them. |
-| `hosts` | Required once `enabled` is true: a non-empty list from `apex`, `www`, `app`, `flags`, `api`, `shadow-api` (order is ignored). Exposing a host is always an explicit choice. The committed value is `[apex, www, app, api]` in test and `[apex, www, app]` in prod: `flags` stays out until S9.6, `api` of prod until its [conditions](backend-launch.md#the-host-api) are met, and `shadow-api` until its service exists. A host that is not listed does not resolve at all. Adding one later is one reviewed change that adds its record and its rules (two for `flags`). |
+| `hosts` | Required once `enabled` is true: a non-empty list from `apex`, `www`, `app`, `flags`, `api`, `shadow-api` (order is ignored). Exposing a host is always an explicit choice. The committed value is `[apex, www, app, api]` in both stacks: `flags` stays out until S9.6, and `shadow-api` until its service exists. A host that is not listed does not resolve at all. Adding one later is one reviewed change that adds its record and its rules (two for `flags`). |
 | `serve` | Also routes the hosts in the ingress tunnel config. `flags` accepts only the OFREP evaluation paths; any other `flags` path gets a 404 from cloudflared. `serve` without `enabled` fails the preview. |
 | `edgeService` | `http://traefik.edge.svc.cluster.local:80`. Any other value, the https form included, fails the preview. |
 
@@ -556,7 +556,7 @@ Enable order. Test was opened this way. Prod opens after the website runs there,
 
 ### Hosts without a backend: `api`, `shadow-api` and `flags` (S3.7)
 
-Issue #413. The code, the guard and the tests know these hosts. Only the stack of test lists `api`; the
+Issue #413. The code, the guard and the tests know these hosts. Both stacks list `api`; the
 others have no record and do not resolve. A unit test refuses them in a stack file:
 the pull request that opens one changes that test too. Open a host only when:
 
@@ -625,7 +625,7 @@ without a change to the token.
 
 ### The host api
 
-S16.5 and S16.11. On in test, behind the login. In prod it is prepared and off; once it is on, `api.vilnacrm.com` is public. In test only the team may reach
+S16.5 and S16.11. On in test, behind the login, and in prod, where `api.vilnacrm.com` is public. In test only the team may reach
 `api.vilnacrmtest.com`, through Cloudflare Access (owner, 2026-12-26).
 
 `zeroTrust.publicHosts.apiLogin` holds exactly two keys, `enabled` and `teamDomain`. With `enabled: true` Pulumi declares

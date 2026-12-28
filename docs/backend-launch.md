@@ -414,12 +414,12 @@ Step 5 needs only the certificate from the escrow file, so it can run beside ste
 
 ## The host api
 
-The edge has the listener for `api.vilnacrmtest.com` and, in prod, `api.vilnacrm.com`. Only the gateway may own the host. The stack
-file of test lists the host; the name of prod does not resolve. [Edge](edge.md#the-host-api) says what must exist before a listener, and
+The edge has the listener for `api.vilnacrmtest.com` and, in prod, `api.vilnacrm.com`. Only the gateway may own the host. Both stack
+files list the host. [Edge](edge.md#the-host-api) says what must exist before a listener, and
 [Cloudflare Access](cloudflare-access.md#the-host-api) how the name is opened: in test for the team only, in prod only after the yes
 of the owner.
 
-Before the name in prod:
+Before the apply of the name in prod:
 
 - the gateway runs there, and in test the name has worked;
 - somebody gets the [alerts of prod](observability.md#slack), and package 7 of the [plan](../specs/issue-356-api-gateway-launch/plan.md)
