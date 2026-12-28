@@ -1462,6 +1462,7 @@ EXPECTED_RETURNS = {
     "_login_check": 1,
     "_view_rules": 2,
     "_check_team_domain": 0,
+    "_check_view_switches": 0,
     "_view_enabled": 2,
     "_view_app": 2,
     "_uptime_object": 2,

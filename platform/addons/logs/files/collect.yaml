@@ -7,8 +7,10 @@ sources:
     # <namespace>_<pod>_<uid>/<container>/<restart>.log. The collector never reads its own
     # log, which would feed itself. The namespace is in the pattern, so that no other
     # program can hide behind the name of the container.
-    # The rotated files count too: a collector that comes back reads what it missed.
-    include: [/var/log/pods/*/*/*.log, "/var/log/pods/*/*/*.log.*"]
+    # The rotated files count too: a collector that comes back reads what it missed. They come
+    # first, because this build of Vector does not know the age of a file: oldest_first then
+    # goes by the order of this list.
+    include: ["/var/log/pods/*/*/*.log.*", /var/log/pods/*/*/*.log]
     exclude: ["/var/log/pods/logs_vector-*/vector/*", "/var/log/pods/*/*/*.gz", "/var/log/pods/*/*/*.tmp"]
     fingerprint:
       strategy: checksum
@@ -16,6 +18,9 @@ sources:
     ignore_older_secs: 86400
     max_line_bytes: 65536
     max_read_bytes: 65536
+    # container_whole needs both: where a line stands, and a rotated file before the next one.
+    offset_key: offset
+    oldest_first: true
   audit:
     type: file
     # The current file and the rotated ones. A file is known by its first line, which holds
@@ -41,64 +46,54 @@ transforms:
     drop_on_abort: true
     source: |-
       line = parse_regex!(.message, r'^(?P<time>\S+) (?P<stream>stdout|stderr) (?P<part>[FP]) (?P<text>(?s).*)$')
-      . = {"file": .file, "time": line.time, "stream": line.stream, "part": line.part, "text": line.text}
-  # Joins the pieces of a line of up to 1 MiB. A longer line, or one without its end after 30
-  # seconds, is not judged by halves: its text is withheld, also all that still comes up to
-  # the end of the line, and a marker says so. The key has no suffix of a rotated file, because
-  # the runtime may change the file between two pieces.
+      . = {"file": .file, "time": line.time, "stream": line.stream, "part": line.part, "text": line.text, "offset": .offset}
+  # Lets a line pass only when it is whole: one piece, after the end of the line before it. Any
+  # other line is withheld with all its pieces, and one marker says so. Nothing is joined,
+  # so there is no limit, no timer and no half of a line that could go through. The first line
+  # that comes from a file may be the end of one that nobody saw: after a start of the collector,
+  # or when the runtime changed the file inside a line. It passes only from the first byte
+  # of the first file of a container.
   container_whole:
     type: lua
     version: "2"
     inputs: [container_parts]
     hooks:
       process: process
-    timers:
-      - interval_seconds: 5
-        handler: expire
     source: |-
-      local LIMIT = 1048576
-      local WAIT = 30
-      local lines = {}
-
-      local function withhold(line, reason, emit)
-        line.texts = nil
-        line.event.log.text = ""
-        line.event.log.withheld = reason
-        emit(line.event)
-        line.event = nil
-      end
+      local files = {}
+      local newest = {}
 
       function process(event, emit)
         local log = event.log
-        local key = string.gsub(log.file, "%.log%..*$", ".log") .. " " .. log.stream
-        local line = lines[key]
-        if line == nil then
-          if log.part == "F" then
-            emit(event)
-            return
-          end
-          line = {event = event, texts = {}, size = 0}
-          lines[key] = line
+        if log.offset == 0 then
+          files[log.file] = {from_start = true, last = {}}
+        elseif files[log.file] == nil then
+          files[log.file] = {from_start = false, last = {}}
         end
-        line.at = os.time()
-        if line.texts then
-          table.insert(line.texts, log.text)
-          line.size = line.size + #log.text
-          if line.size > LIMIT then withhold(line, "too long", emit) end
-        end
-        if log.part == "F" then
-          lines[key] = nil
-          if line.texts then
-            line.event.log.text = table.concat(line.texts)
-            emit(line.event)
+        local file = files[log.file]
+        local name = string.gsub(log.file, "%.log%..*$", ".log") .. " " .. log.stream
+        local before = file.last[log.stream]
+        if before == nil then
+          if newest[name] == "P" then
+            before = "P"
+          elseif newest[name] == nil and file.from_start then
+            before = "F"
           end
         end
-      end
-
-      function expire(emit)
-        for _, line in pairs(lines) do
-          if line.texts and os.time() - line.at >= WAIT then withhold(line, "no end", emit) end
+        file.last[log.stream] = log.part
+        newest[name] = log.part
+        if before == "P" then
+          return
         end
+        if before == nil then
+          log.withheld = "no start"
+        elseif log.part ~= "F" then
+          log.withheld = "too long"
+        end
+        if log.withheld then
+          log.text = ""
+        end
+        emit(event)
       end
   # Everything that a container wrote passes here, and nothing else reaches a sink
   # (tests/unit/test_log_masking.py). `mask` is the version of the rules for `app` lines. The
@@ -249,13 +244,17 @@ transforms:
         text = replace(text, r'(?i)(?P<name>\bpassword(?:\s|\\[nrt])+)(?:E|U&|U\\u0026)?(?:\\?[\x27"$]|\\u0027).*', "${name}[secret]")
         # A header with several values, outside quotes: everything up to the end goes.
         text = replace(text, r'(?i)(?P<name>[a-z0-9_-]*(?:cookie|authorization)[a-z0-9_-]*\s*(?:=>|[=:])\s*)[^\s"\x27\\\[{].*', "${name}[secret]")
-        # Pairs of a header list: ["cookie","..."] and {"name":"cookie","value":"..."}.
-        text = replace(text, r'(?i)(?P<name>["\x27][a-z0-9_-]*(?:cookie|authorization|token|secret|passw(?:or)?d|api[_-]?key|session)[a-z0-9_-]*\\?["\x27]\s*,\s*(?:\\?["\x27]value\\?["\x27]\s*:\s*)?)(?:\\".*?\\"|"(?:[^"\\]|\\.)*"|\x27(?:[^\x27\\]|\\.)*\x27|\[[^\]]*\]?)', "${name}[secret]")
-        # Values that often hold spaces: names, numbers in groups, pass phrases. Without quotes such a
-        # value goes on up to the next key, one of ; | & } " or the end. A match takes the next
-        # key with it, so the second round cuts what stands behind that one.
+        # Header lists: ["cookie","..."] and {"name":"cookie","value":"..."}. Only in these forms:
+        # a value such as "token_expired" before the next key is no name of a header.
+        text = replace(text, r'(?i)(?P<name>\[\s*\\?["\x27](?:(?:set-)?cookie|(?:proxy-)?authorization|(?:x-)?(?:[a-z0-9]+-)*(?:token|secret|key|session|password))\\?["\x27]\s*,\s*)(?:\\".*?\\"|"(?:[^"\\]|\\.)*"|\x27(?:[^\x27\\]|\\.)*\x27|\[[^\]]*\]?)', "${name}[secret]")
+        text = replace(text, r'(?i)(?P<name>\\?["\x27](?:name|key|header)\\?["\x27]\s*:\s*\\?["\x27][a-z0-9_-]*(?:cookie|authorization|token|secret|passw(?:or)?d|key|session)[a-z0-9_-]*\\?["\x27]\s*,\s*\\?["\x27]value\\?["\x27]\s*:\s*)(?:\\".*?\\"|"(?:[^"\\]|\\.)*"|\x27(?:[^\x27\\]|\\.)*\x27|\[[^\]]*\]?)', "${name}[secret]")
+        # Values that may hold spaces: pass phrases, names, numbers in groups. Without quotes such a
+        # value goes on up to the next key, a quote, one of ; | & } before a space, or the end. A
+        # password may hold any character, so inside a word nothing ends it. A match takes the
+        # next key with it, so the second round cuts what stands behind that one.
         for_each([1, 2]) -> |_i, _round| {
-          text = replace(text, r'(?i)(?P<name>[a-z0-9_-]*(?:passw(?:or)?d|passphrase|pwd|phone|msisdn|mobile|(?:first|last|full|middle|sur)_?name|initials|birth_?(?:day|date)|date_?of_?birth|passport|iban|ssn|cvv|cvc|card_?(?:number|no))[a-z0-9_-]*\\?["\x27]?\]?\s*(?:=>|[=:])\s*)(?:\[(?:"(?:[^"\\]|\\.)*"|\x27(?:[^\x27\\]|\\.)*\x27|[^\]"\x27])*\]|\{[^{}]*\}|"(?:[^"\\]|\\.)*"|\x27(?:[^\x27\\]|\\.)*\x27|\\".*?\\"|[\[{"\x27].*|(?:\\u[0-9a-f]{4}|\\/|[^\s\\;|&}"\x27\[{,])(?:\\u[0-9a-f]{4}|\\/|[^\\;|&}"\n])*?(?P<next>[\s,]+\\?["\x27]?[a-z0-9_.-]+\\?["\x27]?\s*(?:=>|[=:])|\\[nrt"\x27\\]|[;|&}"\n]|$))', "${name}[secret]${next}")
+          text = replace(text, r'(?i)(?P<name>[a-z0-9_-]*(?:passw(?:or)?d|passphrase|pwd)[a-z0-9_-]*\\?["\x27]?\]?\s*(?:=>|[=:])\s*)(?:\[(?:"(?:[^"\\]|\\.)*"|\x27(?:[^\x27\\]|\\.)*\x27|[^\]"\x27])*\]|\{[^{}]*\}|"(?:[^"\\]|\\.)*"|\x27(?:[^\x27\\]|\\.)*\x27|\\".*?\\"|(?:\\?["\x27]|[\[{]).*|(?:\\.|[^"\\\n])+?(?P<next>,?\s+\\?["\x27]?[a-z0-9_.-]+\\?["\x27]?\s*(?:=>|[=:])|[;|&}]+(?:\s|$)|["\n]|$))', "${name}[secret]${next}")
+          text = replace(text, r'(?i)(?P<name>[a-z0-9_-]*(?:phone|msisdn|mobile|(?:first|last|full|middle|sur)_?name|initials|birth_?(?:day|date)|date_?of_?birth|passport|iban|ssn|cvv|cvc|card_?(?:number|no))[a-z0-9_-]*\\?["\x27]?\]?\s*(?:=>|[=:])\s*)(?:\[(?:"(?:[^"\\]|\\.)*"|\x27(?:[^\x27\\]|\\.)*\x27|[^\]"\x27])*\]|\{[^{}]*\}|"(?:[^"\\]|\\.)*"|\x27(?:[^\x27\\]|\\.)*\x27|\\".*?\\"|(?:\\?["\x27]|[\[{]).*|(?:\\u[0-9a-f]{4}|\\/|[^"\\\n])+?(?P<next>[\s,]+\\?["\x27]?[a-z0-9_.-]+\\?["\x27]?\s*(?:=>|[=:])|[;|&}]+(?:\s|$)|\\[nrt"\x27\\]|["\n]|$))', "${name}[secret]${next}")
         }
         # The value is a list, an object, a text in quotes, or one word. A nested
         # object, or a list or a text without its end, goes up to the end of the line.

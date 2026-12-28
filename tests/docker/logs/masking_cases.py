@@ -1,0 +1,384 @@
+"""The records that prove the masking of the logs, as unit tests for ``vector test``.
+
+Prints one case for each kind of sensitive data, as JSON and as plain text, and for the
+namespaces that differ. ``make test-platform-logs`` feeds them to the configuration that
+is deployed. ``tests/unit/test_log_masking.py`` holds the list of the kinds and fails
+when a case is missing. Every value is made up; MARK is a part that must not come out.
+
+The values are put together here, not kept in a file, because a scanner for secrets
+would take the finished text for a real one. Only the standard library.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterable, Sequence
+from typing import Any
+
+USER_POD = "user-service_user-service-web-6d6_0a1b/user-service"
+TRACE = "4bf92f3577b34da6a3ce929d0e0e4736"
+UUID = "0192f0c1-0000-7000-8000-0000000000"
+SHA = "9f86d081884c" + "7d659a2feaa0c55a" * 3 + "0a08"
+JWT = ".".join(("eyJhbGciOiJSUzI1NiJ9", "eyJzdWIiOiJNQVJLIn0", "TUFSSw"))
+PEM = " ".join(("PRIVATE", "KEY"))
+BEGIN, END = f"-----BEGIN {PEM}-----", f"-----END {PEM}-----"
+BEARER = " ".join(("Bearer", "MARK" * 3))
+GITHUB = "_".join(("ghp", "MARK" * 3))
+ARGON = "$".join(("", "argon2id", "v=19", "m=65536,t=2,p=1", "MARK", "MARK"))
+BCRYPT = "$".join(("", "2y", "12", "MARK" * 3))
+WITHHELD = "[withheld: too long]"
+MASKS = ("secret", "hash", "token", "phone", "mail", "key")
+
+# Kind, the fields of the JSON record, the plain text, what must go, what must stay.
+Kind = tuple[str, dict[str, Any], str, Sequence[str], Sequence[str]]
+KINDS: tuple[Kind, ...] = (
+    (
+        "jwt",
+        {"info": f"got {JWT}"},
+        f"got {JWT} from peer",
+        ["eyJ", "TUFSSw"],
+        ["from peer"],
+    ),
+    (
+        "token",
+        {"refresh_token": "MARK-1", "info": GITHUB},
+        f"refreshToken=MARK-1 {GITHUB} done",
+        ["MARK"],
+        ["done"],
+    ),
+    (
+        "authorization header",
+        {"headers": {"Authorization": BEARER}},
+        f"authorization: {BEARER}",
+        ["MARK"],
+        [],
+    ),
+    (
+        "cookie header",
+        {"headers": [["cookie", "__Host-auth=MARK; a=MARK"]], "cookie": "a=MARK"},
+        "Set-Cookie: __Host-auth_token=MARK; Path=/; HttpOnly",
+        ["MARK"],
+        [],
+    ),
+    (
+        "password",
+        {"password": "MARK x", "db_password": "MARK"},
+        "--password MARK db_password=MARK two MARK; done",
+        ["MARK", "two"],
+        ["done"],
+    ),
+    (
+        "credentials in a url",
+        {"dsn": "postgres://app:MARK@pg-rw.databases:5432/app"},
+        "redis://default:MARK@valkey:6379/0 refused",
+        ["MARK"],
+        ["valkey:6379/0 refused"],
+    ),
+    (
+        "private key",
+        {"pem": f"{BEGIN}\nMARK\n{END}"},
+        f"{BEGIN} MARK {END}",
+        ["MARK"],
+        [],
+    ),
+    (
+        "mail address",
+        {"to": "jane.mark+x@example.test"},
+        "to jane.mark@example.test and jane.mark%40example.test done",
+        ["jane"],
+        ["done"],
+    ),
+    (
+        "phone number",
+        {"phone": "0171 555 0199", "info": "call +49 171 5550199"},
+        "call +49 (171) 555-0199 or +380501234567 done",
+        ["0199", "5550", "555-", "0501234"],
+        ["done"],
+    ),
+    (
+        "name of a person",
+        {"first_name": "MARK", "initials": "MARK Doe", "birthDate": "1990-01-01"},
+        "full_name=Jane Doe birth_date=1990-01-01 last_name=O'Mark Doe role=admin",
+        ["Jane", "Doe", "1990", "Mark"],
+        ["role=admin"],
+    ),
+    (
+        "passport or bank card",
+        {"card_number": "4111 1111 1111 1111", "iban": "DE89 3704", "passport": 12345},
+        "card_number=4111 1111 1111 1111 iban: DE89 3704, passport: AB 12345 code=500",
+        ["1111", "3704", "12345"],
+        ["code=500"],
+    ),
+    (
+        "client address",
+        {"client_ip": "203.0.113.9", "peer": "[2001:db8:1:2:3:4:5:6]:443"},
+        "from 203.0.113.9:4711, key rl_198.51.100.77 and 2001:db8:1:2:3:4:5:6 done",
+        ["113.9", "100.77", "3:4:5"],
+        ["203.0.x.x:4711", "2001:db8:x", "done"],
+    ),
+    (
+        "session id",
+        {"session_id": f"{UUID}aa", "sid": "MARK"},
+        f"session {UUID}aa at /sessions/{UUID}bb gone",
+        ["MARK", UUID],
+        ["gone"],
+    ),
+    (
+        "credential digest",
+        {"info": ARGON, "token_hash": SHA},
+        f"digest {SHA} and {BCRYPT} done",
+        ["MARK", "argon2id", SHA[:8]],
+        ["done"],
+    ),
+    (
+        "sha-256 of a mail address",
+        {"key": f"user.email.{SHA}"},
+        f"GET user.email.{SHA} signin_gen_{SHA}: timeout",
+        [SHA[:8]],
+        ["user.email.", "signin_gen_", ": timeout"],
+    ),
+    (
+        "secret in a query",
+        {"url": "/reset?code=MARK&token=MARK&page=2"},
+        "GET /reset?code=MARK&token=MARK&page=2 500",
+        ["MARK"],
+        ["page=2", "500"],
+    ),
+)
+# Other lines: name, the line, what must go, what must stay.
+Line = tuple[str, str, Sequence[str], Sequence[str]]
+HEADERS = [
+    {"name": "Authorization", "value": "MARK"},
+    {"name": "set-cookie", "value": 'a=MARK; b="MARK"'},
+]
+LINES: tuple[Line, ...] = (
+    (
+        "mask header list: names and values",
+        json.dumps(
+            {"message": "sent", "headers": HEADERS, "raw": '["x-api-key","MARK"]'}
+        ),
+        ["MARK"],
+        ["sent", "Authorization"],
+    ),
+    # Values with spaces and without quotes.
+    (
+        "mask spaces: a name at the end",
+        "query failed full_name=Jane Doe",
+        ["Jane", "Doe"],
+        ["query failed full_name="],
+    ),
+    (
+        "mask spaces: a national phone number",
+        "query failed phone: 0171 555 0199",
+        ["0171", "555", "0199"],
+        ["query failed phone: "],
+    ),
+    (
+        "mask spaces: a card number",
+        "query failed card_number=4111 1111 1111 1111",
+        ["1111"],
+        ["card_number="],
+    ),
+    (
+        "mask spaces: keys side by side",
+        "first_name=Jane Ann last_name=Doe Roe middle_name=Kim Lee phone=0171 55 id=7",
+        ["Jane", "Ann", "Doe", "Roe", "Kim", "Lee", "0171", "55"],
+        ["id=7"],
+    ),
+    (
+        "mask spaces: a name inside a JSON text",
+        json.dumps({"message": "full_name=Jane Doe", "code": 7, "note": "phone: 0171"}),
+        ["Jane", "Doe", "0171"],
+        ["code"],
+    ),
+    (
+        "mask spaces: a name with a comma or an escape",
+        "full_name=Doe, Jane | first_name=J\\u00fcrgen Doe; done",
+        ["Doe", "Jane", "rgen"],
+        ["done"],
+    ),
+    # A password may hold any character.
+    (
+        "mask word: a password with a sign that ends other values",
+        "query failed password=MA|RK passphrase: RK;MA&RK}MA two, pwd=MA,RK=MA code=7",
+        ["MA", "RK", "two"],
+        ["query failed", "code=7"],
+    ),
+    (
+        "mask word: a password with a backslash",
+        "query failed password=MA\\nRK",
+        ["MA", "RK"],
+        ["query failed"],
+    ),
+    (
+        "mask word: a password with an escape in a JSON text",
+        json.dumps({"message": "failed password=MA\nRK", "note": 'pwd=MA"RK', "n": 7}),
+        ["MA", "RK"],
+        ["failed", "note"],
+    ),
+    ("mask key over several lines: the first line", BEGIN, [PEM], ["[key]"]),
+    (
+        "mask key over several lines: the middle line",
+        "MIGHAgEAMBMGByqGSM49AgEG" + "MARK" * 10,
+        ["MARK", "MIGH"],
+        ["[key]"],
+    ),
+    (
+        "mask key over several lines: the last line",
+        "    " + "MARK" * 4 + "MA==",
+        ["MARK"],
+        ["[key]"],
+    ),
+    (
+        "mask stack trace: a line keeps its place and loses the address",
+        "    at login (/app/src/auth.rs:42:7) user=jane@example.test",
+        ["jane"],
+        ["    at login (/app/src/auth.rs:42:7) user="],
+    ),
+    (
+        "keep 12 digits of the digest of an image",
+        f"pull ghcr.io/x/user-service@sha256:{SHA} failed",
+        [SHA[12:]],
+        [f"user-service@sha256:{SHA[:12]} failed"],
+    ),
+    (
+        "keep neighbours of 10.x hidden",
+        "a 110.1.2.3 b 100.10.1.2 c 11.10.3.4 d 128.0.0.1 e 172.16.5.4 f 210.10.9.8",
+        [".2.3", ".1.2 ", ".3.4", ".0.1 ", ".5.4", ".9.8"],
+        ["110.1.x.x", "100.10.x.x", "11.10.x.x", "128.0.x.x", "172.16.x.x"],
+    ),
+)
+# What an incident needs. No rule may touch these.
+KEPT = {
+    "the text of an error": "ERROR sqlx::pool: timed out waiting for an open "
+    "connection after 5.003s (os error 110)",
+    "addresses of pods, nodes and the program": "dial tcp 10.42.1.17:5432: refused, "
+    "node 10.89.0.2, via 127.0.0.1:8080 and 10.43.0.10:53",
+    "ids and times": f"trace_id={TRACE} span=00f067aa0ba902b7 pod web-56fccf575d-abcde "
+    "at 2026-12-28T10:00:00.123456789+04:00 "
+    "rev e96bf6878c0a1b2c3d4e5f60718293a4b5c6d7e8",
+    "the short digest of an image": f"pull ghcr.io/x/web@sha256:{SHA[:12]} failed",
+    "numbers": "offset 1766912345678 +100 lag 12 +1 day, 3 of 5, version 1.2.3, 9.5 %",
+    "names of settings without a value": "the token is expired, the session has ended, "
+    "password reset sent, phone verified",
+}
+PODS = (
+    "edge_traefik-7d9_0a1b/traefik",
+    "cloudflared_cloudflared-7d9_0a1b/cloudflared",
+    "kafka_kafka-0_0a1b/kafka",
+    "valkey_valkey-0_0a1b/valkey",
+    "kube-system_coredns-5b7_0a1b/coredns",
+    "api-gateway_iam-gateway-1_0a1b/iam-gateway",
+    "new-service_web-1_0a1b/web",
+)
+# A decision of the gateway. iam-control reads it back from the store, field by field.
+DECISION = {
+    "kind": "record",
+    "lane": "audit",
+    "decision_id": f"{UUID}ab",
+    "reason": "token_expired",
+    "permission_key": "user|session|read",
+    "denied": ["session|write", "password|reset"],
+    "subject_kind": "session",
+    "subject_id": f"{UUID}cd",
+    "caller_digest": SHA[:12],
+    "upstream": "user-service",
+    "status": 403,
+    "client_address": "203.0.113.9",
+}
+
+
+def quoted(text: str) -> str:
+    """A raw text of VRL."""
+    if "'" in text:
+        raise ValueError(f"no raw text of VRL can hold this: {text}")
+    return f"s'{text}'"
+
+
+def case(name: str, pieces: Sequence[str], pod: str, checks: Iterable[str]) -> Any:
+    """One test: pieces in the form of the container runtime, and the checks."""
+    inputs = [
+        {
+            "insert_at": "container_parts",
+            "type": "log",
+            "log_fields": {
+                "file": f"/var/log/pods/{pod}/0.log",
+                "offset": place,
+                "message": f"2026-12-28T10:00:00Z stdout {piece}",
+            },
+        }
+        for place, piece in enumerate(pieces)
+    ]
+    condition = {"type": "vrl", "source": "\n".join([*checks, "true"])}
+    output = {"extract_from": "container_lines", "conditions": [condition]}
+    return {"name": name, "inputs": inputs, "outputs": [output]}
+
+
+def judged(
+    name: str,
+    pieces: Sequence[str],
+    gone: Iterable[str],
+    stay: Iterable[str],
+    pod: str = USER_POD,
+) -> Any:
+    """A case that names what must be gone from the record and what must be there."""
+    checks = ["text = encode_json(.)", 'assert_eq!(.mask, "1")']
+    checks += [f"assert!(!contains(text, {quoted(part)}), text)" for part in gone]
+    checks += [f"assert!(contains(text, {quoted(part)}), text)" for part in stay]
+    return case(name, pieces, pod, checks)
+
+
+def cases() -> list[Any]:
+    """Every case, in the order of this file."""
+    found = []
+    for kind, fields, plain, gone, stay in KINDS:
+        record = {"level": "error", "trace_id": TRACE, "message": "query failed"}
+        text = json.dumps({**record, **fields}, separators=(",", ":"))
+        always = ["query failed", TRACE]
+        found.append(judged(f"mask {kind}: json", [f"F {text}"], gone, always))
+        text = f"query failed trace_id={TRACE} {plain}"
+        found.append(
+            judged(f"mask {kind}: text", [f"F {text}"], gone, [*always, *stay])
+        )
+    found += [
+        judged(name, [f"F {line}"], gone, stay) for name, line, gone, stay in LINES
+    ]
+    found += [
+        judged(
+            f"mask cut line: {name}",
+            [f"P {first}", "P MARK", f"F {last}"],
+            ["MARK", "query", last],
+            [WITHHELD],
+        )
+        for name, first, last in (
+            ("a value on the cut of the runtime", '{"password":"MARK', 'RK","n":7}'),
+            ("plain text on the cut", f"query failed {JWT[:30]}", f"{JWT[30:]} done"),
+        )
+    ]
+    line = "F WARN client=203.0.113.9 user=jane@example.test token=MARK timeout"
+    found += [
+        judged(
+            f"mask in {pod.split('_')[0]}",
+            [line],
+            ["113.9", "jane", "MARK"],
+            ["WARN client=203.0.x.x", "timeout"],
+            pod,
+        )
+        for pod in PODS
+    ]
+    masks = [f"[{mask}]" for mask in MASKS]
+    found += [
+        judged(f"keep {name}", [f"F {line}"], [*masks, "x.x"], [line])
+        for name, line in KEPT.items()
+    ]
+    sent = json.dumps(DECISION, separators=(",", ":"))
+    wanted = sent.replace("203.0.113.9", "203.0.x.x")
+    checks = ["text = string!(.message)", f"assert_eq!(text, {quoted(wanted)})"]
+    checks.append(f"assert!(contains(text, {quoted('203.0.x.x')}), text)")
+    name = "keep a decision of the gateway, which iam-control reads back"
+    found.append(case(name, [f"F {sent}"], PODS[5], checks))
+    return found
+
+
+if __name__ == "__main__":
+    print(json.dumps({"tests": cases()}, indent=1))

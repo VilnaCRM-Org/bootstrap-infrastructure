@@ -7,6 +7,7 @@ tests:
         type: log
         log_fields:
           file: /var/log/pods/edge_traefik-7d9_0a1b/traefik/0.log
+          offset: 0
           message: '2026-12-24T10:00:00.123456789Z stdout F {"RequestHost":"App.example.test","RequestMethod":"GET","DownstreamStatus":502,"OriginStatus":0,"Duration":12345678,"DownstreamContentSize":11,"RouterName":"r@kubernetesgateway","request_Cf-Ray":"8f1c2d3e4f5a6b7c-FRA","request_Cf-Ipcountry":"DE","RequestPath":"/reset/MARKER?token=MARKER","ClientAddr":"203.0.113.9:1","ClientHost":"203.0.113.9","request_Authorization":"Bearer MARKERMARKER","request_Cookie":"s=MARKER"}'
     outputs:
       - extract_from: container_lines
@@ -27,6 +28,7 @@ tests:
         type: log
         log_fields:
           file: /var/log/pods/crm-test_crm-1_0a1b/crm/0.log
+          offset: 0
           message: '2026-12-24T10:00:00Z stderr F {"level":"ERROR","trace_id":"4bf92f3577b34da6a3ce929d0e0e4736","msg":"login failed","password":"MARK\"ER","authorization":"Bearer MARKERMARKER","url":"postgres://user:MARKER@db/x?access_token=MARKER&a=1","ip":"203.0.113.9","ip6":"2001:db8:1:2:3:4:5:6","mail":"jane.doe@example.test"}'
     outputs:
       - extract_from: container_lines
@@ -50,6 +52,7 @@ tests:
         type: log
         log_fields:
           file: /var/log/pods/website_web-1_0a1b/web/3.log
+          offset: 0
           message: '2026-12-24T10:00:00Z stdout F GET /x?api_key=MARKER1&b=2 from 198.51.100.7 and 2001:db8::7 and 2a02::beef:7 traceId=4bf92f3577b34da6a3ce929d0e0e4736 Authorization: Basic TUFSS0VSCg== jwt eyJhbGciOi.eyJzdWIiOi.MARKER token: MARKER2 ghp_MARKERMARKER took 12:30:45'
     outputs:
       - extract_from: container_lines
@@ -70,6 +73,7 @@ tests:
         type: log
         log_fields:
           file: /var/log/pods/website_web-1_0a1b/web/3.log
+          offset: 0
           message: '2026-12-24T10:00:00Z stdout F {''password'': ''MARKER1 x'', ''x-api-key'': ''MARKER2'', ''n'': 7} end'
     outputs: &cut
       - extract_from: container_lines
@@ -83,6 +87,7 @@ tests:
         type: log
         log_fields:
           file: /var/log/pods/website_web-1_0a1b/web/3.log
+          offset: 0
           message: '2026-12-24T10:00:00Z stdout F Cookie: a=MARKER1; session=MARKER2; csrf=MARKER3'
     outputs: *cut
   - name: "cut: header lists in JSON"
@@ -91,6 +96,7 @@ tests:
         type: log
         log_fields:
           file: /var/log/pods/website_web-1_0a1b/web/3.log
+          offset: 0
           message: '2026-12-24T10:00:00Z stdout F {"set-cookie":["a=MARKER1","session=MARKER2; Path=/"],"X-Api-Key":["MARKER3"],"n":7}'
     outputs: *cut
   - name: "cut: a token scheme"
@@ -99,6 +105,7 @@ tests:
         type: log
         log_fields:
           file: /var/log/pods/website_web-1_0a1b/web/3.log
+          offset: 0
           message: '2026-12-24T10:00:00Z stdout F Authorization: Token MARKER1 MARKER2'
     outputs: *cut
   - name: "cut: a quoted token scheme"
@@ -107,6 +114,7 @@ tests:
         type: log
         log_fields:
           file: /var/log/pods/website_web-1_0a1b/web/3.log
+          offset: 0
           message: '2026-12-24T10:00:00Z stdout F Authorization: ApiKey "MARKER1"'
     outputs: *cut
   - name: "cut: a PHP array"
@@ -115,6 +123,7 @@ tests:
         type: log
         log_fields:
           file: /var/log/pods/website_web-1_0a1b/web/3.log
+          offset: 0
           message: '2026-12-24T10:00:00Z stdout F ["password" => "MARKER1", ''db_pass'' => ''MARKER2'', "n" => 7]'
     outputs: *cut
   - name: "cut: an escaped database address"
@@ -123,6 +132,7 @@ tests:
         type: log
         log_fields:
           file: /var/log/pods/website_web-1_0a1b/web/3.log
+          offset: 0
           message: '2026-12-24T10:00:00Z stdout F "dsn":"postgres:\/\/user:MARKER1@db\/x"'
     outputs: *cut
   - name: "cut: a mail address in a URL"
@@ -131,6 +141,7 @@ tests:
         type: log
         log_fields:
           file: /var/log/pods/website_web-1_0a1b/web/3.log
+          offset: 0
           message: '2026-12-24T10:00:00Z stdout F GET /reset?email=marker1%40example.test&code=MARKER2&n=7'
     outputs: *cut
   - name: "cut: a value with a space"
@@ -139,6 +150,7 @@ tests:
         type: log
         log_fields:
           file: /var/log/pods/website_web-1_0a1b/web/3.log
+          offset: 0
           message: '2026-12-24T10:00:00Z stdout F password=''MARKER1 MARKER2'' n=7'
     outputs: *cut
   - name: "cut: an option of a command"
@@ -147,6 +159,7 @@ tests:
         type: log
         log_fields:
           file: /var/log/pods/website_web-1_0a1b/web/3.log
+          offset: 0
           message: '2026-12-24T10:00:00Z stdout F run --password MARKER1 --n 7'
     outputs: *cut
   - name: "cut: keys with a known prefix"
@@ -155,6 +168,7 @@ tests:
         type: log
         log_fields:
           file: /var/log/pods/website_web-1_0a1b/web/3.log
+          offset: 0
           message: '2026-12-24T10:00:00Z stdout F sk_live_MARKER-MARKER glpat-MARKER1MARKER hvs.MARKER1MARKER SG.MARKER-MARKER.MARKER2 SENDGRID_API_KEY=SG.MARKER-MARKER.MARKER2'
     outputs: *cut
   - name: "cut: an object as value"
@@ -163,6 +177,7 @@ tests:
         type: log
         log_fields:
           file: /var/log/pods/website_web-1_0a1b/web/3.log
+          offset: 0
           message: '2026-12-24T10:00:00Z stdout F {"token":{"value":"MARKER1"},"mail":"marker1\u0040example.test"}'
     outputs: *cut
   - name: "cut: session ids"
@@ -171,6 +186,7 @@ tests:
         type: log
         log_fields:
           file: /var/log/pods/website_web-1_0a1b/web/3.log
+          offset: 0
           message: '2026-12-24T10:00:00Z stdout F PHPSESSID=MARKER1 session_id: MARKER2 pwd=MARKER3 X-Amz-Signature=MARKER4'
     outputs: *cut
   - name: "cut: mail settings of Node"
@@ -179,6 +195,7 @@ tests:
         type: log
         log_fields:
           file: /var/log/pods/website_web-1_0a1b/web/3.log
+          offset: 0
           message: '2026-12-24T10:00:00Z stdout F {"smtp":{"host":"mail","auth":{"user":"a","pass":"MARKER1"}}}'
     outputs: *cut
   - name: "cut: mail settings without quotes"
@@ -187,6 +204,7 @@ tests:
         type: log
         log_fields:
           file: /var/log/pods/website_web-1_0a1b/web/3.log
+          offset: 0
           message: '2026-12-24T10:00:00Z stdout F auth: { user: ''a'', pass: ''MARKER1'' } pass=MARKER2'
     outputs: *cut
   - name: "cut: named keys"
@@ -195,6 +213,7 @@ tests:
         type: log
         log_fields:
           file: /var/log/pods/website_web-1_0a1b/web/3.log
+          offset: 0
           message: '2026-12-24T10:00:00Z stdout F ENCRYPTION_KEY=MARKER1 APP_KEY=base64:MARKER2 privateKey: MARKER3 {"private_key":"MARKER4","jwt-key":"MARKER5"}'
     outputs: *cut
   - name: an ordinary line stays as it is
@@ -203,6 +222,7 @@ tests:
         type: log
         log_fields:
           file: /var/log/pods/website_web-1_0a1b/web/3.log
+          offset: 0
           message: '2026-12-24T10:00:00Z stdout F {"level":"x; made up","msg":"GET /shop?page=2 passed in 12 ms, react@18.2.0, 3 of 4 items","code":200}'
     outputs:
       - extract_from: container_lines
@@ -217,6 +237,7 @@ tests:
         type: log
         log_fields:
           file: /var/log/pods/edge_traefik-7d9_0a1b/traefik/0.log
+          offset: 0
           message: '2026-12-24T10:00:00Z stdout F {"RequestHost":"mail me@example.test","RequestMethod":"secret-1","DownstreamStatus":404,"request_Cf-Ray":"jane@example.test","request_Cf-Ipcountry":"password"}'
     outputs:
       - extract_from: container_lines
@@ -232,6 +253,7 @@ tests:
         type: log
         log_fields:
           file: /var/log/pods/crm_traefik-1_0a1b/traefik/0.log
+          offset: 0
           message: '2026-12-24T10:00:00Z stdout F {"RequestHost":"app.example.test"}'
     outputs:
       - extract_from: container_lines
@@ -297,6 +319,7 @@ tests:
         type: log
         log_fields:
           file: /var/log/pods/logs_edge-blocks-7d9_0a1b/edge-blocks/0.log
+          offset: 0
           message: '2026-12-24T10:05:00Z stdout F {"time":"2026-12-24T10:00:00Z","host":"app.example.test","method":"GET","status":403,"country":"RU","trace_id":"8f1c2d3e4f5a6b7c","action":"block","source":"firewallCustom","rule":"r1","ruleset":"s1","requests":1,"clientIP":"MARKER"}'
     outputs:
       - extract_from: container_lines
@@ -317,6 +340,7 @@ tests:
         type: log
         log_fields:
           file: /var/log/pods/website_edge-blocks-7d9_0a1b/edge-blocks/0.log
+          offset: 0
           message: '2026-12-24T10:05:00Z stdout F {"time":"2026-12-24T10:00:00Z","action":"block"}'
     outputs:
       - extract_from: container_lines
@@ -329,6 +353,7 @@ tests:
         type: log
         log_fields:
           file: /var/log/pods/user-service-test_u-1_0a1b/php/0.log
+          offset: 0
           message: '2026-12-24T10:00:00Z stderr F {"audit_event":"sign_in","outcome":"failed","reason":"wrong_password","user_id":"0192F0C1-0000-7000-8000-000000000001","trace_id":"4bf92f3577b34da6a3ce929d0e0e4736","source_address":"203.0.113.9","operation":"SignIn","email":"MARKER","password":"MARKER"}'
     outputs:
       - extract_from: container_lines
@@ -349,6 +374,7 @@ tests:
         type: log
         log_fields:
           file: /var/log/pods/api-gateway_g-1_0a1b/gateway/0.log
+          offset: 0
           message: '2026-12-24T10:00:00Z stdout F {"audit_event":"access MARKER","outcome":"MARKER 1","reason":"MARKER@example.test","user_id":"MARKER@example.test","trace_id":"MARKER","source_address":"2001:db8:1:2::7","operation":"MARKER {x}"}'
     outputs:
       - extract_from: container_lines
@@ -366,6 +392,7 @@ tests:
         type: log
         log_fields:
           file: /var/log/pods/api-gateway_iam-gateway-1_0a1b/iam-gateway/0.log
+          offset: 0
           message: '2026-12-24T10:00:00Z stdout F {"audit_event":"audit.decision","decision_id":"0192F0C1-0000-7000-8000-000000000001","route_id":"MARKER","status":403,"count":"17","path":"/MARKER"}'
     outputs:
       - extract_from: container_lines
@@ -384,6 +411,7 @@ tests:
         type: log
         log_fields:
           file: /var/log/pods/api-gateway_iam-gateway-1_0a1b/iam-gateway/0.log
+          offset: 0
           message: '2026-12-24T10:00:00Z stdout F {"audit_event":"audit.decision","status":4915112345678,"count":203011377}'
     outputs:
       - extract_from: container_lines
@@ -398,6 +426,7 @@ tests:
         type: log
         log_fields:
           file: /var/log/pods/website_web-1_0a1b/web/0.log
+          offset: 0
           message: '2026-12-24T10:00:00Z stdout F client ::ffff:cb00:714d and [::FFFF:cb00:714d]:80 done'
     outputs:
       - extract_from: container_lines
@@ -411,6 +440,7 @@ tests:
         type: log
         log_fields:
           file: /var/log/pods/website_web-1_0a1b/web/0.log
+          offset: 0
           message: '2026-12-24T10:00:00Z stdout F {"audit_event":"sign_in"}'
     outputs:
       - extract_from: container_lines
@@ -423,6 +453,7 @@ tests:
         type: log
         log_fields:
           file: /var/log/pods/databases_pg-1_0a1b/postgres/0.log
+          offset: 0
           message: '2026-12-24T10:00:00Z stdout F {"record":{"message":"statement: create role a login password ''MARKER1'';"}}'
     outputs: *cut
   - name: the lines of every audit kind go to the archive
@@ -441,6 +472,7 @@ tests:
         type: log
         log_fields:
           file: /var/log/pods/databases_pg-1_0a1b/postgres/0.log
+          offset: 0
           message: '2026-12-24T10:00:00Z stdout F alter role a password $$MARKER1$$'
     outputs: *cut
   - name: "cut: an escape string of a password in SQL"
@@ -449,6 +481,7 @@ tests:
         type: log
         log_fields:
           file: /var/log/pods/databases_pg-1_0a1b/postgres/0.log
+          offset: 0
           message: '2026-12-24T10:00:00Z stdout F alter role a password E''MARKER1'' x'
     outputs: *cut
   - name: a value of another type does not get into the archive
@@ -457,6 +490,7 @@ tests:
         type: log
         log_fields:
           file: /var/log/pods/logs_edge-blocks-7d9_0a1b/edge-blocks/0.log
+          offset: 0
           message: '2026-12-24T10:05:00Z stdout F {"time":"2026-12-24T10:00:00Z","rule":{"x":"MARKER"},"action":["MARKER"],"status":"MARKER","country":"M ARKER"}'
     outputs:
       - extract_from: container_lines
@@ -471,6 +505,7 @@ tests:
         type: log
         log_fields:
           file: /var/log/pods/edge_traefik-7d9_0a1b/traefik/0.log
+          offset: 0
           message: '2026-12-24T10:00:00Z stdout F {"RequestHost":"a.test","DownstreamStatus":{"x":"MARKER"},"RouterName":["MARKER"]}'
     outputs:
       - extract_from: container_lines
@@ -485,6 +520,7 @@ tests:
         type: log
         log_fields:
           file: /var/log/pods/user-service_u-1_0a1b/php/0.log
+          offset: 0
           message: '2026-12-24T10:00:00Z stdout F {"audit_event":"sign_in","source_address":"::ffff:203.0.113.9"}'
     outputs:
       - extract_from: container_lines
@@ -511,6 +547,7 @@ tests:
         type: log
         log_fields:
           file: /var/log/pods/databases_pg-1_0a1b/postgres/0.log
+          offset: 0
           message: '2026-12-24T10:00:00Z stdout F {"msg":"alter role a password\n''MARKER1''"}'
     outputs: *cut
   - name: a number that is missing stays missing
@@ -519,6 +556,7 @@ tests:
         type: log
         log_fields:
           file: /var/log/pods/logs_edge-blocks-7d9_0a1b/edge-blocks/0.log
+          offset: 0
           message: '2026-12-24T10:05:00Z stdout F {"time":"2026-12-24T10:00:00Z","action":"block"}'
     outputs:
       - extract_from: container_lines
@@ -533,6 +571,7 @@ tests:
         type: log
         log_fields:
           file: /var/log/pods/api-gateway_iam-gateway-1_0a1b/gateway/0.log
+          offset: 0
           message: '2026-12-24T10:00:00Z stdout F {"audit_event":null,"msg":"started"}'
     outputs:
       - extract_from: container_lines
@@ -547,6 +586,7 @@ tests:
         type: log
         log_fields:
           file: /var/log/pods/databases_pg-1_0a1b/postgres/0.log
+          offset: 0
           message: '2026-12-26T10:00:00Z stdout F {"level": "info", "logger": "postgres", "msg": "record", "record": {"error_severity": "ERROR", "sql_state_code": "23505", "user_name": "users", "database_name": "users", "message": "duplicate key value violates unique constraint \"users_phone\"", "detail": "Key (phone)=(MARKER1) already exists.", "query": "INSERT INTO users VALUES (''MARKER2'')", "context": "MARKER3", "internal_query": "MARKER4"}}'
     outputs:
       - extract_from: container_lines
@@ -562,6 +602,7 @@ tests:
         type: log
         log_fields:
           file: /var/log/pods/databases_pg-1_0a1b/postgres/0.log
+          offset: 0
           message: '2026-12-26T10:00:00Z stdout F {"level": "info", "logger": "postgres", "msg": "record", "record": {"error_severity": "LOG", "sql_state_code": "00000", "command_tag": "INSERT", "message": "duration: 612.5 ms  statement: INSERT INTO users(name) VALUES (''MARKER1'')"}}'
     outputs:
       - extract_from: container_lines
@@ -576,6 +617,7 @@ tests:
         type: log
         log_fields:
           file: /var/log/pods/databases_pg-1_0a1b/postgres/0.log
+          offset: 0
           message: '2026-12-26T10:00:00Z stdout F {"level": "info", "logger": "postgres", "msg": "record", "record": {"command_tag": "ALTER ROLE", "message": "statement: ALTER ROLE users WITH PASSWORD /* x */ ''MARKER1''"}}'
     outputs:
       - extract_from: container_lines
@@ -590,6 +632,7 @@ tests:
         type: log
         log_fields:
           file: /var/log/pods/databases_pg-1_0a1b/postgres/0.log
+          offset: 0
           message: '2026-12-26T10:00:00Z stdout F {"level": "info", "logger": "postgres", "msg": "record", "record": {"message": "value \"MARKER1\" is out of range for type integer"}}'
     outputs:
       - extract_from: container_lines
@@ -604,6 +647,7 @@ tests:
         type: log
         log_fields:
           file: /var/log/pods/databases_pg-1_0a1b/postgres/0.log
+          offset: 0
           message: '2026-12-26T10:00:00Z stdout F {"record":{"message":"statement: INSERT MARKER1'
     outputs:
       - extract_from: container_lines
@@ -618,6 +662,7 @@ tests:
         type: log
         log_fields:
           file: /var/log/pods/databases_pg-1_0a1b/postgres/0.log
+          offset: 0
           message: '2026-12-26T10:00:00Z stdout F {"record":{"message":"invalid value \"a\"MARKER1: b\" for \"Month\""}}'
     outputs:
       - extract_from: container_lines
@@ -632,6 +677,7 @@ tests:
         type: log
         log_fields:
           file: /var/log/pods/databases_pg-1_0a1b/postgres/0.log
+          offset: 0
           message: '2026-12-26T10:00:00Z stdout F {"record":{"message":"unterminated string at ''x MARKER1\nMARKER2"}}'
     outputs:
       - extract_from: container_lines
@@ -646,6 +692,7 @@ tests:
         type: log
         log_fields:
           file: /var/log/pods/databases_restore-drill-1_0a1b/verdict/0.log
+          offset: 0
           message: '2026-12-26T10:00:00Z stdout F FAIL users: the copy has no table'
     outputs:
       - extract_from: container_lines
@@ -660,6 +707,7 @@ tests:
         type: log
         log_fields:
           file: /var/log/pods/databases_copy-1_0a1b/copy/0.log
+          offset: 0
           message: '2026-12-26T10:00:00Z stdout F marker row of a customer'
     outputs:
       - extract_from: container_lines
@@ -673,6 +721,7 @@ tests:
         type: log
         log_fields:
           file: /var/log/pods/databases_tls-copy-now-x_0a1b/tls-copy/0.log
+          offset: 0
           message: '2026-12-26T10:00:00Z stderr F tls-copy: GET /api/v1/namespaces/cert-manager/secrets/pg-server-tls: status 403'
     outputs:
       - extract_from: container_lines
@@ -686,6 +735,7 @@ tests:
         type: log
         log_fields:
           file: /var/log/pods/databases_pg-1_0a1b/postgres/0.log
+          offset: 0
           message: '2026-12-26T10:00:00Z stdout F {"level":"info","msg":"Starting CloudNativePG Instance Manager"}'
     outputs:
       - extract_from: container_lines

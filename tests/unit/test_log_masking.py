@@ -8,7 +8,10 @@ nothing goes around the rules, and that no way to read logs opens without them
 
 from __future__ import annotations
 
+import json
 import re
+import subprocess  # nosec B404 - this Python with a fixed argument
+import sys
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
@@ -22,6 +25,7 @@ from test_platform_tree_support import ROOT, pt
 import contabo_preapply_guard as guard
 
 LOGS = ROOT / "platform/addons/logs"
+RECORDS = ROOT / "tests/docker/logs/masking_cases.py"
 # What may never be in a line of a program, each as JSON and as plain text.
 KINDS = (
     "authorization header",
@@ -46,15 +50,17 @@ KEPT = (
     "keep the text of an error",
     "keep addresses of pods, nodes and the program",
     "keep ids and times",
+    "keep a decision of the gateway, which iam-control reads back",
 )
 CUT = (
-    "mask cut line: a password on the cut of the runtime",
-    "mask cut line: a token on the cut in plain text",
-    "mask cut line: a line of more than 64 pieces is joined and masked",
+    "mask cut line: a value on the cut of the runtime",
+    "mask cut line: plain text on the cut",
     "mask key over several lines: the last line",
     "mask spaces: a name at the end",
     "mask spaces: a national phone number",
     "mask spaces: a card number",
+    "mask word: a password with a sign that ends other values",
+    "mask word: a password with a backslash",
 )
 # Namespaces whose raw pod logs the cluster view may read, and the proof for each: the
 # release whose output was reviewed, and that every older pod is gone, because its lines
@@ -81,7 +87,10 @@ def reader_filter() -> dict[str, str]:
 
 
 def test_every_kind_of_sensitive_data_has_its_records() -> None:
-    cases = load(LOGS / "tests/masking.yaml")["tests"]
+    printed = subprocess.run(  # nosec B603
+        [sys.executable, str(RECORDS)], check=True, capture_output=True, text=True
+    )
+    cases = json.loads(printed.stdout)["tests"]
     names = [case["name"] for case in cases]
     assert len(names) == len(set(names))
     wanted = {f"mask {kind}: {form}" for kind in KINDS for form in ("json", "text")}
@@ -93,6 +102,7 @@ def test_every_kind_of_sensitive_data_has_its_records() -> None:
         assert output["extract_from"] == "container_lines"
         ((condition),) = output["conditions"]
         assert "assert!(" in condition["source"]
+        assert condition["source"].endswith("\ntrue")
         if case["name"].startswith("mask "):
             assert "assert!(!contains(text, " in condition["source"]
 
@@ -101,7 +111,8 @@ def test_the_records_run_in_ci_with_the_configuration_that_is_deployed() -> None
     makefile = (ROOT / "Makefile").read_text(encoding="utf-8")
     target = makefile.split("\ntest-platform-logs:")[1].split("\n\n")[0]
     files = "/logs/files/collect.yaml /logs/files/archive.yaml"
-    assert f"test {files} /logs/tests/vector.yaml /logs/tests/masking.yaml" in target
+    assert f"test {files} /logs/tests/vector.yaml /masking.json" in target
+    assert f"python3 ./{RECORDS.relative_to(ROOT)} > " in target
     tenancy = makefile.split("\ntest-platform-tenancy:")[1].split("\n\n")[0]
     for name in ("logs", "logs-split", "logs-reader"):
         assert f"$(MAKE) test-platform-{name}\n" in tenancy
@@ -122,6 +133,11 @@ def test_nothing_goes_around_the_rules() -> None:
     assert readers["containers"] == {"container_parts"}
     assert readers["container_parts"] == {"container_whole"}
     assert readers["container_whole"] == {"container_lines"}
+    # container_whole knows a line without its start by the place in the file, and it
+    # must see the rotated files first (tests/docker/logs/split_lines.py).
+    source = config["sources"]["containers"]
+    assert source["offset_key"] == "offset" and source["oldest_first"] is True
+    assert [path.endswith(".log.*") for path in source["include"]] == [True, False]
     for name in ("container_parts", "container_lines"):
         # A line that a rule cannot judge is dropped, not passed on.
         assert steps[name]["drop_on_error"] is steps[name]["drop_on_abort"] is True

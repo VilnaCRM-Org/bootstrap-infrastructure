@@ -181,8 +181,11 @@ test-platform-tree: ## Check the platform tree offline (PT001-PT014, PT017), siz
 		$(COMPOSE_SERVICE) uv run coverage report --show-missing --include='scripts/platform_tree.py,scripts/platform_tenancy.py,scripts/platform_services.py,scripts/platform_digest_e2e.py,scripts/platform_chart_smoke.py,scripts/platform_rollouts_smoke.py,scripts/platform_secrets_e2e.py,scripts/platform_edge.py,scripts/platform_canary_e2e.py,scripts/platform_admission.py,scripts/platform_observability.py,scripts/platform_local.py,scripts/platform_local_config.py,scripts/platform_local_data.py,scripts/platform_budget.py,scripts/platform_databases.py,scripts/platform_event_envelope.py,scripts/platform_messaging_e2e.py' --fail-under=100
 
 test-platform-logs: ## Run the pipeline and the alerts of the add-on logs in Vector and vmalert-tool, without a network.
+	mkdir -p $(OBSERVABILITY_RULES)
+	python3 ./tests/docker/logs/masking_cases.py > $(OBSERVABILITY_RULES)/masking.json
 	docker run --rm --network none -e VECTOR_NODE_NAME=node-test -v "$(CURDIR)/$(PLATFORM_LOGS):/logs:ro" \
-		$(VECTOR_IMAGE) test /logs/files/collect.yaml /logs/files/archive.yaml /logs/tests/vector.yaml /logs/tests/masking.yaml
+		-v "$(CURDIR)/$(OBSERVABILITY_RULES)/masking.json:/masking.json:ro" \
+		$(VECTOR_IMAGE) test /logs/files/collect.yaml /logs/files/archive.yaml /logs/tests/vector.yaml /masking.json
 	docker run --rm --network none -v "$(CURDIR)/$(PLATFORM_LOGS):/logs:ro" \
 		-v "$(CURDIR)/tests/fixtures/platform/logs/token:/etc/cloudflare:ro" \
 		$(VECTOR_IMAGE) test /logs/files/blocks.yaml /logs/tests/blocks.yaml
@@ -196,7 +199,7 @@ test-platform-logs-start: ## Start the add-on logs on three made-up nodes full o
 		--helm $(PLATFORM_TENANCY_TOOLS)/bin/helm --rendered $(OBSERVABILITY_RULES)/logs-first-start.json
 	python3 ./tests/docker/logs/first_start.py --rendered $(OBSERVABILITY_RULES)/logs-first-start.json
 
-test-platform-logs-split: ## Give the collector of the add-on logs lines in pieces, too long and without an end: a marker comes out, never a part of the text.
+test-platform-logs-split: ## Give the collector of the add-on logs lines in pieces, also over a new file and a restart: a marker comes out, never a part of the text.
 	python3 ./tests/docker/logs/split_lines.py
 
 test-platform-logs-reader: ## Ask for log lines through the proxy of the readers, with the pinned store and proxy: only masked lines come back.

@@ -85,7 +85,7 @@ mail addresses hidden, and the code and CI must prevent leaks.
 
 | Part | What | State after the merge |
 | --- | --- | --- |
-| E1 | The collector masks every namespace before storing, and joins lines that the runtime cut at 16 KiB. Without that, a password on the cut passed as two halves | On in both clusters |
+| E1 | The collector masks every namespace before storing, and withholds a line that the runtime cut at 16 KiB. Without that, a password on the cut passed as two halves | On in both clusters |
 | E2 | Pod logs in the cluster view stay closed for every namespace: Radar cannot mask them and reads no log store ([table](../../docs/kube-access.md#logs)) | Closed, with a check |
 | E3 | A reader proxy with a login, behind the login of the view, for masked lines of programs only | Built, off until the owner seals a password |
 | E4 | CI sends a record of each kind through the real collector, and refuses a way to logs that goes around the masking | On |

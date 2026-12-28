@@ -1549,6 +1549,18 @@ def _parse_status_page(
     return {"status_page": True, "status_access_team": team}
 
 
+def _check_view_switches(raw: Mapping[str, Any], label: str) -> None:
+    """Refuse a switch of the cluster view without the one that it stands on."""
+    if raw.get("logs") is True and raw.get("serve") is not True:
+        raise GuardInputError(
+            f"{label} zeroTrust.clusterView.logs requires serve: true"
+        )
+    if raw.get("serve") is True and raw["enabled"] is not True:
+        raise GuardInputError(
+            f"{label} zeroTrust.clusterView.serve requires enabled: true"
+        )
+
+
 def _parse_cluster_view(config: Mapping[str, Any], label: str) -> dict[str, Any]:
     """Return the cluster view fields (issue 375).
 
@@ -1574,22 +1586,16 @@ def _parse_cluster_view(config: Mapping[str, Any], label: str) -> dict[str, Any]
             f"{label} zeroTrust.clusterView.teamDomain must be "
             "<team>.cloudflareaccess.com"
         )
-    serve = raw.get("serve") is True
-    logs = raw.get("logs") is True
-    if logs and not serve:
-        raise GuardInputError(
-            f"{label} zeroTrust.clusterView.logs requires serve: true"
-        )
+    _check_view_switches(raw, label)
     if raw["enabled"] is not True:
-        if serve:
-            raise GuardInputError(
-                f"{label} zeroTrust.clusterView.serve requires enabled: true"
-            )
         return {}
     if domain is None:
         raise GuardInputError(f"{label} zeroTrust.clusterView requires teamDomain")
-    team = domain.partition(".")[0]
-    return {"view_access_team": team, "view_serve": serve, "view_logs": logs}
+    return {
+        "view_access_team": domain.partition(".")[0],
+        "view_serve": raw.get("serve") is True,
+        "view_logs": raw.get("logs") is True,
+    }
 
 
 def _uptime_object(config: Mapping[str, Any], label: str) -> Mapping[str, Any] | None:

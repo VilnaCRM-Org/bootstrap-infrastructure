@@ -310,6 +310,14 @@ def _check_team_domain(name: str, raw: dict[str, Any]) -> None:
         )
 
 
+def _check_view_switches(raw: dict[str, Any]) -> None:
+    """Refuse a switch of the cluster view without the one that it stands on."""
+    if raw.get("serve") is True and raw["enabled"] is not True:
+        raise ValueError("zeroTrust.clusterView.serve requires enabled: true")
+    if raw.get("logs") is True and raw.get("serve") is not True:
+        raise ValueError("zeroTrust.clusterView.logs requires serve: true")
+
+
 def _view_enabled(settings: dict[str, Any]) -> bool:
     """Return whether the cluster view is declared; it needs the team of the login."""
     raw = settings.get("clusterView")
@@ -325,11 +333,8 @@ def _view_enabled(settings: dict[str, Any]) -> bool:
             "serve and teamDomain"
         )
     _check_team_domain("clusterView", raw)
+    _check_view_switches(raw)
     enabled = raw["enabled"] is True
-    if raw.get("serve") is True and not enabled:
-        raise ValueError("zeroTrust.clusterView.serve requires enabled: true")
-    if raw.get("logs") is True and raw.get("serve") is not True:
-        raise ValueError("zeroTrust.clusterView.logs requires serve: true")
     if enabled and raw.get("teamDomain") is None:
         raise ValueError("zeroTrust.clusterView requires teamDomain")
     return enabled and _access_ready(settings)
