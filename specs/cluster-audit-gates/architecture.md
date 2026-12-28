@@ -59,8 +59,8 @@ the first. It has three commits that can be merged one by one, in this order:
 
 | Step | What restarts in prod | What clients notice |
 | --- | --- | --- |
-| 1. Kafka | The three brokers, one at a time, 60 seconds apart | Nothing but a delay: two of three copies are enough for a write |
-| 2. Valkey | The cache, its Sentinels and the history, each one pod at a time. The three sets restart side by side | The cache changes its primary: seconds of errors and a new connection. The history has no automatic failover: some seconds without it for each restart of its primary |
+| 1. Kafka | The three brokers, one at a time, 60 seconds apart | Two of three copies are enough for a write. A producer sends some messages again: when a broker crashed in the E2E, 9 of 6000 failed and none was lost |
+| 2. Valkey | The cache, its Sentinels and the history, each one pod at a time. The three sets restart side by side | The cache changes its primary: about 7 seconds without writes in the E2E, then a new connection. The history has no automatic failover: some seconds without it when its primary restarts |
 | 3. PostgreSQL | Both standbys, then the primary; the two pooler pods one at a time | Open connections break once at the primary and once at each pooler pod; seconds without writes |
 
 In test each store has one pod, so each is away for some seconds to a minute, and the cache starts empty.
