@@ -158,16 +158,18 @@ DENIED = (
 )
 NO_RIGHT = re.compile("permission denied|must be owner")
 # $1 is the connection and $2 the address. Every row gets its own session. A line of
-# the log is the time in milliseconds and the row that the server confirmed.
+# the log is the time in milliseconds and the row that the server confirmed; the log is
+# there from the start, so an empty one means that no row got through.
 WRITER = r"""
 IFS= read -r PGPASSWORD; export PGPASSWORD PGCONNECT_TIMEOUT=2
 rm -f "/tmp/$2".*
+: > "/tmp/$2.log"
 (
   n=0
   while [ ! -e "/tmp/$2.stop" ]; do
     n=$((n + 1))
     row="INSERT INTO drill_rollout VALUES ('$2', $n)"
-    timeout 5 psql -XAtq -v ON_ERROR_STOP=1 "$1" -c "$row" \
+    timeout 5 psql -XAtq -v ON_ERROR_STOP=1 "$1" -c "$row" 2> "/tmp/$2.last" \
       && echo "$(date +%s%3N) $n" >> "/tmp/$2.log"
     sleep 0.1
   done
@@ -179,7 +181,10 @@ touch "/tmp/$1.stop"
 until [ -e "/tmp/$1.done" ]; do sleep 0.2; done
 echo "tried $(cat "/tmp/$1.done")"
 cat "/tmp/$1.log"
+echo "last answer: $(cat "/tmp/$1.last")"
 """
+# A writer that tried less proves nothing about a rollout.
+MIN_TRIED = 20
 # How the operator may replace the primary after the standbys.
 METHODS = ("restart", "switchover")
 SETTINGS = (
@@ -716,8 +721,8 @@ def three_instances(run: Run, overlay: dict[str, Any]) -> dict[str, Any]:
     cluster = {**overlay["cluster"], "certificate": {"enabled": certified}}
     cluster |= {"instances": 3, "synchronousStandbys": 1, "antiAffinity": "required"}
     # The chart gives no standbys without a backup, so it is taken out only here.
-    pair = {"crt": "unused", "key": "unused"}
-    sealed = {"id": "unused", "secret": "unused", "sse-key": "unused"}
+    pair = dict.fromkeys(("crt", "key"), "unused")
+    sealed = dict.fromkeys(("id", "secret", "sse-key"), "unused")
     endpoint = "https://drill.invalid"
     more = {
         "cluster": cluster,
@@ -740,8 +745,8 @@ def unlimited(cluster: Mapping[str, Any]) -> dict[str, Any]:
 
 def replace_cluster(run: Run, cluster: Mapping[str, Any], method: str) -> float:
     """Apply the cluster and return the seconds until every instance is a new one."""
-    spec = {**cluster["spec"], "primaryUpdateMethod": method}
-    limit = spec["resources"]["limits"].get("cpu")
+    spec: dict[str, Any] = {**cluster["spec"], "primaryUpdateMethod": method}
+    count, limit = int(spec["instances"]), spec["resources"]["limits"].get("cpu")
     start = run.now()
     server_apply(run, [{**cluster, "spec": spec}])
 
@@ -756,8 +761,8 @@ def replace_cluster(run: Run, cluster: Mapping[str, Any], method: str) -> float:
         what = ("get", "cluster.postgresql.cnpg.io", "pg", "-n", SPACE)
         status = run.kube.json(*what)["status"]
         healthy = status["phase"] == "Cluster in healthy state"
-        ready = status.get("readyInstances") == spec["instances"]
-        return healthy and ready and limits == [limit] * spec["instances"]
+        ready = status.get("readyInstances") == count
+        return healthy and ready and limits == [limit] * count
 
     wait_for(run, f"the rollout with {method}", rolled, run.kube.timeout)
     return round(run.now() - start, 1)
@@ -770,7 +775,12 @@ def written_rows(
     done, text = client(run, values, login, STOP, address)
     expect(done, f"the writer on {address} did not end: {text}")
     lines = re.findall(r"^(\d+) (\d+)$", text, re.MULTILINE)
-    expect(len(lines) > 1, f"nothing was written on {address}: {text[-1500:]}")
+    found = re.search(r"^tried (\d+)$", text, re.MULTILINE)
+    tried = int(found[1]) if found else 0
+    few = f"the writer on {address} tried only {tried} rows: {text[-1500:]}"
+    expect(tried >= MIN_TRIED, few)
+    none = f"none of {tried} rows got through on {address}: {text[-1500:]}"
+    expect(len(lines) > 1, none)
     target = connection(login, DIRECT, place(values, login).database)
     sql = "SELECT address || ' has ' || id FROM drill_rollout"
     done, rows = client(run, values, login, PSQL, target, sql)
@@ -778,13 +788,35 @@ def written_rows(
     kept = set(re.findall(rf"^{address} has (\d+)$", rows, re.MULTILINE))
     times = [int(time) for time, _row in lines]
     pauses = [after - before for before, after in zip(times, times[1:])]
-    tried = re.search(r"^tried (\d+)$", text, re.MULTILINE)
     return {
         "acknowledged": len(lines),
-        "failed": int(tried[1]) - len(lines) if tried else None,
+        "failed": tried - len(lines),
         "lost": len({row for _time, row in lines} - kept),
         "longest_pause": max(pauses) / 1000,
     }
+
+
+def restart_pooler(run: Run) -> None:
+    """Start the Pooler again.
+
+    ``certificate`` gave the servers another authority. A running Pooler keeps the one
+    of its start and refuses them. In prod a renewed certificate has the same authority.
+    """
+    selector = ("-l", f"cnpg.io/poolerName={POOLER}")
+    run.kube.run("delete", "pod", "-n", SPACE, *selector)
+    wait_ready(run, SPACE, f"deployment/{POOLER}", condition="condition=Available")
+
+
+def start_writer(run: Run, values: Mapping[str, Any], login: str, address: str) -> None:
+    """Write rows in the background once the address lets the login in."""
+    target = connection(login, address, place(values, login).database)
+
+    def enters() -> bool:
+        return client(run, values, login, PSQL, target, "SELECT 1")[0]
+
+    wait_for(run, f"a connection to {address} before the rollout", enters, 60)
+    done, text = client(run, values, login, WRITER, target, address)
+    expect(done, f"the writer on {address} did not start: {text}")
 
 
 def rollout_drill(run: Run, values: Mapping[str, Any], overlay: dict[str, Any]) -> None:
@@ -796,12 +828,11 @@ def rollout_drill(run: Run, values: Mapping[str, Any], overlay: dict[str, Any]) 
     table = "CREATE TABLE drill_rollout (address text, id int)"
     done, text = client(run, values, login, PSQL, target, table)
     expect(done, f"{login} cannot make its table: {text}")
+    restart_pooler(run)
     for method in METHODS:
         replace_cluster(run, unlimited(cluster), method)
         for address in ADDRESSES:
-            target = connection(login, address, own)
-            done, text = client(run, values, login, WRITER, target, address)
-            expect(done, f"the writer on {address} did not start: {text}")
+            start_writer(run, values, login, address)
         run.deps.sleep(10.0)
         seconds = replace_cluster(run, cluster, method)
         run.deps.sleep(5.0)

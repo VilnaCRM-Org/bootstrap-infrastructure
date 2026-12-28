@@ -128,7 +128,7 @@ class Cluster:
             (r"pg_postmaster_start_time", "2026-12-27 02:50\n"),
             (r"get pods,pvc", PODS),
             (r"get cluster\.\S+ pg .*-o json", self.server),
-            (r"touch \S+stop", "tried 4\n1000 1\n1100 2\n4600 4\n"),
+            (r"touch \S+stop", "tried 24\n1000 1\n1100 2\n4600 4\n"),
             ("' has '", ROWS),
             ("drill_rollout", ""),
             (r"kubectl .*\bapply .*-f -", self.apply),
@@ -562,7 +562,7 @@ def test_a_rollout_is_measured_with_both_ways_to_replace_the_primary(
         for method in de.METHODS
         for address in de.ADDRESSES
     ]
-    facts = {"acknowledged": 3, "failed": 1, "lost": 0, "longest_pause": 3.5}
+    facts = {"acknowledged": 3, "failed": 21, "lost": 0, "longest_pause": 3.5}
     assert all(facts.items() <= item.items() for item in run.evidence)
 
 
@@ -572,6 +572,19 @@ def test_a_rollout_waits_for_the_new_pods(cluster: Cluster, run: Any) -> None:
     cluster.add("podRole=instance", lambda _c: next(answers))
     found = {"kind": "Cluster", "metadata": {"name": "pg"}, "spec": PG}
     assert de.replace_cluster(run, found, "restart") == pytest.approx(2)
+
+
+def test_the_pooler_learns_the_new_authority_before_the_rollout(
+    cluster: Cluster, run: Any
+) -> None:
+    answers = iter((1, 1, *("1",) * 9))
+    cluster.add("SELECT 1$", lambda _c: next(answers))
+    de.rollout_drill(run, VALUES, OVERLAY)
+    text = "delete pod -n databases -l cnpg.io/poolerName=pg-pooler"
+    fresh = next(i for i, call in enumerate(cluster.calls) if text in call)
+    first = next(i for i, call in enumerate(cluster.calls) if "INSERT INTO" in call)
+    tries = [i for i, call in enumerate(cluster.calls) if call.endswith("SELECT 1")]
+    assert fresh < tries[0] < tries[2] < first
 
 
 def cluster_pods(limits: Sequence[str | None]) -> str:
@@ -591,7 +604,12 @@ def cluster_pods(limits: Sequence[str | None]) -> str:
         ("CREATE TABLE drill_rollout", 1, "core cannot make its table"),
         ("INSERT INTO drill_rollout", 1, "the writer on pg-rw did not start"),
         (r"touch \S+stop", 1, "the writer on pg-rw did not end"),
-        (r"touch \S+stop", "tried 4\n1000 1\n", "nothing was written on pg-rw"),
+        (r"touch \S+stop", "tried 0\n", "the writer on pg-rw tried only 0 rows"),
+        (r"touch \S+stop", "1000 1\n1100 2\n", "pg-rw tried only 0 rows"),
+        (
+            *(r"touch \S+stop", "tried 90\nlast answer: no TLS\n"),
+            "none of 90 rows got through on pg-rw: (.|\\n)*no TLS",
+        ),
         ("' has '", 1, "cannot read the rows of pg-rw"),
         ("' has '", ROWS.replace("pg-rw has 4", ""), "pg-rw lost rows with restart"),
         ("TRUNCATE drill_rollout", 1, "cannot empty the table"),
@@ -608,6 +626,7 @@ def test_a_rollout_that_goes_wrong_fails(
 # A psql that refuses every third row.
 WRITER_STUB = r"""#!/bin/bash
 [ "$PGPASSWORD" = right ] || exit 2
+[ -e "$STATE/broken" ] && echo "no TLS" >&2 && exit 2
 echo "${@: -1}" >> "$STATE/rows"
 [ $(( $(wc -l < "$STATE/rows") % 3 )) != 0 ]
 """
@@ -634,14 +653,22 @@ def test_the_writer_notes_only_the_rows_that_the_server_confirmed(
             check=True,
         ).stdout
 
+    def remove() -> None:
+        for end in ("log", "stop", "done", "last"):
+            Path(f"/tmp/{name}.{end}").unlink()  # noqa: S108
+
     bash(script, "host=a", name)
     text = bash(de.STOP, name)
-    for end in ("log", "stop", "done"):
-        Path(f"/tmp/{name}.{end}").unlink()  # noqa: S108
+    remove()
     tried = int(re.findall(r"^tried (\d+)$", text, re.MULTILINE)[0])
     rows = [int(row) for row in re.findall(r"^\d{13} (\d+)$", text, re.MULTILINE)]
     assert tried >= 3
     assert rows == [row for row in range(1, tried + 1) if row % 3]
+    (tmp_path / "broken").touch()
+    bash(script, "host=a", name)
+    text = bash(de.STOP, name)
+    remove()
+    assert re.fullmatch(r"tried [1-9]\d*\nlast answer: no TLS\n", text)
 
 
 def test_a_failure_shows_every_fault_and_deletes_the_cluster(
