@@ -2,7 +2,7 @@
 
 What the platform has ready for `user-service`, `notification-service`, `api-gateway` and `core-service`, what each of
 them still needs and from whom, and the order in which they are switched on in the test cluster. Everything here is
-**switched off**, except for the stores (databases, Kafka and Valkey) in test and prod, user-service in both, and with it its controller of Argo Rollouts, its metrics, its entry on the status page, the mail catcher and the release report. For the gateway its controller, its [rights](#rights-at-the-kubernetes-api), the Roles for its secrets, its two database logins and the log store are on in test, but the service is not; in prod the same without the log store. For user-service it also lists [what prod needs](#user-service-to-prod); for the other three prod comes later.
+**switched off**, except for the stores (databases, Kafka and Valkey) in test and prod, user-service in both, and with it its controller of Argo Rollouts, its metrics, its entry on the status page, the mail catcher and the release report. For the gateway its controller, its [rights](#rights-at-the-kubernetes-api), the Roles for its secrets, its two database logins and the log store are on in test, but the service is not; in prod the same, and `deploy.prod` is on. For user-service it also lists [what prod needs](#user-service-to-prod); for the other three prod comes later.
 
 - **Owner** is `@Kravalg`. **Claude** prepares pull requests and checks from outside; the owner merges.
 - The needs were read on 2026-12-25 from `main` of user-service (`5c71305`, `docs/platform.md`), api-gateway-service
@@ -17,13 +17,13 @@ them still needs and from whom, and the order in which they are switched on in t
 | user-service | Tenant, controller, Sealed Secrets, mail catcher, Schemathesis, metrics of its pods, release check | Databases, Kafka, Valkey, flags; merge of its pull request, its sealed values; first reviewed commit |
 | notification-service | Tenant, controller, Sealed Secrets, metrics of its pods, release check | Kafka with the right to read `notifications` and the topic of core-service, another place for its unread count, Valkey history; merge of its pull request, its sealed values; first reviewed commit |
 | core-service | Tenant with port 9090, controller, Sealed Secrets, metrics of its pods, release check | Databases with two logins, Valkey; public key of user-service, sealed values; first reviewed commit |
-| api-gateway | Tenant with `deploy.test` on, controller, host `api`, load, recording rules, rights at the Kubernetes API, Jobs and monitoring in its project, a place for its secrets, two database logins, log store. [What is on](#the-gateway-in-test) | Its sealed values, its first image and the first reviewed commit |
+| api-gateway | Tenant with `deploy.test` and `deploy.prod` on, controller, host `api`, load, recording rules, rights at the Kubernetes API, Jobs and monitoring in its project, a place for its secrets, two database logins, log store. [What is on](#the-gateway-in-test) | Its sealed values, its first image and the first reviewed commit |
 
 ## What the merge does
 
 | Part | State after the merge |
 | --- | --- |
-| Four tenants | Argo CD creates eight namespaces, `<service>` and `<service>-test`, on **both** clusters, as for every tenant: quota, limits and network policies. No pod runs there. `deploy.test` and `deploy.prod` are `false`, except both of user-service (since step 9 and the [launch in prod](#user-service-to-prod)) and `deploy.test` of api-gateway (since [step 4 there](#the-gateway-in-test)) |
+| Four tenants | Argo CD creates eight namespaces, `<service>` and `<service>-test`, on **both** clusters, as for every tenant: quota, limits and network policies. No pod runs there. `deploy.test` and `deploy.prod` are `false`, except both of user-service (since step 9 and the [launch in prod](#user-service-to-prod)) `deploy.test` of api-gateway (since [step 4 there](#the-gateway-in-test)) and its `deploy.prod` (since step 5 of [the gateway in prod](#the-gateway-in-prod)) |
 | Projects | Eight new Argo CD projects for the services and seven for the add-ons |
 | Traefik | May read the two gateway namespaces, their Secrets included, as in every namespace with routes. None may be there |
 | Admission policies | Bindings of the new controllers and of the gateway, each only in its own namespaces; the binding of Traefik only in the namespaces with routes; no Secret in `api-gateway` and `api-gateway-test`; in test one more image for every service namespace, Schemathesis by digest; a new policy against [renamed metrics](observability.md#metrics-of-the-pods) |
