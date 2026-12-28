@@ -334,6 +334,11 @@ addons:
         # renovate: datasource=docker depName=ghcr.io/cloudnative-pg/plugin-barman-cloud-sidecar addon=databases
         tag: v0.16.0
         digest: sha256:c669259e20ed1e11fad821f735c396c19d929985aa05b9544b13ecc8b5a386d0
+      # The Job that copies the certificate, as in kafka and valkey.
+      - name: docker.io/library/python
+        # renovate: datasource=docker depName=docker.io/library/python addon=databases
+        tag: 3.14.10-alpine3.24
+        digest: sha256:5862d971d1f0ae26b258cefa4e893556b1d3aba81bd2ff30888704ad378bab67
   argo-rollouts:
     chart:
       name: argo-rollouts
@@ -381,7 +386,7 @@ addons:
       path: platform/addons/argo-rollouts-api-gateway
       # renovate: datasource=helm registryUrl=https://argoproj.github.io/argo-helm depName=argo-rollouts addon=argo-rollouts-api-gateway
       version: 2.43.12
-      digest: sha256:45c73f8bbf73c788767678fef750d21400827bbe6b86164628d9c0ffc548f746
+      digest: sha256:5b684ae42cbb38a8ee4a40d5f925d126f635b45bf3a96b3af493662cd4914669
     released: 2026-11-18
     adopted: 2026-12-23
     images:
@@ -656,7 +661,7 @@ addons:
       path: platform/addons/api-gateway-access
       upstream: false
       version: 0.1.0
-      digest: sha256:a06018fca8bd0afc64bde7a2deca543226bef755efeac8753a351c20c084d9d9
+      digest: sha256:4d41a51a64266b0832330a3cb43a65e94a49305d720838739f5ebf0712ee5caf
     # Own chart without images; released is the date of the pinned Kubernetes
     # 1.34.13, the only upstream it depends on.
     released: 2026-10-28
@@ -669,7 +674,7 @@ addons:
       path: platform/addons/api-gateway-secrets
       upstream: false
       version: 0.1.0
-      digest: sha256:841f03807111519b0bcac96c38cc6c0c6c8bda78721d45e15bcf2f6a72ca1cf2
+      digest: sha256:69fdbb56e62e5cb4ec30315829cf553a752f29ca1a49d3557bdeed015018c411
     # Own chart without images; released is the date of the pinned Kubernetes
     # 1.34.13, the only upstream it depends on.
     released: 2026-10-28

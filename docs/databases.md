@@ -41,7 +41,7 @@ reaches the service:
 | --- | --- | --- |
 | user-service | The owner seals the same password twice more: as `databases.users.copy`, which this add-on puts as the Secret `pg-role-users` into the namespace of the service for the migration, and inside the `DATABASE_URL` that user-service seals itself (owner step 4) | Ready; needs Sealed Secrets on |
 | core-service | The same way: `databases.core.copy` becomes the Secret `pg-role-core` in the namespace of the service | Ready; needs the same. Whether the service gets a second login for its migrations, so that the running service does not own its tables, is open: decide it before sealing |
-| api-gateway | [Two logins](#the-two-logins-of-the-gateway), in test; prod still has the one login `gateway`. A sealed copy of each password, but in a namespace of its own, `api-gateway-secrets`. The namespace of the gateway has routes, so Traefik reads its Secrets (ADR-52). The owner chose this on 2026-12-26 | The add-on `api-gateway-secrets` is ready and off ([Backend launch](backend-launch.md#decision-secrets-of-the-gateway)). The gateway must first read its passwords through the Kubernetes API |
+| api-gateway | [Two logins](#the-two-logins-of-the-gateway), in test; prod still has the one login `gateway`. A sealed copy of each password, but in a namespace of its own, `api-gateway-secrets`. The namespace of the gateway has routes, so Traefik reads its Secrets (ADR-52). The owner chose this on 2026-12-26 | The add-on `api-gateway-secrets` is on in test, without a value yet, and off in prod ([Backend launch](backend-launch.md#decision-secrets-of-the-gateway)). The gateway must first read its passwords through the Kubernetes API |
 
 ### The two logins of the gateway
 
@@ -520,8 +520,8 @@ commit. Take `sealing-test.crt` or `sealing-prod.crt` out of the escrow file as 
    For prod take `sealing-prod.crt` and `--env prod`. The copy of core-service waits for the
    decision about its second login. Nobody can read the first password later, so **make both
    values of `core` again in one run** when the copy comes.
-5. For the [two logins of the gateway](#the-two-logins-of-the-gateway), when the add-on
-   `api-gateway-secrets` is ready to take the copies: nobody can read the first password of
+5. For the [two logins of the gateway](#the-two-logins-of-the-gateway), when you seal the
+   values of the gateway ([step 3](backend-launch.md#the-gateway-in-test)): nobody can read the first password of
    `gateway-login`, so make both new. Each password has two sealed forms from one run, one for
    this add-on and one for the Secret of the gateway:
 

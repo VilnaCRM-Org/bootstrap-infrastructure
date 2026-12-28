@@ -42,7 +42,7 @@ test: &test
       - apiGroups: [argoproj.io]
         resources: [experiments]
         verbs: [list, watch]
-      # For a restart (`spec.restartAt`), which only the gateway needs.
+      # For a restart (`spec.restartAt`), which only the gateway has.
       - apiGroups: ['']
         resources: [pods/eviction]
         verbs: [create]
