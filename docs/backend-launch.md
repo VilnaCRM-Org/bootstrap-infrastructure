@@ -185,12 +185,12 @@ State: **ready** = in this repository, off; **ready, off** = the same, and it ne
 | Its metrics are read: 9092 of the gateway, 8081 of `iam-control` | Platform | ready for 9092. 8081 is also the control API, so the monitoring gets it only with the [metrics](#switch-on-the-metrics) |
 | Its rights at the Kubernetes API and the way there | Platform | ready, [`api-gateway-access`](#rights-at-the-kubernetes-api) |
 | Valkey user `api-gateway-service`, keys `rl:*`, `valkey-0.valkey-test.svc.cluster.local:6379` with TLS | Platform | ready, [off](valkey.md) |
-| Database `gateway` at `pg-rw.databases.svc:5432` with two logins, `iam_runtime` and `iam_owner`, and more than 34 connections: three `iam-control` pods of a rollout hold 34 | [#905](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/905) has one login, `gateway`, with 30 connections. Its password comes through [`api-gateway-secrets`](#decision-secrets-of-the-gateway) | open |
-| ConfigMap with the CA of the database. The gateway checks the server name (`verify-full`) | [#905](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/905) publishes no CA. Proposal: a third store `databases` in `authorities` of `platform/tenancy/values.yaml` and in `AUTHORITIES` of `scripts/platform_tenancy.py`. It gives the ConfigMap `databases-ca`, so the gateway must use this name instead of `iam-database-ca` | open |
-| Log store at `victoria-logs.logs.svc:9428` | The tenant may go there, class `logs`. [The rest](#the-log-store): the store of [Edge and logs](edge-and-logs.md) is switched on, then api-gateway-service | open, before the gateway. Without a store `iam-control` does not become ready |
+| Database `gateway` at `pg-rw.databases.svc:5432` with two logins, `iam_runtime` and `iam_owner`, and more than 34 connections: three `iam-control` pods of a rollout hold 34 | [Databases](databases.md#the-two-logins-of-the-gateway): 40 and 10 connections. The passwords come through [`api-gateway-secrets`](#decision-secrets-of-the-gateway) | in test on; the owner seals the passwords. Prod follows after test |
+| ConfigMap with the CA of the database. The gateway checks the server name (`verify-full`) | [`databases-ca`](databases.md#certificate-of-the-server) with the key `ca.crt`. The gateway must use this name instead of `iam-database-ca` | in test on. Prod follows after test |
+| Log store at `victoria-logs.logs.svc:9428` | [Edge and logs](edge-and-logs.md#turn-on-the-log-store). The tenant may go there, class `logs` | in test on, with `iam-control` as the only reader besides the monitoring. Prod gets a proxy with a login. Without a store `iam-control` does not become ready |
 | Its decision Service on port 9091 for other services | Platform, when the first service needs it | not needed now |
 | A weekly CronJob for the drill of its state, and container CPU and memory for a part of the alert `IamGatewaySaturation` | Platform. The policy for CronJobs refuses it, and nothing scrapes these metrics | not needed for the first deploy |
-| Kafka users `iam-*` and the topics `iam.policy.state.v1`, `iam.events.v1`. Its chart has four Secrets and a declaration of its own; the platform expects one Secret `kafka-user-api-gateway-service` and `vilna-service.kafka` | api-gateway-service declares them, the [grants](kafka.md#names) permit them, and in test also `iam-state-drill`, which only reads for the drill of the state | open, in api-gateway-service |
+| Kafka users `iam-*` and the topics `iam.policy.state.v1`, `iam.events.v1`. Its chart has four Secrets and a declaration of its own; the platform expects one Secret `kafka-user-api-gateway-service` and `vilna-service.kafka` | api-gateway-service declares them, the [grants](kafka.md#names) permit them, and also `iam-state-drill` for the drill of the state in test. The platform does not enforce that this user only reads and stays out of prod: the declaration of the service must | open, in api-gateway-service |
 | Size | Platform | ready, [`small` holds it](#does-it-fit). Provisional: S16.10 measures it |
 
 ### core-service
@@ -280,8 +280,8 @@ After the open rows of its table, and when the three services run:
    controller, the [rights](#rights-at-the-kubernetes-api) and the Roles of [option 1](#option-1-in-detail). An Application may
    be faster than its namespace. Argo CD tries again for about three minutes; after that the next commit on `main` or a
    [manual sync](platform-tree.md#if-the-first-sync-fails) starts it.
-2. The [log store](#the-log-store), the database with two logins, and the [host](#the-host-api) on the edge without the public
-   name. The canary analysis needs the host, because the load enters there.
+2. Done with the same merge: the [log store](#the-log-store) and the database with two logins. Still missing is the
+   [host](#the-host-api) on the edge without the public name. The canary analysis needs it, because the load enters there.
 3. The sealed values, by [option 1](#option-1-in-detail).
 4. When all Applications are Healthy: Sealed Secrets for `api-gateway-secrets`, the [metrics](#switch-on-the-metrics) with
    `scrapePorts: [9092, 8081]`, `syntheticLoad: {test: true, prod: false}`, `kafka: true` and `deploy.test: true` in its
@@ -303,18 +303,15 @@ addresses and feeds the archive. So no program may push. The [owner decided](#ow
 - The gateway writes its access log to its own output, in the
   [form of the collector](edge-and-logs.md#audit-lines-of-the-gateway-and-of-user-service).
 - Only `iam-control` reads the store: in test directly, in prod only through a proxy with a login that shows it the lines
-  of the gateway (`vmauth`). The proxy does not exist yet.
+  of the gateway (`vmauth`). The add-on has the proxy; it is off until prod gets the store.
 
 The tenant `api-gateway` has the class `logs`, and `logs` is in `SHARED_NAMESPACES` of `scripts/platform_tenancy.py`, because
 one store serves a cluster. It mixes no data: test and prod are two clusters. **`egress` of a tenant knows no environment**, so
 prod gets the way out too, and there only the policy of the store is in between. That policy never names `api-gateway`.
 
-What is missing for test:
-
-1. The store is on, by [its own runbook](edge-and-logs.md#turn-on-the-log-store). The runbook needs an exception of its
-   own: PT014 must accept the Pod Security level `privileged` for the namespace `logs`.
-2. The rule for `iam-control` and the changes in api-gateway-service, by
-   [Let the API gateway read](edge-and-logs.md#let-the-api-gateway-read).
+In test the store is on, with the rule for `iam-control`. Its collector runs as root and its namespace has the Pod Security level
+`privileged`, both for the log directories of the node only (owner, 2026-12-28). What is missing are the changes in
+api-gateway-service, by [Let the API gateway read](edge-and-logs.md#let-the-api-gateway-read).
 
 ### Switch on the metrics
 

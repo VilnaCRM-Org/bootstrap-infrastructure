@@ -57,6 +57,9 @@ spec:
       name: holding-page
     - group: ''
       kind: Namespace
+      name: logs
+    - group: ''
+      kind: Namespace
       name: mail-test
     - group: ''
       kind: Namespace

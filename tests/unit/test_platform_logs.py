@@ -144,3 +144,36 @@ def test_the_archive_writes_to_the_bucket_with_the_long_lock() -> None:
     bucket = _yaml(CHART / "values.yaml")["archive"]["bucket"]
     assert bucket == "log-archive"
     assert f'"{bucket}"' in layout
+
+
+def test_only_the_collector_uses_the_rights_of_the_namespace() -> None:
+    """The level `privileged` of `logs` is for three directories and root, no more."""
+    templates = {
+        path.name: path.read_text(encoding="utf-8")
+        for path in sorted((CHART / "templates").iterdir())
+    }
+    loose = re.compile(
+        r"hostPath:|hostPort:|runAsUser: 0\b|runAsNonRoot: false|\badd:|procMount:"
+        r"|privileged: true|allowPrivilegeEscalation: true"
+        r"|host(?:Network|PID|IPC): true"
+    )
+    found = {name: sorted(loose.findall(text)) for name, text in templates.items()}
+    assert {name: hits for name, hits in found.items() if hits} == {
+        "collector.yaml": ["hostPath:"] * 3 + ["runAsUser: 0"]
+    }
+    collector = templates["collector.yaml"]
+    assert re.findall(r"hostPath:\s+path: (\S+)", collector) == [
+        "/var/log/pods",
+        "/var/log/kubernetes/audit",
+        "/var/lib/vector-logs",
+    ]
+    assert re.findall(
+        r"^kind: (Deployment|DaemonSet|\w*Job|StatefulSet)$", collector, re.M
+    ) == ["DaemonSet"]
+    # Each pod template of the chart drops every capability and forbids a new privilege.
+    for name, text in templates.items():
+        pods = len(re.findall(r"^\s*containers:", text, re.M))
+        assert text.count("drop: [ALL]") == pods, name
+        assert text.count("allowPrivilegeEscalation: false") == pods, name
+        # No part of a pod comes from the values, where this test would not see it.
+        assert not re.search(r"toYaml .*(?i:security|volume)", text), name

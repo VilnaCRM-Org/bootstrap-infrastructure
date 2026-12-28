@@ -192,7 +192,7 @@ addons:
       path: platform/addons/namespaces
       upstream: false
       version: 0.1.0
-      digest: sha256:ff93a3f27c6b65eaded693eabf11bec432d4e8205a8187f0289beefbb53cbc66
+      digest: sha256:72614a0d248c38b6bc9239e4d745aab448540b8d8bb3c3ac25b4ae775ca9b574
     # Own chart without images; released is the date of the pinned Kubernetes
     # 1.34.13, the only upstream it depends on.
     released: 2026-10-28
@@ -235,7 +235,7 @@ addons:
       path: platform/addons/cert-manager
       # renovate: datasource=helm registryUrl=https://charts.jetstack.io depName=cert-manager addon=cert-manager
       version: v1.21.4
-      digest: sha256:db8516de18177329cee4036da3aaed67d3fd39e48346a2e859f6eb33fced9056
+      digest: sha256:ac0769cd9aeaf2f6cfa6ba4b9692eff1f7eb6520f3e257ee9025b05fd6acf6a1
     released: 2026-12-17
     adopted: 2026-12-27
     images:
@@ -307,7 +307,7 @@ addons:
       path: platform/addons/databases
       # renovate: datasource=helm registryUrl=https://cloudnative-pg.github.io/charts depName=cloudnative-pg addon=databases
       version: 0.30.0
-      digest: sha256:cbc315df0c0675b9a51da1226f6d3904132e3b7e450f900d3cf306a6f8d7402a
+      digest: sha256:4e94b7fdd0256e1ac7d217cbf1023716d3ab2b9ee0d9ff75f7374a8fcd0631e7
     # CloudNativePG 1.31.0, the youngest part.
     released: 2026-12-10
     adopted: 2026-12-24
@@ -523,6 +523,29 @@ addons:
         # renovate: datasource=docker depName=docker.io/grafana/k6 addon=observability
         tag: 1.8.3
         digest: sha256:2cd9cd09e4119340a122aaf06f30cf3009c19db23b87954909fba0d3eda58e08
+  logs:
+    chart:
+      name: logs
+      source: local
+      path: platform/addons/logs
+      upstream: false
+      version: 0.1.0
+      digest: sha256:2aae2ba69ed14945260144ecf05d3adc60fdb2db77dc75f3bd94c79e7a8e9b6d
+    released: 2026-11-30
+    adopted: 2026-12-27
+    images:
+      - name: ghcr.io/vectordotdev/vector
+        # renovate: datasource=docker depName=ghcr.io/vectordotdev/vector addon=logs
+        tag: 0.63.0-distroless-static
+        digest: sha256:44d58adfe4f30fee3e4a565c6c196a5b51f8407790e7cd2980adc666bdd997c8
+      - name: quay.io/victoriametrics/victoria-logs
+        # renovate: datasource=docker depName=quay.io/victoriametrics/victoria-logs addon=logs
+        tag: v1.55.0
+        digest: sha256:7bec543b83cbff641e4b568c6f28d8e9cd779e4eab3add9f8806c32af23ea1e1
+      - name: docker.io/victoriametrics/vmauth
+        # renovate: datasource=docker depName=docker.io/victoriametrics/vmauth addon=logs
+        tag: v1.157.0
+        digest: sha256:f2691155bd12c39153ec26439e5d1b145f3bedc326d6b4c72965b06220f1c092
   cloudflared:
     chart:
       name: cloudflared
@@ -675,7 +698,7 @@ addons:
       path: platform/addons/kafka
       upstream: false
       version: 0.1.0
-      digest: sha256:62278ba49a5a00171676337329abb611f4786de35c2e11b982434b8953dcb57e
+      digest: sha256:25ff3009b9fe1124a4fe0ba47bc030f4d9734406421e8ca9c7ca92a999931d3b
     released: 2026-10-20
     adopted: 2026-12-23
     images:

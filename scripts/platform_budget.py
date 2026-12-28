@@ -52,6 +52,7 @@ SHARES = {
     "databases": 2790,
     "edge": 210,
     "kafka": 3260,
+    "logs": 390,
     "mail-test": 35,
     "observability": 800,
     "release-report": 55,
