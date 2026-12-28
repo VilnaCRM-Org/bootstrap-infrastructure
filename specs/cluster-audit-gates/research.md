@@ -28,7 +28,8 @@ of user-service, so to the chart of another repository.
 - **The node `main-3` of prod uses 5 to 10 times more CPU for the same work** than the two others
   (Kafka, CoreDNS, Sentinel, Valkey, PostgreSQL). That looks like a slow or a shared host. It is not
   a matter of this change and needs a look of its own.
-- **Argo CD uses more than its share** of the memory plan: about 580 MB against 450 MB.
+- **Argo CD used more than its share** of the memory plan: about 580 MB against 450 MB. The share is 950 MB now, with two pods
+  of two of its parts.
 - The operator of VictoriaMetrics may read a PodDisruptionBudget here and not write one. So the
   budget of vmalert is an object of the add-on, and no right grows.
 - Two vmalerts write every result twice. The documentation of VictoriaMetrics asks for

@@ -9,5 +9,5 @@ effect or does harm, and it says why.
 **Result:** fewer findings on the page of the audit, a reason in Git for each one that stays, and a
 check that refuses a new workload with the same fault before the merge.
 
-**Not in scope:** the charts of the services (list below), k3s itself, a higher memory plan, and any
+**Not in scope:** the charts of the services (list below), k3s itself, and any
 right that an account does not have today.

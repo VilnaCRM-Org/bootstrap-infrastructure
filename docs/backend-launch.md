@@ -234,8 +234,9 @@ and 905. Prod is judged with one node down. The limits of the plan are 60 percen
 | Their five Rollouts controllers | 0.25 CPU, 0.7 GB | 0.5 CPU, 1.3 GB |
 | Kafka, Valkey, databases, flags | 0.4 CPU, 2.2 GB | 1.2 CPU, 6.1 GB |
 | Mail catcher, Sealed Secrets | 0.02 CPU, 0.1 GB | 0.01 CPU, 0.03 GB |
-| **Sum of the requests** | **4.1 CPU (51 %), 10.0 GB (42 %)** | **8.3 CPU (52 %), 17.8 GB (37 %)** |
-| If every memory limit is reached | 19.4 GB (81 %) | 36.1 GB (75 %) |
+| Second pods and true requests after the [audit](../specs/cluster-audit-gates/architecture.md#memory) | 0.2 CPU, 0.2 GB | 0.4 CPU, 0.8 GB |
+| **Sum of the requests** | **4.3 CPU (54 %), 10.2 GB (43 %)** | **8.7 CPU (54 %), 18.6 GB (39 %)** |
+| If every memory limit is reached | 21.9 GB (91 %) | 41.2 GB (86 %) |
 
 - core-service fits: at its peak 200m, 384 MiB, limits of 768 MiB in test, and 300m, 576 MiB, 1,152 MiB in prod.
 - **The gateway fits now, and not with much more.** Its chart asks for 150m and 224 MiB in test, 400m and 512 MiB in prod,

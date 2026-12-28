@@ -71,6 +71,8 @@ metrics:
     limits:
       cpu: "4"
       memory: 512Mi
+agent:
+  replicas: 2
 services:
   - name: website
     namespace: website

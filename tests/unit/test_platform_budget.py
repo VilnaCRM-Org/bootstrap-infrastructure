@@ -157,12 +157,12 @@ def test_a_container_without_a_request_is_refused() -> None:
             pb.addon_demand(name, docs, nodes=1)
 
 
-def test_the_share_of_argo_cd_counts_when_it_requests_less() -> None:
+def test_a_job_that_runs_once_is_not_counted() -> None:
     docs = [workload("Deployment", resources("32Mi"))]
     counted = pb.addon_demand("argocd", docs, nodes=1)
-    assert (counted.memory, counted.limit) == (450e6, 450e6)
-    assert pb.addon_demand("argocd", [], nodes=1) == pb.Demand()
+    assert counted.memory == 32 * MIB
     assert pb.addon_demand("argocd", [workload("Job"), *docs], nodes=1) == counted
+    assert pb.addon_demand("argocd", [], nodes=1) == pb.Demand()
 
 
 @pytest.mark.parametrize(

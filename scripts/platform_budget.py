@@ -32,19 +32,21 @@ CPU_SHARE = 0.70
 # are estimates until they are measured on the clusters.
 SYSTEM_MEMORY = {"test": 2_350_000_000, "prod": 1_034_000_000}
 # The share of each add-on in MB, from the memory plan in migration-strategy.md, 10.2.
-# These request more than that plan, and nobody has measured yet that less is enough:
-# Argo Rollouts 268 (plan 70), cloudflared 134 (100), edge 210 (200) and Sealed
-# Secrets (40). The plan does not know holding-page, status-page, uptime-page,
-# cluster-view, mail-test and the controllers argo-rollouts-crm,
-# argo-rollouts-user-service and argo-rollouts-api-gateway, which get what the first
-# one has.
+# Argo CD (plan 450) requests what it was measured to use, and prod runs two pods of its
+# repo-server and ApplicationSet controller. The plan of 800 for observability has grown
+# by the second pods of vmagent and vmalert. These request more than the plan, and
+# nobody has measured yet that less is enough: Argo Rollouts 268 (plan 70), cloudflared
+# 134 (100), edge 210 (200) and Sealed Secrets (40). The plan does not know
+# holding-page, status-page, uptime-page, cluster-view, mail-test and the controllers
+# argo-rollouts-crm, argo-rollouts-user-service and argo-rollouts-api-gateway, which
+# get what the first one has.
 # In prod three brokers request 3557 with the Job that copies the certificate and with
 # their metrics, which are off (plan 2400), the pods of Valkey 671 with their metrics,
 # which are off (638), and the databases 2215 with the sidecars, and 604 more for the
 # copy of a restore. The scratch cluster of restore-drill needs the same 604 for some
 # minutes a week.
 SHARES = {
-    "argocd": 450,
+    "argocd": 950,
     "backup-copy": 70,
     "argo-rollouts": 270,
     "argo-rollouts-crm": 270,
@@ -57,8 +59,8 @@ SHARES = {
     "kafka": 3560,
     "logs": 390,
     "mail-test": 35,
-    "observability": 800,
-    "release-report": 55,
+    "observability": 950,
+    "release-report": 105,
     "replicator": 30,
     "restore-drill": 35,
     "sealed-secrets": 70,
@@ -68,9 +70,6 @@ SHARES = {
     "cluster-view": 105,
     "valkey": 680,
 }
-# Add-ons that use more than they request. Their share is the least that counts.
-# Argo CD: 428 MB requested in prod, about 580 MB used at rest on 2026-12-28.
-UNDER_REQUESTED = frozenset({"argocd"})
 # Add-ons with a one-time Job: the first Secret of Argo CD, the check of a restore.
 ONE_TIME_JOBS = frozenset({"argocd", "databases"})
 # Kinds of the VictoriaMetrics operator, and whether their pods have the reload sidecar.
@@ -213,16 +212,12 @@ def _workloads(
 def addon_demand(name: str, docs: Sequence[Mapping[Any, Any]], nodes: int) -> Demand:
     """Sum the pods of one add-on; every container needs a memory request."""
     total = Demand()
-    workloads = _workloads(name, docs, nodes)
-    for pods, containers in workloads:
+    for pods, containers in _workloads(name, docs, nodes):
         for resources in containers:
             one = _demand(resources)
             if not one.memory:
                 raise pt.UsageError(f"{name}: a container sets no memory request")
             total += one.times(pods)
-    if workloads and name in UNDER_REQUESTED:
-        share = SHARES[name] * 1e6
-        return Demand(max(total.memory, share), total.cpu, max(total.limit, share))
     return total
 
 

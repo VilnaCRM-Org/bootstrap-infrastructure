@@ -1,13 +1,18 @@
-{{- if and .Values.enabled (gt (int .Values.alert.replicas) 1) }}
-# Here and not in the VMAlert: the operator has no right to write a budget.
+{{- if .Values.enabled }}
+{{- range $name, $pods := dict "vmagent" .Values.agent.replicas "vmalert" .Values.alert.replicas }}
+{{- if gt (int $pods) 1 }}
+---
+# Here and not in the custom resource: the operator has no right to write a budget.
 apiVersion: policy/v1
 kind: PodDisruptionBudget
 metadata:
-  name: vmalert
+  name: {{ $name }}
 spec:
   maxUnavailable: 1
   unhealthyPodEvictionPolicy: AlwaysAllow
   selector:
     matchLabels:
-      {{- include "observability.podLabels" "vmalert" | nindent 6 }}
+      {{- include "observability.podLabels" $name | nindent 6 }}
+{{- end }}
+{{- end }}
 {{- end }}

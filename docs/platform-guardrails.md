@@ -12,7 +12,7 @@ whether the others become required. GR001 to GR007 look at the add-ons, not at
 | GR003 | A stateful object that the pull request no longer renders, without the label `approved-config-change` | the same job |
 | GR004 | A CRITICAL finding of Trivy in the rendered manifests without a reason | the same job |
 | GR005 | A reason that is malformed, that nothing needs, or that allows too much | the same job |
-| GR006 | A container without a CPU or memory request or limit, without a liveness or readiness probe, or that may run as root; a pod with a token that Kubernetes mounts by itself, or with a folder of the node; without a reason | the same job |
+| GR006 | An add-on that renders no workload in one of the two environments; a kind of an operator that the check does not know; a container without a CPU or memory request or limit, without a liveness or readiness probe, or that may run as root; a pod with a token that Kubernetes mounts by itself, or with a folder of the node; without a reason | the same job |
 | GR007 | One pod in prod, or two without a PodDisruptionBudget or a spread over the nodes; in both environments a budget that blocks a drain; without a reason | the same job |
 | Pin rule | A `uses:` that is not a full commit SHA | `Python static checks` |
 | Registers | A layer, add-on or team without an owner, a secret without a date, a control without evidence, a deleted control | `Cost delta and controls` |
@@ -51,17 +51,22 @@ the live clusters, before the merge. The names in `allow` are what the check pri
 | `root`, `host-path` | `runAsNonRoot: true` and another volume |
 | `single-replica` | Two pods in prod, when the program has no state or elects a leader. Look first at what two of them do twice: messages, samples, work |
 | `no-budget`, `no-spread` | A PodDisruptionBudget with `maxUnavailable: 1` and `unhealthyPodEvictionPolicy: AlwaysAllow`; `topologySpreadConstraints` over `kubernetes.io/hostname` |
+| `no-containers` | A pod template without a container is a mistake in the chart |
+| `unknown-kind` | Look at what the operator makes of the kind. Then add it to `NO_PODS`, or read it as its pods, in `scripts/platform_workloads.py` |
+| `renders no workload` | The chart hides its pods in that environment. An add-on that has none by design goes into `NO_WORKLOADS` of `scripts/platform_guardrails.py` |
 | `bad-budget` | Never a budget for one pod, two budgets for the same pods, or one that allows no eviction: a drain would wait for ever |
 
 A reason is for what cannot be fixed, or where the fix does nothing or does harm. It says why. When
-the cause goes away, GR005 asks to remove the entry.
+the cause goes away, GR005 asks to remove the entry. A reason that only test needs has `env: test`, so that it does
+not hide the same gap in prod.
 
 - **Test has one node**, so a second pod there protects nothing. GR007 asks for copies only in prod,
   and no add-on needs a reason for its one pod in test. The audit of the cluster view still shows them.
 - The check reads an operator's custom resource (CloudNativePG, Barman, VictoriaMetrics) as the pods
   that come out of it, and does not ask for what the operator always sets. That list is in
   `scripts/platform_workloads.py`; look at it again when an operator gets a new version. Any other
-  kind with a pod template is judged like a Deployment.
+  kind with a pod template is judged like a Deployment. A kind of a **new** operator, in an API group that the script
+  does not name and without a pod template, is not seen: add its group with the add-on.
 - It sees neither k3s with its own pods nor `platform/tenancy`. A service gets these rules from the
   [library chart](vilna-service-chart.md), where a CPU limit is optional.
 
