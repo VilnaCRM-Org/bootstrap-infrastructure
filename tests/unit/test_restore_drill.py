@@ -121,7 +121,10 @@ def test_a_difference_fails_the_database(
         ((50, 1), (51, 9), 6, ([], 0)),
         ((50, 1), (50, 1), 6, ([], 1)),
         ((50, 1), (51, 9), 4, (["q differs: 51 rows, the source has 50"], 0)),
-        ((50, 1), (0, 0), 6, (["q differs: 0 rows, the source has 50"], 0)),
+        ((50, 1), (0, 0), 6, (["q lost more rows than were written meanwhile"], 0)),
+        ((50, 1), (10, 9), 6, (["q lost more rows than were written meanwhile"], 0)),
+        ((50, 1), (48, 9), 6, ([], 0)),
+        ((50, 1), (0, 0), 54, (["q differs: 0 rows, the source has 50"], 0)),
     ],
 )
 def test_a_row_that_came_and_went_excuses_a_difference_but_no_empty_copy(
@@ -167,6 +170,34 @@ def test_a_busy_table_that_came_back_empty_is_reported(
     assert ("note: busy came back empty" in capsys.readouterr().out) is reported
     rd.judge(tmp_path, ["core", "users"], alone=False)
     assert ("FAIL users" in capsys.readouterr().out) is reported
+
+
+@pytest.mark.parametrize(
+    ("found", "after", "writes", "lost"),
+    [
+        ((10, 3), (51, 2), 1, True),
+        ((50, 3), (51, 2), 1, False),
+        ((10, 3), (9, 2), 41, False),
+        ((0, 0), (0, 0), 1, False),
+    ],
+)
+def test_a_busy_table_may_lose_only_as_many_rows_as_were_written(
+    tmp_path: Path,
+    found: tuple[int, int],
+    after: tuple[int, int],
+    writes: int,
+    lost: bool,
+) -> None:
+    """The last case is a table that was truncated, which counts no row."""
+    write(tmp_path, rd.SOURCE, {"busy": (50, 1)})
+    write(tmp_path, rd.RESTORED, {"busy": found})
+    write(tmp_path, rd.SOURCE_AFTER, {"busy": after}, writes=writes)
+    states = [
+        rd.read_state(tmp_path / label / "core.tsv")
+        for label in (rd.SOURCE, rd.RESTORED, rd.SOURCE_AFTER)
+    ]
+    problems, _ = rd.compare(*states)
+    assert any("lost more rows" in problem for problem in problems) is lost
 
 
 def test_a_database_without_a_quiet_table_is_reported(

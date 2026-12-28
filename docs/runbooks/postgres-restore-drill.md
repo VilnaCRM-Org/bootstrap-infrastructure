@@ -6,8 +6,8 @@ real loss, see [Restore PostgreSQL](postgres-restore.md). This page is the drill
 
 ## What it does
 
-The add-on `platform/addons/restore-drill` has the drill. **It is on in test, every hour until the first drills have passed, and
-off in prod.** Each run makes a scratch cluster from
+The add-on `platform/addons/restore-drill` has the drill. **It is on in test once a week, and in prod every day until the first
+drills have passed.** Each run makes a scratch cluster from
 the backups in R2, reads every table of every database, prints one line per database, and deletes the
 scratch cluster. It writes nothing to `pg` or to the backups, and it never restarts or changes `pg`.
 
@@ -21,7 +21,7 @@ scratch cluster. It writes nothing to `pg` or to the backups, and it never resta
 The scratch cluster needs about 600 MB of memory and a volume of 10 GiB for some minutes, on any server with room. It runs with the lowest priority,
 so it never pushes out another pod.
 
-It fails if a table is missing or different, or if a database has only busy tables and one came back empty, a database does not answer, the restored state is more than one WAL segment (16 MiB)
+It fails if a table is missing or different, if a table in use lost more rows than were written meanwhile, or if a database has only busy tables and one came back empty, a database does not answer, the restored state is more than one WAL segment (16 MiB)
 behind, `users` or `gateway` has no table at all, or the scratch cluster cannot be made or deleted.
 
 ### Read the result without a login
@@ -39,12 +39,22 @@ restore drill passed
 
 `<n>` is the time of the restore for the RTO. After a failure the first line is the reason if there was no copy. A pod that ended without a
 message was evicted, broke, or ran out of time. After a drill has passed once, a failed one shows the Application `restore-drill` as `Degraded` until the next one starts. Everything else is in the log.
-The pod is deleted a day later. After that the CronJob still has the time of the last drill that passed, `lastSuccessfulTime`.
+
+**A result does not stay for long.** The next drill with the same result deletes it, and a day after its end it goes in any case. After that the CronJob still has the time of the last drill that passed, `lastSuccessfulTime`.
 
 ### Start it by hand
 
 This needs a login that may create a Job ([emergency access](../kube-access.md#emergency-access)). All drills use the same scratch cluster, and a second
-one deletes that of the first. So start only while no other pod `restore-drill-latest-…` runs, and in test between 25 and 55 minutes after the hour:
+one deletes that of the first. So no other drill may run or start meanwhile:
+
+1. Set `restoreDrill.suspend: true` in the values of the environment, with the new digest, and merge it.
+2. Wait until this prints `true`, and until no pod `restore-drill-latest-…` is in the phase `Running` or `Pending`:
+
+```bash
+kubectl -n databases get cronjob restore-drill-latest -o jsonpath='{.spec.suspend}{"\n"}'
+```
+
+3. Start the drill and read its result:
 
 ```bash
 kubectl -n databases create job --from=cronjob/restore-drill-latest restore-drill-by-hand
@@ -55,7 +65,9 @@ kubectl -n databases logs job/restore-drill-by-hand -c verdict -f
 ```
 
 The first line, `restored in <n> seconds`, is the time of the restore for the RTO. If the log is not there yet, the steps before
-still run: `source`, `restore`, `restored`, `source-after`. Afterwards delete the job.
+still run: `source`, `restore`, `restored`, `source-after`.
+
+4. Delete the job, and set `restoreDrill.suspend: false` again, with the new digest. **Without that no drill runs any more.**
 
 ### Compare two clusters by hand
 
@@ -76,7 +88,7 @@ while sleep 1; do kubectl -n databases port-forward service/pg-restore-rw 5002:5
 python3 platform/addons/restore-drill/files/restore-drill/restore_drill.py check --source 127.0.0.1:5001 --restored 127.0.0.1:5002 --logins <dir> core gateway users
 ```
 
-Exit code 0 means that every table that did not change meanwhile is equal. A table that changed is only checked to be there; a note names it if it came
+Exit code 0 means that every table that did not change meanwhile is equal. A table that changed is checked to be there and not to have lost more rows than were written; a note names it if it came
 back empty. Stop the writes first if you must know that everything is equal. Exit code 1 means that something differs or does not
 answer.
 
@@ -87,11 +99,11 @@ objects, and `platform/rbac/restore-drill.yaml` pins its rights. It may create a
 Such a cluster could still mount a Secret or write into the archive, so the admission policy `vilna-restore-drill` allows only the scratch cluster of the
 chart. After an upgrade of the operator with a new default field the drill fails with `has a field that the drill does not use`: add the field to the list.
 
-1. Test: it is on. It starts 17 minutes after every hour. The message must end with `restore drill passed`. Write the date and the seconds
+1. Test: it is on, every Sunday at 02:17 UTC. The message must end with `restore drill passed`. Write the date and the seconds
    into [Times](#times).
-2. Prod, only after step 1, and when `pg` has a completed base backup: `enabled: true` in `values-prod.yaml`, with the new digest in
-   `platform/versions.yaml`. For a first run without a login set `schedule` to a time soon after the merge, in UTC. In the same change
-   set the schedule of test back to `17 2 * * 0`. After the first run set the one of prod back too. The three servers must be up,
+2. Prod: it is on, every day at 17:17 UTC, so that the first run needs no login. Before the switch is merged a drill of test must have passed,
+   `pg` must have a completed base backup, and each server the free space named below. After the first drills have passed set `schedule` in
+   `values-prod.yaml` back to `17 2 * * 0`, with the new digest in `platform/versions.yaml`. The three servers must be up,
    because the scratch cluster needs room. The copy lies on a disk that `pg` uses too, and nothing limits its size there. So each server
    needs free space of three times the size of the databases: `df -h /var/lib/rancher` on each server.
 3. After 15 days of backups add a second drill for the end of the recovery window to `values-prod.yaml`, and `CronJob/databases/restore-drill-window` to
@@ -108,8 +120,8 @@ If the pod of a drill is evicted or crashes, its scratch cluster stays until the
 that sync the drill **goes on**, because Argo CD does not remove the last objects of an add-on by itself. If a scratch cluster is left, delete it: `kubectl -n databases delete cluster pg-drill-latest`. **Never `pg`.**
 
 **No alarm reaches a person yet.** A failed drill is a failed Job. The issue and the page come from the alert bridge, S9.11. Until
-then add an alert on `kube_job_status_failed` for these jobs or look within a day of each drill:
-then its pod is deleted. After that a `lastSuccessfulTime` of the CronJob that is missing or older than its `lastScheduleTime` means that the last drill failed.
+then add an alert on `kube_job_status_failed` for these jobs or look within a day after
+each drill, and before the next one: then its pod is deleted. After that a `lastSuccessfulTime` of the CronJob that is missing or older than its `lastScheduleTime` means that the last drill failed.
 
 **A decision for the owner:** the weekly drill on the *test* cluster with the backups of *prod* (S38.8) puts personal data of
 prod on the test server. The safe default is that each cluster restores its own backups.

@@ -18,8 +18,7 @@ It never changes the backups or a table of a service. About 20 minutes, 7 of the
   [owner steps](../databases.md#owner-steps).
 - user-service does not write. Since 2026-12-27 it is switched on in test, so first do [With the service](#with-the-service).
 
-- The [hourly drill](postgres-restore-drill.md) of test starts 17 minutes after every hour and uses the same server for some minutes. Start this one about 25 minutes
-  after the hour. A cluster `pg-drill-latest` in step 1 belongs to that drill: wait until it is gone.
+- The [weekly drill](postgres-restore-drill.md) of test starts on Sunday at 02:17 UTC and uses the same server for some minutes. Do not start this one then. A cluster `pg-drill-latest` in step 1 belongs to that drill: wait until it is gone.
 - Nobody else does a drill: ask first, because both would use the same names. And `restore.enabled` is not `true` in
   `platform/addons/databases/values-test.yaml`, and no open pull request switches it on: else Argo CD owns the objects of the drill.
 
