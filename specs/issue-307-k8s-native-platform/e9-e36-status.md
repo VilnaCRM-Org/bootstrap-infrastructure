@@ -17,7 +17,7 @@ is a proposal, and the owner decides ([list](#proposed-drops)).
 | --- | --- | --- |
 | S9.1 (#468) Metrics store | Done | On in test and prod. The issue can be closed |
 | S9.2 (#469) Rules and Alertmanager | Done | The issue can be closed. The receiver is S36.17 |
-| S9.3 (#470) VictoriaLogs and Vector | Prepared | The add-on `logs`, on in test and off in prod ([Edge and logs](edge-logs-status.md)). Not seen on the cluster of test yet |
+| S9.3 (#470) VictoriaLogs and Vector | Prepared | The add-on `logs`, on in test and in prod ([Edge and logs](edge-logs-status.md)). Not seen on the cluster of test yet |
 | S9.4 (#471) alert-bridge | Code done, off | [Alert bridge](../../docs/alert-bridge.md): the program, its chart and the route, proven with the real vmalert and Alertmanager against a made-up GitHub. Open: the App of the owner, the published image, the add-on, and one real alert in test. The count of log lines needs the log store ([Edge and logs](../../docs/edge-and-logs.md)) |
 | S9.5 (#472) Interim AWS alert path | Closed | Superseded by ADR-47 |
 | S9.6 (#473) Flag relay and `flags-lint` | Partly done | This pull request: the relay as the add-on `flags`, off ([guide](../../docs/feature-flags.md)). Open: the switch-on, and `flags-lint` in the service repositories |

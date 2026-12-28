@@ -2,8 +2,8 @@
 
 Issues 470, 689, 690, 692, 694, 697 and 698 (S9.3, S36.7, S36.8, S36.10, S36.12, S36.15 and
 S36.16). **Only the country block is on in the stack files**; it was
-[applied](#apply-the-country-block) to test and prod on 2026-12-27. The add-on `logs` is on in the values of test. In prod it is
-off, no values file of the edge turns on an access log, and the rest of this page is off too. The state of each story and the open decisions are in
+[applied](#apply-the-country-block) to test and prod on 2026-12-27. The add-on `logs` is on in the values of test and,
+with the proxy, of prod. No values file of the edge turns on an access log, and the rest of this page is off too. The state of each story and the open decisions are in
 [the status table](../specs/issue-307-k8s-native-platform/edge-logs-status.md).
 
 | Part | Switch | Runs at | Way back |
@@ -411,8 +411,10 @@ and a filter in the request can only narrow it. The network policy admits only `
 and not `iam-control`. The login goes through the cluster without TLS, so use the password nowhere else. A heavy
 query still costs the store memory, as in test.
 
-1. The add-on is on in prod ([above](#turn-on-the-log-store)), and Sealed Secrets works in the namespace `logs` (step 2 of
-   [the archive](#turn-on-the-archive)).
+The add-on, its proxy and Sealed Secrets in the namespace `logs` came in one merge, and both sealed copies of the password are
+in the values. Steps 2 and 3 are for a new password.
+
+1. Sealed Secrets works in the namespace `logs`, which must exist before.
 2. The owner makes the password and seals it twice, with the certificate of prod: for the proxy and for the
    gateway. The first line that it prints is `proxy.encryptedPassword`, the second is
    `secrets.iam-control-log-store.encrypted` of `api-gateway-secrets`. Nothing prints the password:
@@ -425,7 +427,7 @@ query still costs the store memory, as in test.
    A request without a login and one with an empty password must both get a 401.
 4. The gateway gets `accessLog.queryUrl` of the table and `accessLog.queryLogin` with the user `iam-control` and its Secret.
 
-For a new password do steps 2 and 3 again. Once both Secrets have the new value, restart the Deployment `victoria-logs-gateway` and
+For a new password do steps 2 and 3. Once both Secrets have the new value, restart the Deployment `victoria-logs-gateway` and
 `iam-control`; until that restart the proxy takes the old password. Between the two `iam-control` is not ready.
 
 ## Turn on the reading of the blocks
