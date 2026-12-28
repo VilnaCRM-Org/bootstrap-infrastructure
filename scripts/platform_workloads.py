@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 Object = Mapping[Any, Any]
+APPS_V1 = "apps/v1"
 VM_GROUP = "operator.victoriametrics.com"
 CNPG_GROUP = "postgresql.cnpg.io"
 BARMAN_GROUP = "barmancloud.cnpg.io"
@@ -59,10 +60,10 @@ NO_PODS = {
 # A pod of these always exists, also when the manifest names no container.
 BUILT_IN = frozenset(
     {
-        ("apps/v1", "DaemonSet"),
-        ("apps/v1", "Deployment"),
-        ("apps/v1", "ReplicaSet"),
-        ("apps/v1", "StatefulSet"),
+        (APPS_V1, "DaemonSet"),
+        (APPS_V1, "Deployment"),
+        (APPS_V1, "ReplicaSet"),
+        (APPS_V1, "StatefulSet"),
         ("batch/v1", "CronJob"),
         ("batch/v1", "Job"),
         ("v1", "Pod"),
