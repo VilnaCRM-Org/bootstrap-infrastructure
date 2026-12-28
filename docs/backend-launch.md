@@ -17,7 +17,7 @@ them still needs and from whom, and the order in which they are switched on in t
 | user-service | Tenant, controller, Sealed Secrets, mail catcher, Schemathesis, metrics of its pods, release check | Databases, Kafka, Valkey, flags; merge of its pull request, its sealed values; first reviewed commit |
 | notification-service | Tenant, controller, Sealed Secrets, metrics of its pods, release check | Kafka with the right to read `notifications` and the topic of core-service, another place for its unread count, Valkey history; merge of its pull request, its sealed values; first reviewed commit |
 | core-service | Tenant with port 9090, controller, Sealed Secrets, metrics of its pods, release check | Databases with two logins, Valkey; public key of user-service, sealed values; first reviewed commit |
-| api-gateway | Tenant with `deploy.test` and `deploy.prod` on, controller, host `api`, load, recording rules, rights at the Kubernetes API, Jobs and monitoring in its project, a place for its secrets, two database logins, log store. [What is on](#the-gateway-in-test) | Its sealed values, its first image and the first reviewed commit |
+| api-gateway | Tenant with `deploy.test` and `deploy.prod` on, controller, host `api`, load, recording rules, rights at the Kubernetes API, Jobs and monitoring in its project, a place for its secrets, two database logins, log store. [What is on](#the-gateway-in-test) | The four sealed values of Kafka in its own chart, the public key of user-service, its first administrator, its first image and the first reviewed commit |
 
 ## What the merge does
 
@@ -43,7 +43,7 @@ has the public keys of the tokens. Its namespace has a route, and Traefik v3.8.3
 routes. The owner accepted that only while no Secret is there ([ADR-52](edge.md#access-of-traefik)). Taking this right from
 Traefik does not work: without it, it loads no route at all.
 
-**The owner chose option 1 on 2026-12-26.** Its platform side is on, without a sealed value yet. Options 2 and 3 are not built.
+**The owner chose option 1 on 2026-12-26.** Its platform side is on, in test with the sealed values, in prod without one yet. Options 2 and 3 are not built.
 
 | Option | How | Risk and cost |
 | --- | --- | --- |
@@ -417,7 +417,7 @@ Step 5 needs only the certificate from the escrow file, so it can run beside ste
 | b | A second release, whose canary is the first one in prod, then a [rollback](service-release.md#roll-back) | Needs a |
 | c | Somebody gets the alerts of prod ([today nobody does](observability.md#who-sees-an-alert)) | Nobody is hurt by an outage. Until then look at the state by hand |
 | d | A restore that was tried and the locked copy of the backups. [Databases](databases.md) asks for the copy before the cluster, so this needs a yes of the owner | There is no data of users. Both come before the first row of a user |
-| e | A week of Kafka and Valkey in test, exporters for their metrics (that of Kafka is built, off), and more than 100 MB for Valkey. [Kafka](kafka.md) and [Valkey](valkey.md) ask for the exporters before prod, so this needs a yes of the owner | The same |
+| e | A week of Kafka and Valkey in test, exporters for their metrics (both are built, off), and more than 100 MB for Valkey. [Kafka](kafka.md) and [Valkey](valkey.md) ask for the exporters before prod, so this needs a yes of the owner | The same |
 | f | The account at `smtp-relay.brevo.com` with SPF, DKIM and DMARC | The service starts without a login when `SMTP_USERNAME` and the sealed `SMTP_PASSWORD` are both left out. The values of prod still name a placeholder for the first: remove it. No mail arrives then. For more than 300 mails a day it needs a paid plan |
 | g | The flag relay in prod. The owner keeps it off until a second way to stop a flag exists. Then `deploy/flags/prod.yaml`, a token of the relay and the steps QA, 1, 5, 25, 50 and 100 % (`docs/exposure-ladder.md` in user-service) | Every flag has its default, which is off |
 | h | A narrow `GATEWAY_TRUSTED_CIDRS`; today it is the whole pod network | Only the gateway may connect, and it does not run in prod |

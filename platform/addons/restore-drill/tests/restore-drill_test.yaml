@@ -1,0 +1,144 @@
+suite: restore drill
+templates: [templates/restore-drill.yaml]
+release: {name: restore-drill, namespace: restore-drill}
+tests:
+  - it: renders nothing with the committed values
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: needs an image with a digest
+    values: [restore-drill_on.yaml]
+    set: {image.digest: ""}
+    asserts:
+      - failedTemplate: {errorPattern: sha256 digest}
+  - it: needs a database
+    values: [restore-drill_on.yaml]
+    set: {databases: null}
+    asserts:
+      - failedTemplate: {errorPattern: at least one entry in databases}
+  - it: compares the newest state with the source, and always ends with the verdict
+    values: [restore-drill_on.yaml]
+    documentSelector: {path: metadata.name, value: restore-drill-latest}
+    asserts:
+      - isKind: {of: CronJob}
+      - equal: {path: spec.schedule, value: "17 2 * * 0"}
+      - equal: {path: spec.concurrencyPolicy, value: Forbid}
+      - equal: {path: spec.jobTemplate.spec.backoffLimit, value: 0}
+      - equal: {path: spec.jobTemplate.spec.activeDeadlineSeconds, value: 5400}
+      - equal: {path: "spec.jobTemplate.spec.template.spec.initContainers[0].name", value: source}
+      - equal: {path: "spec.jobTemplate.spec.template.spec.initContainers[1].name", value: restore}
+      - equal: {path: "spec.jobTemplate.spec.template.spec.initContainers[2].name", value: restored}
+      - equal: {path: "spec.jobTemplate.spec.template.spec.initContainers[3].name", value: source-after}
+      - equal: {path: "spec.jobTemplate.spec.template.spec.containers[0].name", value: verdict}
+      - notContains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].command
+          content: --alone
+  - it: gives the token only to the steps that call the API, and them no password
+    values: [restore-drill_on.yaml]
+    documentSelector: {path: metadata.name, value: restore-drill-latest}
+    asserts:
+      - equal: {path: spec.jobTemplate.spec.template.spec.automountServiceAccountToken, value: false}
+      - notContains:
+          path: spec.jobTemplate.spec.template.spec.initContainers[0].volumeMounts
+          content: {name: token, mountPath: /var/run/secrets/restore-drill, readOnly: true}
+      - notContains:
+          path: spec.jobTemplate.spec.template.spec.initContainers[1].volumeMounts
+          content: {name: logins, mountPath: /logins, readOnly: true}
+      - notContains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].volumeMounts
+          content: {name: logins, mountPath: /logins, readOnly: true}
+  - it: an old target is only read, because the source has moved on
+    values: [restore-drill_on.yaml]
+    set: {restoreDrill.drills.window: {schedule: "17 4 * * 0", ageHours: 335}}
+    documentSelector: {path: metadata.name, value: restore-drill-window}
+    asserts:
+      - lengthEqual: {path: spec.jobTemplate.spec.template.spec.initContainers, count: 2}
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.initContainers[0].command
+          content: --age-hours=335
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].command
+          content: --alone
+  - it: may delete only its own scratch clusters and read no Secret
+    values: [restore-drill_on.yaml]
+    documentSelector: {path: kind, value: Role}
+    asserts:
+      - equal:
+          path: rules
+          value:
+            - {apiGroups: [postgresql.cnpg.io], resources: [clusters], verbs: [create]}
+            - apiGroups: [postgresql.cnpg.io]
+              resources: [clusters]
+              resourceNames: [pg-drill-latest]
+              verbs: [get, delete]
+  - it: the scratch cluster reads the archive of its major version and never writes one
+    values: [restore-drill_on.yaml]
+    documentSelector: {path: 'data["cluster-latest.json"]'}
+    asserts:
+      - matchRegex: {path: 'data["cluster-latest.json"]', pattern: '"serverName": "pg-19"'}
+      - notMatchRegex: {path: 'data["cluster-latest.json"]', pattern: 'isWALArchiver|"plugins"'}
+      - matchRegex: {path: 'data["cluster-latest.json"]', pattern: '"name": "pg-drill-latest"'}
+  - it: sends no report until that is turned on
+    values: [restore-drill_on.yaml]
+    asserts:
+      - notContains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].command
+          content: --drill=latest
+        documentSelector: {path: metadata.name, value: restore-drill-latest}
+      - lengthEqual: {path: spec.egress, count: 1}
+        documentIndex: 5
+  - it: sends the verdict to alert-bridge
+    values: [restore-drill_on.yaml]
+    set: {restoreDrill.report: true}
+    asserts:
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].command
+          content: --drill=latest
+        documentSelector: {path: metadata.name, value: restore-drill-latest}
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].command
+          content: --report=http://alert-bridge.alert-bridge.svc:8082/drills
+        documentSelector: {path: metadata.name, value: restore-drill-latest}
+      - equal: {path: "spec.egress[1].ports[0].port", value: 8082}
+        documentSelector: {path: 'spec.podSelector.matchLabels["app.kubernetes.io/name"]', value: restore-drill}
+  - it: writes only into the namespace of the databases
+    values: [restore-drill_on.yaml]
+    asserts:
+      - equal: {path: metadata.namespace, value: databases}
+  - it: needs a drill, because a Role without names would reach every cluster
+    values: [restore-drill_on.yaml]
+    set: {restoreDrill.drills: null}
+    asserts:
+      - failedTemplate: {errorPattern: at least one drill}
+  - it: lets a drill that compares reach pg
+    values: [restore-drill_on.yaml]
+    documentSelector: {path: metadata.name, value: restore-drill-source}
+    asserts:
+      - isKind: {of: NetworkPolicy}
+  - it: refuses to compare an old state
+    values: [restore-drill_on.yaml]
+    set: {restoreDrill.drills.latest.ageHours: 5}
+    asserts:
+      - failedTemplate: {errorPattern: cannot compare}
+  - it: never reaches pg in prod
+    values: [../values-prod.yaml]
+    set: {enabled: true}
+    asserts:
+      - hasDocuments: {count: 9}
+      - lengthEqual: {path: spec.jobTemplate.spec.template.spec.initContainers, count: 2}
+        documentIndex: 8
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.initContainers[1].command
+          content: pg-drill-latest-rw
+        documentIndex: 8
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].command
+          content: --alone
+        documentIndex: 8
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.initContainers[0].command
+          content: --age-hours=0
+        documentIndex: 8
+      - equal:
+          path: spec.egress[0].to[0].podSelector.matchExpressions[0].values
+          value: [pg-drill-latest]
+        documentIndex: 5

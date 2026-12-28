@@ -1,7 +1,0 @@
-backupCopy:
-  enabled: true
-  accountId: "00000000000000000000000000000000"
-  pythonImage:
-    repository: docker.io/library/python
-    tag: 3.14.10-alpine3.24
-    digest: sha256:1111111111111111111111111111111111111111111111111111111111111111

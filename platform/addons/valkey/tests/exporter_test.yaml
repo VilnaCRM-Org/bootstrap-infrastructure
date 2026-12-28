@@ -1,0 +1,61 @@
+suite: metrics of valkey
+templates:
+  - templates/exporter.yaml
+release: {name: valkey, namespace: valkey}
+values: [../values-prod.yaml]
+set: {enabled: true, exporter.enabled: true}
+tests:
+  - it: is off in test and prod until its password is sealed
+    set: {exporter.enabled: false}
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: is off together with the stores
+    set: {enabled: false}
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: verifies the stores and may change nothing in them
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - contains: {path: 'spec.template.spec.containers[0].args', content: --redis.user=exporter}
+      - contains: {path: 'spec.template.spec.containers[0].args', content: --tls-ca-cert-file=/tls/ca.crt}
+      - contains: {path: 'spec.template.spec.containers[0].args', content: --config-command=-}
+      - notContains: {path: 'spec.template.spec.containers[0].args', content: --skip-tls-verification}
+      - equal: {path: 'spec.template.spec.volumes[0].secret.items', value: [{key: ca.crt, path: ca.crt}]}
+      - equal: {path: 'spec.template.spec.containers[0].env[0].valueFrom.secretKeyRef.name', value: valkey-exporter}
+      - equal: {path: spec.template.spec.automountServiceAccountToken, value: false}
+      - matchRegex: {path: 'spec.template.spec.containers[0].image', pattern: '^docker\.io/oliver006/redis_exporter:v1\.100\.0@sha256:[0-9a-f]{64}$'}
+  - it: shows the metrics only to vmagent
+    documentSelector: {path: '$[?(@.kind == "NetworkPolicy")].metadata.name', value: valkey-exporter}
+    asserts:
+      - equal:
+          path: spec.ingress
+          value:
+            - from:
+                - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: observability}}
+                  podSelector: {matchLabels: {app.kubernetes.io/name: vmagent}}
+              ports: [{protocol: TCP, port: 9121}]
+  - it: lets nobody into the Job that holds the password of the platform
+    documentSelector: {path: '$[?(@.kind == "NetworkPolicy")].metadata.name', value: exporter-user}
+    asserts:
+      - equal: {path: spec.policyTypes, value: [Ingress, Egress]}
+      - notExists: {path: spec.ingress}
+      - lengthEqual: {path: spec.egress, count: 2}
+  - it: gives the user to every pod of both stores, with one key of the other Secret
+    documentSelector: {path: kind, value: CronJob}
+    asserts:
+      - equal:
+          path: spec.jobTemplate.spec.template.spec.containers[0].command
+          value: [/bin/sh, /app/exporter-user.sh, valkey-0, valkey-1, valkey-history-0, valkey-history-1]
+      - equal:
+          path: spec.jobTemplate.spec.template.spec.volumes[1].projected.sources
+          value:
+            - secret: {name: valkey-acl, items: [{key: platform, path: platform/password}]}
+            - secret: {name: valkey-exporter, items: [{key: password, path: exporter/password}]}
+            - secret: {name: valkey-tls, items: [{key: ca.crt, path: ca/ca.crt}]}
+      - equal: {path: spec.concurrencyPolicy, value: Forbid}
+      - equal: {path: spec.schedule, value: "8-59/10 * * * *"}
+      - equal: {path: spec.jobTemplate.spec.template.spec.automountServiceAccountToken, value: false}
+  - it: refuses an exporter without a digest
+    set: {exporter.image.digest: ""}
+    asserts:
+      - failedTemplate: {errorPattern: exporter.image.digest must match}

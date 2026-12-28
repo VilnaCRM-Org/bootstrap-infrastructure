@@ -1,0 +1,4 @@
+# The add-on cluster-dns renders no RBAC (PT015).
+local: []
+test: []
+prod: []

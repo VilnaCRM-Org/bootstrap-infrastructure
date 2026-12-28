@@ -99,6 +99,11 @@ tests:
     template: templates/statefulsets.yaml
     asserts:
       - failedTemplate: {errorPattern: bad user name}
+  - it: refuses a service with the name of the user of the metrics
+    set: {enabled: true, users.cache: [{name: exporter, keys: ['us:*']}]}
+    template: templates/statefulsets.yaml
+    asserts:
+      - failedTemplate: {errorPattern: bad user name}
   - it: refuses a third replica
     set: {enabled: true, replicas: 3}
     template: templates/statefulsets.yaml

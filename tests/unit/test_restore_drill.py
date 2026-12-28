@@ -1,4 +1,4 @@
-"""Tests of the restore drill script (charts/restore-drill, issues 603 and 604)."""
+"""Tests of the restore drill (add-on `restore-drill`, issues 603 and 604)."""
 
 from __future__ import annotations
 
@@ -14,13 +14,18 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 
-FILES = Path(__file__).resolve().parents[2] / "charts/restore-drill/files/restore-drill"
+ADDONS = Path(__file__).resolve().parents[2] / "platform/addons"
+FILES = ADDONS / "restore-drill/files/restore-drill"
 SPEC = importlib.util.spec_from_file_location("rd", FILES / "restore_drill.py")
 assert SPEC and SPEC.loader
 rd: Any = importlib.util.module_from_spec(SPEC)
 sys.modules["rd"] = rd  # the dataclasses look their module up
-SPEC.loader.exec_module(rd)
+with pytest.MonkeyPatch.context() as patch:
+    # A pinned chart may hold no __pycache__.
+    patch.setattr(sys, "dont_write_bytecode", True)
+    SPEC.loader.exec_module(rd)
 
 LSN = 100 * rd.SEGMENT
 PATH = "/apis/postgresql.cnpg.io/v1/namespaces/databases/clusters"
@@ -496,3 +501,26 @@ def test_the_command_line_names_what_is_missing(
         runpy.run_path(str(FILES / "restore_drill.py"), run_name="__main__")
     assert exit_info.value.code == 2
     assert "restore,verdict,check" in capsys.readouterr().err
+
+
+def test_the_drill_repeats_what_the_databases_say() -> None:
+    """Another image, a missing database or a smaller limit would fail the restore."""
+    drill, databases = (
+        yaml.safe_load((ADDONS / name / "values.yaml").read_text("utf-8"))
+        for name in ("restore-drill", "databases")
+    )
+    assert drill["cluster"]["image"] == databases["cluster"]["image"]
+    assert drill["cluster"]["parameters"] == databases["cluster"]["parameters"]
+    assert drill["databases"] == sorted(databases["databases"])
+    for env in ("test", "prod"):
+        own = yaml.safe_load((ADDONS / f"databases/values-{env}.yaml").read_text())
+        assert set(own["databases"]) <= set(drill["databases"])
+        assert not {"image", "parameters"} & own["cluster"].keys()
+
+
+def test_a_drill_of_prod_never_compares() -> None:
+    """With ``compare`` a drill connects to `pg` and gets a rule for it."""
+    values = yaml.safe_load((ADDONS / "restore-drill/values-prod.yaml").read_text())
+    drills = values["restoreDrill"]["drills"].values()
+    assert drills
+    assert not any("compare" in drill for drill in drills)
