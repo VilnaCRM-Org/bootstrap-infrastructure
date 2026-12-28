@@ -2,8 +2,8 @@
 
 Issues 470, 689, 690, 692, 694, 697 and 698 (S9.3, S36.7, S36.8, S36.10, S36.12, S36.15 and
 S36.16). **Only the country block is on in the stack files**; it was
-[applied](#apply-the-country-block) to test and prod on 2026-12-27. The add-on `logs` is on in the values of test. In prod it is
-off, no values file of the edge turns on an access log, and the rest of this page is off too. The state of each story and the open decisions are in
+[applied](#apply-the-country-block) to test and prod on 2026-12-27. The add-on `logs` is on in the values of test and,
+with the proxy, of prod. No values file of the edge turns on an access log, and the rest of this page is off too. The state of each story and the open decisions are in
 [the status table](../specs/issue-307-k8s-native-platform/edge-logs-status.md).
 
 | Part | Switch | Runs at | Way back |
@@ -331,7 +331,7 @@ The policy is `scripts/k3s_audit_policy.yaml`. It has less than the story asks f
 
 The add-on is `platform/addons/logs`, and Argo CD deploys it with its pin in `platform/versions.yaml`. Do these steps in this
 order, each in a pull request of its own, first for test. Test took steps 1 and 2 in one merge; if the add-on is then
-faster than its namespace, a [manual sync](platform-tree.md#if-the-first-sync-fails) helps. Prod takes them one by one. Argo CD tries a failed sync five times in 155 seconds and then
+faster than its namespace, a [manual sync](platform-tree.md#if-the-first-sync-fails) helps. Prod takes two merges (step 4). Argo CD tries a failed sync five times in 155 seconds and then
 waits for the next commit, so a later step must find the earlier one in the cluster. The exact lines are in
 [the hand-over](../specs/issue-356-api-gateway-launch/logs-handover.md).
 
@@ -344,7 +344,8 @@ waits for the next commit, so a later step must find the earlier one in the clus
    `targets`, and `logs` in `watch` and in `watchNamespaces` of the operator, with the project and
    `platform/rbac/observability.yaml` (PT008, PT015). This restarts the operator and probably vmagent, so follow
    [the rule for the canaries](backend-launch.md#switch-on-the-metrics). Check the alerts.
-4. The same in prod, with `enabled: true` in `values-prod.yaml` last, after some days in test.
+4. The same in prod. Its namespace came first, with the platform parts of the gateway. The rest is one merge, the switch of
+   [the gateway in prod](backend-launch.md#the-gateway-in-prod): none of these parts fails while another one is still missing.
 
 Search from an admin machine, through Cloudflare Access:
 

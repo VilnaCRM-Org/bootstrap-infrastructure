@@ -261,6 +261,7 @@ ADDON_EXTRA_NAMESPACES: dict[str, tuple[str, ...]] = {
         "databases",
         "kafka",
         "kafka-test",
+        "logs",
         "observability",
         "valkey",
         "valkey-test",
