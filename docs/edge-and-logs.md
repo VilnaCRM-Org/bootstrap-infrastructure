@@ -12,7 +12,7 @@ off, no values file of the edge turns on an access log, and the rest of this pag
 | Cache rules of the frontends | `contabo-clusters:edgeCdn` | Cloudflare | `enabled: false` |
 | Audit log of the API server | `contabo-clusters:apiAudit` | node, at its next reinstall | remove the key, reinstall |
 | Access log of the edge | `traefik.accessLog` of the edge add-on | Traefik | remove the values |
-| Log store and collector | `platform/addons/logs` | cluster | `enabled: false`, after [the gateway](#let-the-api-gateway-read). The StatefulSet `victoria-logs` stays until a person deletes it |
+| Log store and collector | `platform/addons/logs` | cluster | `enabled: false`, after [the gateway](#let-the-api-gateway-read). The store and its two network policies [stay](#remove-the-log-store) |
 | Reading the blocked requests from Cloudflare | `blocks.enabled` of that chart | cluster, one pod | `false` |
 | Way for `iam-control` of the API gateway to the log store, test only | `gateway.enabled` of that chart | network policy | `false`, see [below](#let-the-api-gateway-read) |
 | The same way in prod, through a proxy with a login | `proxy.enabled` of that chart | cluster, one pod | `false` |
@@ -21,6 +21,20 @@ off, no values file of the edge turns on an access log, and the rest of this pag
 A unit test says for each part whether it is on or off, in `tests/unit/test_platform_logs.py` or
 `tests/unit/test_contabo_clusters_edge_switches_program.py`. The pull request that turns a part on
 changes that test too.
+
+### Remove the log store
+
+`enabled: false` stops the collector and closes the way of the gateway. The StatefulSet `victoria-logs` and the policies
+`default-deny` and `victoria-logs` stay, because the store has no login. A person then removes them, the store with its lines
+first:
+
+```bash
+kubectl -n logs delete statefulset,pvc -l app.kubernetes.io/name=victoria-logs --cascade=foreground --wait
+```
+
+```bash
+kubectl -n logs delete networkpolicy default-deny victoria-logs
+```
 
 After the way back of the log chart, delete `/var/lib/vector-logs` on each node: it holds the read
 positions and the lines that were still waiting.

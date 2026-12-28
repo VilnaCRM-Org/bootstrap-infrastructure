@@ -1,10 +1,13 @@
 {{- if .Values.enabled }}
 # The store has no login, so these policies are its access control. A person reads logs
-# with `kubectl port-forward`, which comes from the node.
+# with `kubectl port-forward`, which comes from the node. The first two stay as long as the
+# store does, also when the add-on is off.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: default-deny
+  annotations:
+    {{- toYaml .Values.store.annotations | nindent 4 }}
 spec:
   podSelector: {}
   policyTypes: [Ingress, Egress]
@@ -13,6 +16,8 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: victoria-logs
+  annotations:
+    {{- toYaml .Values.store.annotations | nindent 4 }}
 spec:
   podSelector:
     matchLabels:
