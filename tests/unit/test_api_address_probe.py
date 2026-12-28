@@ -21,7 +21,7 @@ HOST = "api.vilnacrm.com"
 OWN = "203.0.113.7"
 TEST = "api.vilnacrmtest.com"
 LOGIN = "aaa.bbb.ccc"
-GATEWAY = {"X-IAM-Policy-Version": "7"}
+GATEWAY = {probe.MARKER: "7"}
 
 
 def _message(values: dict[str, str]) -> email.message.Message:
