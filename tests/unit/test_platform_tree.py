@@ -2940,6 +2940,90 @@ def test_pt019_a_password_keeps_its_type_and_scope(copies: Path, scope: str) -> 
     assert ends(doc) == strict
 
 
+PLAIN = "must hold nothing but the username in plain text"
+EXTRAS = "must hold the sealed key url, a name and a namespace, and nothing else"
+
+
+def address() -> dict[str, Any]:
+    meta = {"name": "alertmanager-slack", "namespace": "observability"}
+    spec = {
+        "encryptedData": {"url": "AgA"},
+        "template": {"metadata": dict(meta), "type": "Opaque"},
+    }
+    return {"kind": "SealedSecret", "metadata": dict(meta), "spec": spec}
+
+
+@pytest.mark.parametrize(
+    ("path", "value", "message"),
+    [
+        ("spec.template.type", "x", "must become a Secret of the type Opaque"),
+        ("spec.template.data", {"url": "plain"}, PLAIN),
+        ("spec.template.data", {"username": "x"}, EXTRAS),
+        ("spec.encryptedData.other", "AgA", EXTRAS),
+        ("spec.encryptedData", None, EXTRAS),
+        ("spec.data", "AgA", EXTRAS),
+        ("spec.template.immutable", True, EXTRAS),
+        ("spec.template.metadata.annotations", {"replicate-to": "website"}, EXTRAS),
+        (
+            "metadata.annotations",
+            {"sealedsecrets.bitnami.com/cluster-wide": "true"},
+            "must keep the strict scope of its sealed value",
+        ),
+    ],
+)
+def test_pt019_the_address_of_the_receiver_holds_one_sealed_key(
+    copies: Path, path: str, value: Any, message: str
+) -> None:
+    """One name is excepted from the rule for passwords, in every environment."""
+    assert copy_problems(copies, address()) == []
+    doc = address()
+    *parents, last = path.split(".")
+    place: Any = doc
+    for key in parents:
+        place = place[key]
+    place[last] = value
+    problems = copy_problems(copies, doc)
+    assert len(problems) == len(pt.ENVIRONMENTS)
+    assert all(item.endswith(f": {message}") for item in problems)
+
+
+def test_pt019_another_name_is_no_exception(copies: Path) -> None:
+    other = address()
+    other["metadata"]["name"] = "extra"
+    assert len(copy_problems(copies, other)) == len(pt.ENVIRONMENTS)
+
+
+def test_pt019_a_password_is_never_plain_text(copies: Path) -> None:
+    problems = copy_problems(copies, sealed("website", data={"password": "plain"}))
+    assert [item for item in problems if " test: " not in item and PLAIN in item]
+    named = copy_problems(copies, sealed("website", data={"username": "x"}))
+    assert not [item for item in named if " test: " not in item]
+
+
+@pytest.mark.parametrize("env", pt.ENVIRONMENTS)
+def test_the_receiver_is_on_only_with_its_address(env: str) -> None:
+    """Else Argo CD shows an empty Application as Healthy, and no Secret exists."""
+    base = load(ROOT, "platform/addons/alert-receiver/values.yaml")
+    own = load(ROOT, f"platform/addons/alert-receiver/values-{env}.yaml")
+    assert set(own) <= set(base)
+    assert set(own.get("slack", {})) <= set(base["slack"])
+    assert not own["enabled"] or own["slack"]["encryptedUrl"]
+
+
+def test_the_receiver_seals_exactly_what_alertmanager_reads() -> None:
+    (item,) = pt.ADDON_FOREIGN_OBJECTS["alert-receiver"]
+    assert item in pt.SEALED_OPAQUE
+    kind, namespace, name = item.split("/")
+    values = load(ROOT, "platform/addons/observability/values.yaml")["alertmanager"]
+    assert (kind, namespace) == ("SealedSecret", "observability")
+    assert name == values["slack"]["secretName"]
+    spec = load(ROOT, "platform/projects/addon-alert-receiver.yaml")["spec"]
+    assert spec["clusterResourceWhitelist"] == []
+    assert spec["namespaceResourceWhitelist"] == [
+        {"group": "bitnami.com", "kind": "SealedSecret"}
+    ]
+
+
 def test_pt019_the_real_tree_seals_nothing_for_a_namespace_with_routes() -> None:
     assert pt._route_findings(ROOT) == []
 

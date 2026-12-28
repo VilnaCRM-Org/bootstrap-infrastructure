@@ -73,6 +73,15 @@
   {
     "kind": "in use",
     "paths": [
+      "docs/cloudflare-access.md",
+      "scripts/_gateway_probe.py"
+    ],
+    "lines": "X-IAM-Policy-Version",
+    "reason": "A response header of our own API gateway."
+  },
+  {
+    "kind": "in use",
+    "paths": [
       "scripts/contabo_reinstall.py",
       "scripts/contabo_stack.py",
       "scripts/contabo_state_backend.py",

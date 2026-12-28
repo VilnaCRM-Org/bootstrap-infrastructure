@@ -29,6 +29,10 @@ rows:
         unit: percent-decimal
         queries:
           - {expr: 'avg by (node) (rate(node_cpu_seconds_total{namespace="observability",mode="steal"}[5m]))', legend: '{{node}}'}
+      - title: Seconds for a flush of the disk (fsync, etcd waits for it)
+        unit: seconds
+        queries:
+          - {expr: 'sum by (node, device) (rate(node_disk_flush_requests_time_seconds_total{namespace="observability"}[5m])) / (sum by (node, device) (rate(node_disk_flush_requests_total{namespace="observability"}[5m])) > 0)', legend: '{{node}} {{device}}'}
       - title: Memory in use
         unit: percent-decimal
         queries:

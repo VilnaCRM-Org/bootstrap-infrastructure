@@ -48,6 +48,7 @@
   },
   "addons": {
     "admission-policies": "platform",
+    "alert-receiver": "platform",
     "api-gateway-access": "platform",
     "api-gateway-secrets": "platform",
     "argo-rollouts": "platform",

@@ -39,6 +39,11 @@ a node; that is allowed for limits.
 | pgbouncer (second part) | 21m for the pod | 1 | It has one thread |
 | The rest | up to 153m | 500m to 2 | At least ten times the use |
 
+**The host can take CPU time too.** On 2026-12-28 main-3 did not get 17 to 47 percent of its CPU time, and
+the metric for steal stayed at 0. The new alert `NodeCpuMissing` sees that; over 36 hours it would have fired for 6.5 hours
+on main-3, 0.8 on main-1, 0.1 on main-2 and never in test. A limit adds its own pauses to such a stall, so it has
+to stay far from the use.
+
 **There were no peaks to look at.** After the merge watch `container_cpu_cfs_throttled_periods_total`
 for a day. Way back for one container: raise or remove its limit and write the reason.
 
@@ -51,6 +56,7 @@ for a day. Way back for one container: raise or remove its limit and write the r
 | cert-manager cainjector, VictoriaMetrics operator | Leader election |
 | vmalert | Both run each rule; Alertmanager and the store drop the copy |
 | vmagent | Both read each target, and the store keeps one sample for each 30 seconds (`dedup.minScrapeInterval`), so nothing is stored twice. The cost is 113 MB and 43m CPU more, and each target is asked twice |
+| Proxy of the cluster view (`metrics-view`) | No state |
 | Release report | Each pod writes its own report. For up to 30 seconds after a change the two can differ ([why that is safe](../../docs/release-report.md#two-pods-in-prod)) |
 | Proxy of the log store, flags (flags are still off) | No state |
 
@@ -63,15 +69,15 @@ The first version left the shares as they were and gave them as a reason. That i
 | Add-on | Share before | Share now | Requests in prod | Requests in test |
 | --- | --- | --- | --- | --- |
 | Argo CD, with requests that equal its use | 450 MB | 950 MB | 940 MB | 688 MB |
-| Observability, two vmagents and two vmalerts | 800 MB | 950 MB | 923 MB (940 on three nodes) | 604 MB |
+| Observability, two pods each of vmagent, vmalert and the proxy of the cluster view | 800 MB | 975 MB | 956 MB (973 on three nodes) | 621 MB |
 | Release report, two pods | 55 MB | 105 MB | 101 MB | 50 MB |
 
 | | Requests | Of the nodes | The limit of 60 percent | Left |
 | --- | --- | --- | --- | --- |
-| Test, one node | 9,375 MB | 39 percent | 14,400 MB | 5,025 MB |
-| Prod, two of three nodes | 16,555 MB | 34 percent | 28,800 MB | 12,245 MB |
+| Test, one node | 9,392 MB | 39 percent | 14,400 MB | 5,008 MB |
+| Prod, two of three nodes | 16,589 MB | 35 percent | 28,800 MB | 12,211 MB |
 
-Before this change `main` had 9,188 MB in test and 15,780 MB in prod. The [plan of the backend](../../docs/backend-launch.md)
+Before this change `main` had 9,205 MB in test and 15,797 MB in prod. The [plan of the backend](../../docs/backend-launch.md)
 adds about 0.8 GB in test for services that do not run yet, so about 4.2 GB stay free there.
 
 ## The second part: the stores
