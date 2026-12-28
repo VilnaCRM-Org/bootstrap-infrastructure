@@ -7,6 +7,7 @@ templates:
   - templates/rbac.yaml
   - templates/restore.yaml
   - templates/secrets.yaml
+  - templates/tls-copy.yaml
 tests:
   - it: is on in test, with every sealed value
     values: [../values.yaml, ../values-test.yaml]
@@ -140,6 +141,81 @@ tests:
         documentSelector: {path: "$[?(@.kind == 'DatabaseRole')].metadata.name", value: gateway}
       - equal: {path: spec.owner, value: users}
         documentSelector: {path: "$[?(@.kind == 'Database')].metadata.name", value: users}
+  - it: the gateway has an owner for its migration and a login for its service
+    values: [../values.yaml, ../values-test.yaml, on.yaml]
+    template: templates/cluster.yaml
+    asserts:
+      - equal:
+          path: spec
+          value: {cluster: {name: pg}, name: iam_owner, login: true, connectionLimit: 10, password: {mode: secret, secret: gateway-login}}
+        documentSelector: {path: "$[?(@.kind == 'DatabaseRole')].metadata.name", value: iam-owner}
+      - equal:
+          path: spec
+          value: {cluster: {name: pg}, name: iam_runtime, login: true, connectionLimit: 40, password: {mode: secret, secret: gateway-runtime-login}}
+        documentSelector: {path: "$[?(@.kind == 'DatabaseRole')].metadata.name", value: iam-runtime}
+      - equal:
+          path: spec
+          value:
+            cluster: {name: pg}
+            name: gateway
+            owner: iam_owner
+            permissions: {connect: [{name: iam_runtime, type: grant}]}
+            schemas:
+              - name: public
+                owner: iam_owner
+                permissions:
+                  create: [{name: public, type: revoke}]
+                  usage: [{name: public, type: revoke}, {name: iam_runtime, type: grant}]
+        documentSelector: {path: "$[?(@.kind == 'Database')].metadata.name", value: gateway}
+  - it: nobody can use the runtime login before its password is sealed
+    values: [../values.yaml, ../values-test.yaml, on.yaml]
+    set: {databases.gateway.runtime.encryptedPassword: ""}
+    asserts:
+      - equal: {path: spec.password, value: {mode: setNull}}
+        template: templates/cluster.yaml
+        documentSelector: {path: "$[?(@.kind == 'DatabaseRole')].metadata.name", value: iam-runtime}
+      - hasDocuments: {count: 8}
+        template: templates/secrets.yaml
+  - it: the old login of the gateway is shut and goes with its object
+    values: [../values.yaml, ../values-test.yaml, on.yaml]
+    template: templates/cluster.yaml
+    documentSelector: {path: "$[?(@.kind == 'DatabaseRole')].metadata.name", value: gateway}
+    asserts:
+      - equal:
+          path: spec
+          value: {cluster: {name: pg}, name: gateway, login: false, connectionLimit: 0, databaseRoleReclaimPolicy: delete, password: {mode: setNull}}
+      - equal: {path: metadata.annotations, value: {argocd.argoproj.io/sync-wave: "3"}}
+  - it: a runtime login through the Pooler does not render
+    values: [../values.yaml, ../values-test.yaml, on.yaml]
+    set: {databases.gateway.pooled: true}
+    template: templates/cluster.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "databases.gateway: a login `runtime` cannot use the Pooler yet"}
+  - it: in test the server has the certificate of the private CA
+    values: [../values.yaml, ../values-test.yaml, on.yaml]
+    template: templates/cluster.yaml
+    asserts:
+      - equal: {path: spec.certificates, value: {serverCASecret: pg-server-tls, serverTLSSecret: pg-server-tls}}
+        documentSelector: {path: kind, value: Cluster}
+      - equal: {path: spec.template.metadata.annotations, value: {vilnacrm.io/server-certificate: pg-server-tls}}
+        documentSelector: {path: kind, value: Pooler}
+  - it: prod keeps its cluster, its logins and its Pooler as they are
+    values: [../values.yaml, ../values-prod.yaml]
+    asserts:
+      - hasDocuments: {count: 0}
+        template: templates/tls-copy.yaml
+      - notExists: {path: spec.certificates}
+        template: templates/cluster.yaml
+        documentSelector: {path: kind, value: Cluster}
+      - notExists: {path: spec.template.metadata.annotations}
+        template: templates/cluster.yaml
+        documentSelector: {path: kind, value: Pooler}
+      - equal: {path: spec.pgbouncer.parameters.reserve_pool_size, value: "5"}
+        template: templates/cluster.yaml
+        documentSelector: {path: kind, value: Pooler}
+      - equal: {path: spec, value: {cluster: {name: pg}, name: gateway, owner: gateway}}
+        template: templates/cluster.yaml
+        documentSelector: {path: "$[?(@.kind == 'Database')].metadata.name", value: gateway}
   - it: the Pooler keeps the contract of user-service
     values: [../values.yaml, ../values-test.yaml, on.yaml]
     template: templates/cluster.yaml
@@ -151,6 +227,53 @@ tests:
       - equal:
           path: spec.pgbouncer.parameters.track_extra_parameters
           value: statement_timeout,lock_timeout,idle_in_transaction_session_timeout,plan_cache_mode
+
+  # The copy of the certificate
+  - it: the copy may write one Secret and no other
+    values: [../values.yaml, ../values-test.yaml, on.yaml]
+    template: templates/tls-copy.yaml
+    asserts:
+      - hasDocuments: {count: 7}
+      - equal:
+          path: rules
+          value: [{apiGroups: [""], resources: [secrets], resourceNames: [pg-server-tls], verbs: [create, patch]}]
+        documentSelector: {path: kind, value: Role}
+      - equal:
+          path: subjects
+          value: [{kind: ServiceAccount, name: tls-copy, namespace: databases}]
+        documentSelector: {path: kind, value: RoleBinding}
+  - it: the copy reaches only the API server and DNS
+    values: [../values.yaml, ../values-test.yaml, on.yaml]
+    template: templates/tls-copy.yaml
+    documentSelector: {path: kind, value: NetworkPolicy}
+    asserts:
+      - equal: {path: spec.podSelector.matchLabels, value: {app.kubernetes.io/name: tls-copy}}
+      - equal: {path: spec.policyTypes, value: [Ingress, Egress]}
+      - notExists: {path: spec.ingress}
+      - lengthEqual: {path: spec.egress, count: 2}
+      - equal: {path: 'spec.egress[1].to', value: [{ipBlock: {cidr: 10.89.1.1/32}}]}
+  - it: every sync copies the certificate before the cluster changes
+    values: [../values.yaml, ../values-test.yaml, on.yaml]
+    template: templates/tls-copy.yaml
+    documentSelector: {path: kind, value: Job}
+    asserts:
+      - equal:
+          path: metadata.annotations
+          value: {argocd.argoproj.io/hook: Sync, argocd.argoproj.io/hook-delete-policy: BeforeHookCreation, argocd.argoproj.io/sync-wave: "1"}
+      - equal: {path: spec.backoffLimit, value: 8}
+      - equal: {path: spec.template.spec.serviceAccountName, value: tls-copy}
+  - it: the copy runs without rights on the node
+    values: [../values.yaml, ../values-test.yaml, on.yaml]
+    template: templates/tls-copy.yaml
+    documentSelector: {path: kind, value: CronJob}
+    asserts:
+      - equal: {path: spec.concurrencyPolicy, value: Forbid}
+      - equal: {path: spec.jobTemplate.spec.template.spec.serviceAccountName, value: tls-copy}
+      - equal: {path: spec.jobTemplate.spec.template.spec.securityContext.runAsNonRoot, value: true}
+      - matchRegex: {path: 'spec.jobTemplate.spec.template.spec.containers[0].image', pattern: "@sha256:[0-9a-f]{64}$"}
+      - equal:
+          path: spec.jobTemplate.spec.template.spec.containers[0].securityContext
+          value: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
 
   # Secrets
   - it: a password goes into a login Secret that nothing copies
@@ -210,7 +333,7 @@ tests:
     set: {databases.core.copy.encryptedPassword: "", databases.users.copy.encryptedPassword: ""}
     template: templates/secrets.yaml
     asserts:
-      - hasDocuments: {count: 6}
+      - hasDocuments: {count: 7}
   - it: what the cluster needs stays when a switch is turned off
     values: [../values.yaml, ../values-test.yaml, on.yaml]
     template: templates/secrets.yaml

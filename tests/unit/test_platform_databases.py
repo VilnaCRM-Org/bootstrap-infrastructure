@@ -70,9 +70,11 @@ def test_an_environment_goes_on_only_with_real_sealed_values(env: str) -> None:
     sealed = sealed_values({**merged, "restore": {}})
     # kubeseal prints one line of base64; the wrapped key alone is longer than this.
     real = re.compile(r"Ag[A-Za-z0-9+/]{300,}={0,2}")
-    # Optional until the decision about a second login of core-service.
-    if sealed["databases.core.copy.encryptedPassword"] == "":
-        del sealed["databases.core.copy.encryptedPassword"]
+    # Optional until the decision about a second login of core-service, and until the
+    # second password of the gateway is sealed: before that nobody can log in with it.
+    for name in ("databases.core.copy", "databases.gateway.runtime"):
+        if sealed.get(f"{name}.encryptedPassword") == "":
+            del sealed[f"{name}.encryptedPassword"]
     assert len(sealed) >= 11
     assert [path for path, value in sealed.items() if not real.fullmatch(value)] == []
     assert R2_ENDPOINT.fullmatch(merged["backup"]["endpoint"])

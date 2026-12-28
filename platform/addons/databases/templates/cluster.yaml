@@ -41,6 +41,12 @@ spec:
     topologyKey: kubernetes.io/hostname
   resources:
     {{- toYaml $cluster.resources | nindent 4 }}
+  {{- if $cluster.certificate.enabled }}
+  # The operator loads a new certificate into the running servers; none restarts.
+  certificates:
+    serverCASecret: {{ $cluster.certificate.secret }}
+    serverTLSSecret: {{ $cluster.certificate.secret }}
+  {{- end }}
   postgresql:
     {{- if gt (int $cluster.synchronousStandbys) 0 }}
     synchronous:
@@ -72,24 +78,49 @@ spec:
         serverName: pg-{{ regexFind "^[0-9]+" $cluster.image.tag }}
   {{- end }}
 {{- range $name, $database := .Values.databases }}
+{{- range include "databases.logins" (dict "name" $name "database" $database "pooler" $.Values.pooler) | fromYamlArray }}
 ---
 apiVersion: postgresql.cnpg.io/v1
 kind: DatabaseRole
 metadata:
-  name: {{ $name }}
+  name: {{ .login | replace "_" "-" }}
   annotations:
     {{- toYaml $.Values.annotations.role | nindent 4 }}
 spec:
   cluster:
     name: pg
-  name: {{ $name }}
+  name: {{ .login }}
   login: true
-  connectionLimit: {{ include "databases.connections" (dict "database" $database "pooler" $.Values.pooler) }}
+  connectionLimit: {{ .connections }}
   password:
+    {{- if .sealed }}
     mode: secret
-    secret: {{ $name }}-login
+    secret: {{ .secret }}
+    {{- else }}
+    mode: setNull
+    {{- end }}
+{{- end }}
+{{- range $database.retired }}
 ---
-# The operator revokes CONNECT from PUBLIC, so only the owner gets in.
+# Out of use. The operator drops the login when this object goes.
+apiVersion: postgresql.cnpg.io/v1
+kind: DatabaseRole
+metadata:
+  name: {{ . | replace "_" "-" }}
+  annotations:
+    {{- toYaml $.Values.annotations.retired | nindent 4 }}
+spec:
+  cluster:
+    name: pg
+  name: {{ . }}
+  login: false
+  connectionLimit: 0
+  databaseRoleReclaimPolicy: delete
+  password:
+    mode: setNull
+{{- end }}
+---
+# The operator revokes CONNECT from PUBLIC, so only the logins of the service get in.
 apiVersion: postgresql.cnpg.io/v1
 kind: Database
 metadata:
@@ -100,7 +131,26 @@ spec:
   cluster:
     name: pg
   name: {{ $name }}
-  owner: {{ $name }}
+  owner: {{ $database.owner | default $name }}
+  {{- with $database.runtime }}
+  permissions:
+    connect:
+      - name: {{ .login }}
+        type: grant
+  # No right on a table: the service grants those itself, as the owner.
+  schemas:
+    - name: public
+      owner: {{ $database.owner | default $name }}
+      permissions:
+        create:
+          - name: public
+            type: revoke
+        usage:
+          - name: public
+            type: revoke
+          - name: {{ .login }}
+            type: grant
+  {{- end }}
 {{- end }}
 ---
 # PgBouncer in transaction mode. A service that needs a session (advisory locks, LISTEN)
@@ -130,6 +180,13 @@ spec:
     metadata:
       labels:
         app.kubernetes.io/name: pg-pooler
+      {{- with .Values.cluster.certificate }}
+      {{- if .enabled }}
+      # A running Pooler keeps the CA of its start and would refuse the server with the new one.
+      annotations:
+        vilnacrm.io/server-certificate: {{ .secret }}
+      {{- end }}
+      {{- end }}
     spec:
       topologySpreadConstraints:
         - maxSkew: 1

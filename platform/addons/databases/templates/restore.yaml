@@ -63,8 +63,8 @@ spec:
   # copies rows back, use the present ones.
   managed:
     roles:
-      {{- range $name, $_ := .Values.databases }}
-      - name: {{ $name }}
+      {{- range $name, $database := .Values.databases }}
+      - name: {{ $database.owner | default $name }}
         ensure: present
         login: true
         passwordSecret:
@@ -153,6 +153,8 @@ spec:
           secret:
             secretName: {{ $name }}-login
             items:
+              - key: username
+                path: username
               - key: password
                 path: password
         {{- end }}

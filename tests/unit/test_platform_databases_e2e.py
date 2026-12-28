@@ -26,7 +26,8 @@ pd = importlib.import_module("platform_databases")
 Answer = str | int | Callable[[str], str | int]
 WORKFLOW = ROOT / ".github/workflows/databases-e2e.yml"
 VALUES = pd.load(ROOT, de.ENV)
-TOKENS = {name: f"{name}-" + "p" * 40 for name in VALUES["databases"]}
+LOGINS = {item.name: item for item in pd.logins(VALUES)}
+TOKENS = {name: f"{name}-" + "p" * 40 for name in LOGINS}
 CONFIG = {**VALUES["pooler"]["parameters"], "pool_mode": "transaction"}
 SESSION = 'second=f\nafter=t\nfirst=true\nnotification "drill" with payload\nend=true\n'
 POOLED = "second=t\nafter=f\nfirst=true\nend=true\n"
@@ -34,7 +35,27 @@ CHART = (
     '{"apiVersion": "v1", "kind": "Service", "metadata": {"name": "a"}}\n---\n'
     '{"apiVersion": "r/v1", "kind": "ClusterRole", "metadata": {"name": "b"}}\n---\n'
     '{"apiVersion": "postgresql.cnpg.io/v1", "kind": "Cluster",'
-    ' "metadata": {"name": "pg"}}\n'
+    ' "metadata": {"name": "pg"}}\n---\n'
+    '{"apiVersion": "postgresql.cnpg.io/v1", "kind": "Pooler",'
+    ' "metadata": {"name": "pg-pooler"}}\n'
+)
+SERVERS = {"Cluster": "pg-rw", "Pooler": "pg-pooler"}
+
+
+PODS = json.dumps(
+    {
+        "items": [
+            {
+                "kind": kind,
+                "metadata": {"name": name, "uid": f"uid-{name}", "labels": labels},
+            }
+            for kind, name, labels in (
+                ("Pod", "pg-1", {"cnpg.io/podRole": "instance"}),
+                ("Pod", "pg-pooler-x", {"cnpg.io/podRole": "pooler"}),
+                ("PersistentVolumeClaim", "pg-1", {}),
+            )
+        ]
+    }
 )
 
 
@@ -43,7 +64,8 @@ def secret_list(more: dict[str, dict[str, str]]) -> str:
     content = {
         "databases/pg-ca": {},
         "databases/core-login": {"password": TOKENS["core"]},
-        "databases/gateway-login": {"password": TOKENS["gateway"]},
+        "databases/gateway-login": {"password": TOKENS["iam_owner"]},
+        "databases/gateway-runtime-login": {"password": TOKENS["iam_runtime"]},
         "databases/users-login": {"password": TOKENS["users"], "username": "users"},
         "core-service/pg-role-core": {"password": TOKENS["core"]},
         "user-service/pg-role-users": {"password": TOKENS["users"]},
@@ -75,6 +97,9 @@ class Cluster:
         self.calls: list[str] = []
         self.inputs: list[str] = []
         self.clock = 0.0
+        self.authority = "of the operator"
+        self.certified = False
+        self.presented: dict[str, str] = {}
         self.rules: list[tuple[str, Answer]] = [
             (r"k3d kubeconfig write", self.write_kubeconfig),
             (r"helm template", self.helm),
@@ -87,8 +112,14 @@ class Cluster:
             (r"get pods -n databases -l", '{"items": [{"metadata": {"name": "p"}}]}'),
             (r"pgbouncer --version", "PgBouncer 1.26.1\nlibevent"),
             (r"SHOW CONFIG", config_rows()),
-            (r"pgbench", "number of transactions actually processed: 80/80\n"),
+            (r"pgbench", "number of transactions actually processed: 70/70\n"),
             (r"get secrets --all-namespaces", secret_list({})),
+            (r"pg_postmaster_start_time", "2026-12-27 02:50\n"),
+            (r"get pods,pvc", PODS),
+            (r"kubectl .*\bapply .*-f -", self.apply),
+            (r"sslrootcert=.*host=(\S+).*verify-full", self.verify),
+            (r"SELECT 1$|INSERT|UPDATE|DELETE|SELECT \*", self.statement),
+            (r"TRUNCATE|(ALTER|DROP) TABLE|SET ROLE|CREATE TABLE", self.statement),
             (r"drill host=", self.login),
         ]
 
@@ -105,6 +136,7 @@ class Cluster:
         """Refuse a tag without a build, as the chart does."""
         file = Path(re.findall(r"--values (\S+\.json)", command)[-1])
         overlay = json.loads(file.read_text(encoding="utf-8"))
+        self.certified = "certificate" in overlay.get("cluster", {})
         tag = overlay.get("cluster", {}).get("image", {}).get("tag")
         if tag is None:
             return CHART
@@ -123,10 +155,40 @@ class Cluster:
         if tls == "disable":
             return 1
         self.error = "password authentication failed"
-        if self.inputs[-1] != f"{TOKENS[user]}\n":
+        if user not in TOKENS and "host=pg-pooler" in command:
+            self.error = "no such user"
+        if self.inputs[-1] != f"{TOKENS.get(user)}\n":
             return 1
         self.error = f'permission denied for database "{database}"'
-        return f"{user} in {database}\n" if user == database else 1
+        return f"{user} in {database}\n" if LOGINS[user].database == database else 1
+
+    def apply(self, _command: str) -> str:
+        """Keep the certificate, and let the servers present it once they name it."""
+        data = json.loads(self.inputs[-1])
+        for item in data.get("items", [data]):
+            if item["metadata"]["name"] == de.CERTIFICATE:
+                self.authority = item["stringData"]["ca.crt"]
+                # The operator loads it into PostgreSQL; the Pooler keeps the old one.
+                if "pg-rw" in self.presented:
+                    self.presented["pg-rw"] = self.authority
+            elif self.certified and item["kind"] in SERVERS:
+                self.presented[SERVERS[item["kind"]]] = self.authority
+        return ""
+
+    def verify(self, command: str) -> str | int:
+        """Let a client in when it trusts what the server presents."""
+        found = re.search(r"host=([\w-]+)\.", command)
+        assert found
+        self.error = "certificate verify failed"
+        presented = self.presented.get(found[1])
+        return "1\n" if presented and presented in command else 1
+
+    def statement(self, command: str) -> str | int:
+        """Give the runtime login the rights that its owner left it."""
+        if f"user={de.RUNTIME}" not in command or command.endswith("SELECT 1"):
+            return self.login(command)
+        self.error = "ERROR:  permission denied for table drill_audit"
+        return 1 if command.endswith(de.DENIED) else ""
 
     def sleep(self, seconds: float) -> None:
         self.clock += seconds
@@ -211,7 +273,7 @@ def test_the_whole_run_passes_and_deletes_the_cluster(
     drills = {item["drill"] for item in evidence["results"]}
     assert drills == {
         *("start", "settings", "floating tags", "isolation", "network"),
-        *("session", "pooler", "pool shared", "secrets"),
+        *("session", "pooler", "pool shared", "secrets", "rights", "certificate"),
     }
     assert "k3d cluster delete pgdrill-1" in cluster.calls[-1]
     assert not (tmp_path / "work").exists()
@@ -228,9 +290,9 @@ def test_objects_get_their_namespace_and_the_cluster_comes_last(
     lists = [json.loads(text) for text in cluster.inputs if '"kind": "List"' in text]
     kinds = [[item["kind"] for item in data["items"]] for data in lists]
     assert kinds == [
-        ["Service", "ClusterRole", "Cluster"],
+        ["Service", "ClusterRole", "Cluster", "Pooler"],
         ["Service", "ClusterRole"],
-        ["Cluster"],
+        ["Cluster", "Pooler"],
     ]
     service, role = lists[1]["items"]
     assert service["metadata"]["namespace"] == "databases"
@@ -238,7 +300,8 @@ def test_objects_get_their_namespace_and_the_cluster_comes_last(
     assert overlay["backup"] == {"enabled": False}
     assert set(overlay["databases"]["users"]) == {"encryptedPassword", "copy"}
     assert set(overlay["databases"]["core"]) == {"encryptedPassword", "copy"}
-    assert set(overlay["databases"]["gateway"]) == {"encryptedPassword"}
+    assert set(overlay["databases"]["gateway"]) == {"encryptedPassword", "runtime"}
+    assert set(overlay["databases"]["gateway"]["runtime"]) == {"encryptedPassword"}
     watched = json.loads((run.cfg.work / "sealed-secrets-values.json").read_text())
     assert watched == {
         "sealed-secrets": {
@@ -336,13 +399,16 @@ def test_each_login_asks_from_the_namespace_of_its_service(
     cluster: Cluster, run: Any
 ) -> None:
     de.isolation_drill(run, VALUES, OVERLAY)
-    # Two other databases, the three shared ones, two foreign users and no TLS.
-    assert [item["refused"] for item in run.evidence] == [16, 16, 16]
+    # Two other databases, the three shared ones, three foreign users and no TLS. The
+    # two logins of the gateway also try its retired one.
+    refused = {item["login"]: item["refused"] for item in run.evidence}
+    assert refused == {"core": 18, "iam_owner": 20, "iam_runtime": 20, "users": 18}
     owners = {f"{token}\n": login for login, token in TOKENS.items()}
-    assert len(cluster.calls) == 3 * (2 + 16)
+    assert len(cluster.calls) == sum(refused.values()) + 4 * 2
     for call, password in zip(cluster.calls, cluster.inputs, strict=True):
-        space = VALUES["databases"][owners[password]]["namespace"]
+        space = LOGINS[owners[password]].space
         assert f"exec -i -n {space} drill-client" in call
+    assert any("user=gateway dbname=gateway" in call for call in cluster.calls)
 
 
 @pytest.mark.parametrize(
@@ -381,8 +447,8 @@ def test_the_session_must_be_real_only_on_the_direct_address(
             config_rows(track_extra_parameters="IntervalStyle, lock_timeout"),
             "settings differ .*track_extra_parameters",
         ),
-        ("pgbench", 2, "40 clients do not share the pool"),
-        ("pgbench", "actually processed: 79/80", "40 clients do not share the pool"),
+        ("pgbench", 2, "35 clients do not share the pool"),
+        ("pgbench", "actually processed: 69/70", "35 clients do not share the pool"),
     ],
 )
 def test_a_wrong_pooler_fails(
@@ -398,8 +464,52 @@ def test_the_clients_pause_longer_than_the_pooler_lets_them_wait(
 ) -> None:
     de.pooler_drill(run, VALUES, OVERLAY)
     bench = next(call for call in cluster.calls if "pgbench" in call)
-    assert bench.endswith("sslmode=require 7 40")
+    assert bench.endswith("sslmode=require 7 35")
     assert VALUES["pooler"]["parameters"]["query_wait_timeout"] == "5"
+
+
+@pytest.mark.parametrize(
+    ("pattern", "answer", "message"),
+    [
+        (r"CREATE TABLE drill_audit", 1, "iam_owner cannot make its tables"),
+        (r"iam_runtime.*INSERT INTO drill_rows", 1, "iam_runtime cannot do its work"),
+        (r"iam_runtime.*TRUNCATE", "", "was not refused, TRUNCATE drill_audit"),
+        (r"iam_runtime.*SET ROLE", 2, "was not refused, SET ROLE iam_owner: .*lost"),
+    ],
+)
+def test_a_wrong_right_of_the_gateway_fails(
+    cluster: Cluster, run: Any, pattern: str, answer: Answer, message: str
+) -> None:
+    def fault(_command: str) -> Answer:
+        cluster.error = "connection lost"
+        return answer
+
+    cluster.add(pattern, fault)
+    with pytest.raises(pt.E2EError, match=message):
+        de.rights_drill(run, VALUES, OVERLAY)
+
+
+def test_the_certificate_goes_on_and_is_renewed(cluster: Cluster, run: Any) -> None:
+    de.certificate_drill(run, VALUES, OVERLAY)
+    # The start of the server, one pod and one volume; the pod of the Pooler may change.
+    assert run.evidence == [{"drill": "certificate", "unchanged": 3}]
+
+
+@pytest.mark.parametrize(
+    ("pattern", "answers", "message"),
+    [
+        ("verify-full", [""], "the certificate is on already"),
+        ("verify-full", [1, "", "", "", ""], "the old authority still works"),
+        ("postmaster", ["1", "2"], "the cluster restarted: .*'1'.* became .*'2'"),
+    ],
+)
+def test_a_certificate_that_is_not_taken_over_well_fails(
+    cluster: Cluster, run: Any, pattern: str, answers: list[Answer], message: str
+) -> None:
+    given = iter(answers)
+    cluster.add(pattern, lambda _c: next(given))
+    with pytest.raises(pt.E2EError, match=message):
+        de.certificate_drill(run, VALUES, OVERLAY)
 
 
 def test_a_failure_shows_every_fault_and_deletes_the_cluster(
@@ -498,7 +608,7 @@ def test_a_refusal_counts_only_while_the_address_answers(
     cluster: Cluster, run: Any
 ) -> None:
     cluster.add("core-service|api-gateway drill-client", 1)
-    with pytest.raises(pt.E2EError, match="pg-rw does not answer gateway any more"):
+    with pytest.raises(pt.E2EError, match="pg-rw does not answer iam_owner any more"):
         de.network_drill(run, VALUES, OVERLAY)
 
 
