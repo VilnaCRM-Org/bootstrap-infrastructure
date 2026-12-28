@@ -486,6 +486,8 @@ ARGOCD_VALUES: dict[tuple[str, ...], object] = {
     ("redis", "enabled"): True,
     ("redis-ha", "enabled"): False,
     ("controller", "replicas"): 1,
+    ("repoServer", "replicas"): 1,
+    ("applicationSet", "replicas"): 1,
     ("global", "networkPolicy", "create"): True,
     ("configs", "cm", "admin.enabled"): "false",
     ("crds", "install"): True,
@@ -494,8 +496,6 @@ ARGOCD_VALUES: dict[tuple[str, ...], object] = {
         "Prune=false,Delete=false"
     ),
 }
-# Two pods only where there are nodes for them; the controller would become a shard.
-ARGOCD_COPIES = (("repoServer", "replicas"), ("applicationSet", "replicas"))
 PRIORITY_FILE = f"{ADDONS_DIR}/{SELF_ADDON}/templates/priorityclasses.yaml"
 PLATFORM_PRIORITY = "vilna-platform"
 # Strictly descending priority; the last two never preempt (R1 of issue 753).
@@ -1623,11 +1623,6 @@ def _check_structure(ck: Checker) -> None:
     _check_stray_argo_objects(ck)
 
 
-def _argocd_wanted(env: str) -> dict[tuple[str, ...], object]:
-    copies = 2 if env == "prod" else 1
-    return {**ARGOCD_VALUES, **dict.fromkeys(ARGOCD_COPIES, copies)}
-
-
 def _check_argocd_env(
     ck: Checker, env: str, merged: Any, images: Sequence[Any]
 ) -> None:
@@ -1636,7 +1631,7 @@ def _check_argocd_env(
     if not isinstance(values, dict):
         ck.add("PT009", rel, "argo-cd", "argo-cd values must be a mapping")
         return
-    for keys, want in _argocd_wanted(env).items():
+    for keys, want in ARGOCD_VALUES.items():
         got = _dig(values, *keys)
         if got != want or type(got) is not type(want):
             path = "argo-cd." + ".".join(keys)

@@ -6,8 +6,8 @@ reasons in full are in `platform/guardrails/reasons.yaml`. The names are those o
 | | Test | Prod |
 | --- | --- | --- |
 | Findings | 119 | 117 |
-| Fixed by the first pull request | 69 | 86 |
-| Fixed by the three pull requests of the stores | 6 | 10 |
+| Fixed by the first pull request | 69 | 54 |
+| Fixed by the three pull requests after it: the stores, and Argo CD in prod (32) | 6 | 42 |
 | **Stay with a reason (this list)** | **40** | **17** |
 | Belong to user-service (below) | 4 | 4 |
 

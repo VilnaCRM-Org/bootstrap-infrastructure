@@ -32,7 +32,8 @@ CPU_SHARE = 0.70
 # are estimates until they are measured on the clusters.
 SYSTEM_MEMORY = {"test": 2_350_000_000, "prod": 1_034_000_000}
 # The share of each add-on in MB, from the memory plan in migration-strategy.md, 10.2.
-# Argo CD (plan 450) requests what it was measured to use, and prod runs two pods of its
+# Argo CD (plan 450) requests in test what it was measured to use. Prod requests nothing
+# yet, so there this whole share counts: what it will request with two pods of its
 # repo-server and ApplicationSet controller. The plan of 800 for observability has grown
 # by the proxy of the cluster view and by the second pods of it, vmagent and vmalert.
 # These request more than the plan, and nobody has measured yet that less is enough:
@@ -71,6 +72,8 @@ SHARES = {
     "cluster-view": 105,
     "valkey": 680,
 }
+# Add-ons that may set no request at all. Then their share counts for them.
+WITHOUT_REQUESTS = frozenset({"argocd"})
 # Add-ons with a one-time Job: the first Secret of Argo CD, the check of a restore.
 ONE_TIME_JOBS = frozenset({"argocd", "databases"})
 # Kinds of the VictoriaMetrics operator, and whether their pods have the reload sidecar.
@@ -213,12 +216,18 @@ def _workloads(
 def addon_demand(name: str, docs: Sequence[Mapping[Any, Any]], nodes: int) -> Demand:
     """Sum the pods of one add-on; every container needs a memory request."""
     total = Demand()
-    for pods, containers in _workloads(name, docs, nodes):
-        for resources in containers:
-            one = _demand(resources)
-            if not one.memory:
-                raise pt.UsageError(f"{name}: a container sets no memory request")
-            total += one.times(pods)
+    found = [
+        (pods, _demand(resources))
+        for pods, containers in _workloads(name, docs, nodes)
+        for resources in containers
+    ]
+    if name in WITHOUT_REQUESTS and found and not any(one.memory for _, one in found):
+        share = SHARES[name] * 1e6
+        return Demand(share, 0.0, share)
+    for pods, one in found:
+        if not one.memory:
+            raise pt.UsageError(f"{name}: a container sets no memory request")
+        total += one.times(pods)
     return total
 
 

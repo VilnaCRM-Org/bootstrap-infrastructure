@@ -1,13 +1,13 @@
 # Run summary
 
-2026-12-28 to 2026-12-29, base `a78125c91`. The checks are listed in the pull requests, with what was not run.
+2026-12-28 to 2026-12-29, base `9909885e8`. The checks are listed in the pull requests, with what was not run.
 
 | Step | Result |
 | --- | --- |
 | Research, brief, requirements, architecture, stories, readiness | Written |
 | Stories 1 to 5 | Done, first pull request |
 | Story 6, the stores | Done as one pull request, now split into three |
-| Acceptance review by another session | FAIL on 2026-12-29 for the first version; the points are fixed below, the second look is **open** |
+| Acceptance review by another session | FAIL on 2026-12-29 for the first version. Second look: `6de1d4b57` PASS with points, the stores FAIL on one setting (`switchoverDelay`). The points are fixed below; a look at the new heads is **open** |
 | Security review by another session | First part PASS for the head `8934b7f33` only; stores PASS on content, not as one merge. The new heads are **open** |
 | Canary E2E | Success at `662c31374`, [run 52391168213](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/runs/52391168213) |
 | Rollout of three-node stores under load | Done on GitHub runners, [the numbers](architecture.md#the-second-part-the-stores) |
@@ -15,10 +15,8 @@
 
 ## What came up while building
 
-- The check of the exemptions (`platform/addon-exemptions.yaml`) refused seven old entries of Argo CD,
-  because it has requests now. They are removed.
-- PT009 allowed only one pod for each part of Argo CD. It now asks for exactly two of the repo-server and the
-  ApplicationSet controller in prod, and one elsewhere.
+- `platform/addon-exemptions.yaml` has seven entries for Argo CD without requests, and PT009 allows only one pod
+  for each of its parts. Both stay until prod changes, and change with it.
 - The budgets of vmalert and vmagent could not come from their operator, which has no right to write one.
 
 ## What the reviews changed
@@ -26,16 +24,38 @@
 | Point | Now |
 | --- | --- |
 | Memory was a reason for one pod | Two vmagents and two release reports in prod; three shares of the plan grew ([Memory](architecture.md#memory)) |
-| Argo CD requested half of its use | The requests equal the use, and the special case in the budget check is gone |
+| Argo CD requested half of its use | The requests equal the use in test. Prod has none until the next pull request, so its whole share counts there |
+| Argo CD changed in both clusters at once | [Test first](architecture.md#argo-cd-test-first) |
+| The projects came with their budgets | They are a commit of their own, `1dd0d4be7`, which can go first |
 | A cold repo-server could be killed by its liveness probe | 30 seconds between looks, 10 seconds for an answer, ten failures |
 | An empty render passed the gate | GR006 finds it, for each environment |
 | `cpu: "0"`, a spread for other pods, unknown kinds, no containers, added containers of an operator's pod passed | Each is a finding, with a negative test |
 | A reason for test covered prod too | `env: test`; eight old entries needed it |
 | Exceptions were only counted | [exceptions.md](exceptions.md) names each |
 
+## The merge, in this order
+
+1. A quiet hour. Switch off the automatic promotion of all four services: set `PROMOTION_AUTOMATION_ENABLED` (website),
+   `CRM_PROMOTION_AUTOMATION_ENABLED`, `USER_SERVICE_PROMOTION_AUTOMATION_ENABLED` and
+   `API_GATEWAY_PROMOTION_AUTOMATION_ENABLED` to `false`. That holds for jobs that start later.
+2. Check that nothing is under way: no run of `promote.yml` or `release-pr.yml` in progress (a soak is such a run), and no Rollout that
+   is paused or progressing in test and prod.
+3. **The projects first.** Commit `1dd0d4be7` alone, as an earlier pull request: `addon-databases`, `addon-logs`,
+   `addon-observability`, `addon-release-report` and `addon-flags` may hold a PodDisruptionBudget. It restarts nothing. Wait until the root
+   Application is Synced in test and prod.
+4. Merge the first pull request. In prod `databases`, `logs`, `observability` and `release-report` get their first budget; flags is off.
+5. Do the checks below, then set the four switches back to `true`.
+
 ## After the merge
 
-1. `databases` and `observability` are Synced at the merged commit. If one is not, its project came too late: any commit on
-   `main` at least 15 minutes later starts it again.
-2. Read the audit again. Expected are 50 findings in test and 31 in prod, then 44 and 21 with the stores.
-3. For a day, look at the throttled CPU periods of Traefik, cloudflared, Argo CD and VictoriaMetrics.
+1. `databases`, `logs`, `observability` and `release-report` are Synced at the merged commit, in test and prod. If the projects came
+   in the same merge and one of them is not, its project came too late: any commit on `main` at least 15 minutes later starts it again.
+2. Read the audit again. Expected are 50 findings in test and 63 in prod; after the three pull requests of the stores 44 and 21.
+3. For a day, watch the containers with a new limit, first Traefik, cloudflared, VictoriaMetrics and, in test, Argo CD: in the
+   cluster view their CPU and memory against the limit, their restarts and `OOMKilled`. The limits rest on one look at rest.
+   **Throttled CPU periods are not collected**: that needs the right to read the metrics of the kubelet, an owner decision. Until then
+   an admin reads them for one node:
+
+```bash
+kubectl get --raw /api/v1/nodes/main-3/proxy/metrics/cadvisor | grep -E 'container_cpu_cfs_(throttled_)?periods_total'
+```

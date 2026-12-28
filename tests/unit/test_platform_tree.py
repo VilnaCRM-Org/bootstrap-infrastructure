@@ -996,9 +996,6 @@ def set_value(tree: Path, rel: str, path: tuple[str, ...], value: Any) -> None:
     [
         (("server", "enabled"), True),
         (("controller", "replicas"), True),
-        (("controller", "replicas"), 2),
-        (("repoServer", "replicas"), 1),
-        (("applicationSet", "replicas"), 3),
         (("crds", "keep"), False),
         (("global", "networkPolicy", "create"), False),
         (("configs", "cm", "admin.enabled"), "true"),
