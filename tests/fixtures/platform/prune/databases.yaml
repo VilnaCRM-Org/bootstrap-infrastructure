@@ -1,0 +1,3 @@
+# For scripts/platform_prune_e2e.py: no PostgreSQL starts there, so its release does not matter.
+cluster:
+  allowFirstRelease: true

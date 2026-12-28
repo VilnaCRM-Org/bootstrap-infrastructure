@@ -4,6 +4,7 @@ name: Service CI
 # only the release App may change deploy/chart/release.yaml, and only by one release.
 # The service calls it from `pull_request_target`, so a pull request cannot change the
 # workflow that judges it. Nothing of the pull request is checked out or run.
+# A second job compares what the service declares for Kafka with our rights file.
 # See docs/service-release.md.
 
 on:
@@ -70,3 +71,32 @@ jobs:
           set -euo pipefail
           python3 scripts/release_shape.py --repo "$REPO" --number "$NUMBER" --head "$HEAD" \
             --artifacts --github-output "$GITHUB_OUTPUT"
+
+  # S7.6 (issue 449). A check of its own, so that the required one above stays as it is.
+  # It compares the Kafka declaration of the pull request with the rights file of `main`.
+  kafka-grants:
+    name: Kafka grants
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      EVENT: ${{ github.event_name }}
+      REPO: ${{ github.repository }}
+      HEAD: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - name: Check out main of bootstrap-infrastructure
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          repository: VilnaCRM-Org/bootstrap-infrastructure
+          ref: refs/heads/main
+          persist-credentials: false
+      - name: Compare the rights in Kafka with grants.yaml
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT" != pull_request_target ]]; then
+            echo "::error::call this workflow from pull_request_target"
+            exit 1
+          fi
+          python3 scripts/service_kafka.py --repo "$REPO" --head "$HEAD"
