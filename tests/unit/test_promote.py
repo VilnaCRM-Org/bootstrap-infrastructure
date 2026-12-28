@@ -514,6 +514,35 @@ def test_the_chart_of_a_service_without_a_page_must_run_its_checks(
     assert "the canary analysis is off in prod" in dark.text
 
 
+def test_one_bad_look_is_no_alarm_when_the_release_was_in_prod(dark: World) -> None:
+    dark.github.merged = "1970-01-01T00:00:00Z"
+    assert dark.serve(C3) is None
+    dark.deploy("true")
+    # Merged long ago, and the last good look was hours ago.
+    dark.now += 8 * 60 * 60
+    dark.serves = None
+    assert dark.run() == 1
+    assert f"test does not serve {C3}" in dark.text
+    dark.github.history["deploy/prod"] = [record(C2).render()]
+    assert dark.run() == 1
+    dark.github.history["deploy/prod"] = [record(item).render() for item in (C3, C2)]
+    assert dark.run() == 0
+    assert dark.chosen() is None and dark.pauses == 0
+    assert "which was deployed to prod" in dark.text
+    # A test that never comes back is an alarm all the same.
+    dark.now += pm.QUIET
+    assert dark.run() == 1
+
+
+def test_a_site_that_is_down_fails_the_run_whatever_prod_had(world: World) -> None:
+    world.deploy("true")
+    world.github.merged = "1970-01-01T00:00:00Z"
+    world.github.history["deploy/prod"] = [record(C3).render()]
+    world.serves = None
+    assert world.run() == 1
+    assert f"test does not serve {C3}" in world.text
+
+
 def test_a_site_needs_no_availability_record(world: World) -> None:
     assert world.github.signed == {}
     assert soaked(world) == C3

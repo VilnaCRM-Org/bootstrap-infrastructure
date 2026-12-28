@@ -1,8 +1,8 @@
 # Status of the release and chart stories
 
 State of 2026-12-26, after the branch that adds this file. The stories are in [epics.md](epics.md).
-Everything that would change a running cluster is off or is only a file. Nothing is dropped here:
-the [proposals](#decisions-for-the-owner) are for the owner.
+Everything that would change a running cluster is off or is only a file. The owner accepted the
+[eight decisions](#decisions-of-the-owner) on 2026-12-27.
 
 - **Done**: every criterion is met without a live system.
 - **Part**: the rest is named, and it cannot be done in this repository today.
@@ -26,10 +26,13 @@ the [proposals](#decisions-for-the-owner) are for the owner.
 | S24.1 (#612) arm64 of base images | Part | `arm64_images.py` names an image without arm64; `arm64-images.yml` builds and starts FrankenPHP with rdkafka, Node, Rust and static-web-server on an arm64 runner. All four started on amd64, once by hand. Open: the first run on arm64 comes with the pull request |
 | S24.2 (#613) Smoke test per platform | Part | Input `smoke-target` of `service-publish.yml`, off by default. A self-test job fails on arm64 only and proves that nothing is pushed. Open: the first run of that job comes with the pull request |
 | S24.5 (#616) Local k3d on both hosts | Part | The local cluster is there ([guide](../../docs/local-cluster.md)). Open: the same job on `ubuntu-24.04-arm` |
-| S36.33 (#715) Runner image to GHCR | Proposed to drop | There is no controller and no runner image any more. The last AWS material is gone since #924. No CI check refuses a reference to ECR in general |
-| S36.41 (#723) Reviewer on prod | Proposed to drop | Against the decision of the owner, see decision 6 |
+| S36.33 (#715) Runner image to GHCR | Dropped, decision 7 | There is no controller and no runner image any more. The last AWS material is gone since #924. No CI check refuses a reference to ECR in general |
+| S36.41 (#723) Reviewer on prod | Dropped, decision 6 | Against the decision of the owner, see decision 6 |
 
-## Decisions for the owner
+## Decisions of the owner
+
+The owner accepted all eight as recommended on 2026-12-27. That changes plans, not a cluster: each upgrade and
+each switch still needs its own reviewed step.
 
 1. **Kubernetes 1.34 has no support since 2026-10-27.** Recommended: upgrade test to 1.35 now, and prod
    14 days later, then 1.36 and 1.37 the same way. After that the age check can fail in CI.

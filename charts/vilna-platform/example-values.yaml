@@ -8,6 +8,7 @@ namespaces:
     cert-manager: {enabled: true}
     edge: {enabled: true}
     flags: {enabled: true}
+    kafka: {enabled: true}
     observability: {enabled: true}
     replicator: {enabled: true}
     sealed-secrets: {enabled: true}
@@ -66,3 +67,9 @@ flags:
         website.example:
           variations: {"on": true, "off": false}
           defaultRule: {variation: "off"}
+
+kafka:
+  # Make your own before the first start; it can never change (docs/client-install.md).
+  clusterId: sVJsJEOx7ge5rSr8xdIZmg
+  # The default class of the cluster. `heap`, `storage.size` and `replicas` are values too.
+  storage: {className: ""}

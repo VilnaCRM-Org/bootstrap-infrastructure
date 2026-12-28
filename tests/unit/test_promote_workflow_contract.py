@@ -29,12 +29,17 @@ STEPS: list[dict[str, Any]] = SELECT["steps"]
 
 
 DOWNLOAD, UPLOAD = ("actions/download-artifact@", "actions/upload-artifact@")
-CRONS = {"website": "3,18,33,48 * * * *", "crm": "10,25,40,55 * * * *"}
+CRONS = {
+    "website": "3,18,33,48 * * * *",
+    "crm": "10,25,40,55 * * * *",
+    "user-service": "13,28,43,58 * * * *",
+}
 SERVICE_EXPR = (
     "inputs.service || ((github.event.schedule == '10,25,40,55 * * * *' "
     "|| github.event.workflow_run.display_title == 'Release PR crm') "
-    "&& 'crm') || (github.event.workflow_run.display_title "
-    "== 'Release PR user-service' && 'user-service') || 'website'"
+    "&& 'crm') || ((github.event.schedule == '13,28,43,58 * * * *' "
+    "|| github.event.workflow_run.display_title == 'Release PR user-service') "
+    "&& 'user-service') || 'website'"
 )
 SWITCHES = {
     "crm": "CRM_PROMOTION_AUTOMATION_ENABLED",
@@ -72,7 +77,7 @@ def step(prefix: str, name: str | None = None) -> dict[str, Any]:
 
 def test_only_the_schedule_a_release_run_and_the_maintainers_can_start_it() -> None:
     assert DOCUMENT[True] == {
-        "schedule": [{"cron": CRONS["website"]}, {"cron": CRONS["crm"]}],
+        "schedule": [{"cron": cron} for cron in CRONS.values()],
         "workflow_run": {
             "workflows": ["Release PR"],
             "types": ["completed"],
@@ -178,15 +183,17 @@ def evaluate(
 
 
 def test_the_service_follows_the_cron_the_input_and_the_default() -> None:
-    # The cron literal of the expression is the second cron of `on.schedule`.
+    # The cron literals of the expression are the crons after the first one.
     crons = [item["cron"] for item in DOCUMENT[True]["schedule"]]
-    assert crons == [CRONS["website"], CRONS["crm"]]
-    assert f"== '{crons[1]}'" in DOCUMENT["env"]["SERVICE"]
+    assert crons == list(CRONS.values()) and len(set(crons)) == len(crons)
+    for cron in crons[1:]:
+        assert f"== '{cron}'" in DOCUMENT["env"]["SERVICE"]
     assert crons[0] not in DOCUMENT["env"]["SERVICE"]
     real = DOCUMENT["env"]["SERVICE"].removeprefix("${{").removesuffix("}}").strip()
     runs = {
         (crons[0], "", ""): "website",
         (crons[1], "", ""): "crm",
+        (crons[2], "", ""): "user-service",
         ("", "crm", ""): "crm",
         ("", "website", ""): "website",
         ("", "", "Release PR website"): "website",

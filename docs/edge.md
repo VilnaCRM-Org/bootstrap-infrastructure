@@ -85,13 +85,13 @@ together, that only Traefik reaches the guard, that it reaches nothing, and that
 
 ## Client address
 
-**No backend may trust a client-address header behind this edge until the owner has
-decided how the address is passed on** (ADR-52, open point 1). That includes
-`CF-Connecting-IP`. The website is static and does not use the address.
+On 2026-12-23 the owner [accepted](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/375#issuecomment-8010038738)
+that a backend reads the client address from `CF-Connecting-IP` (decision 8 of
+[Closing M-Web](m-web-closing.md); ADR-52, open point 1). Traefik v3.8.3 has no built-in
+way to copy one header into another, so the edge does not overwrite a client-address
+header, as S3.1 first asked. The website is static and does not use the address.
 
-Traefik v3.8.3 has no built-in way to copy one header into another, so the S3.1
-wording "always overwrites the client-address header" is not met, and S3.1 stays open.
-The proposal is that a backend may read the address when all of these hold:
+**A backend may trust the address only when all of these hold:**
 
 - it reads only `CF-Connecting-IP`, never `X-Real-IP` or `X-Forwarded-For`;
 - the edge runs in tunnel mode, where its NetworkPolicy admits only the connector;
@@ -107,7 +107,8 @@ What a backend gets today:
 | `Forwarded` | Dropped by the entry point middleware `drop-forwarded`, for every route. |
 | `CF-Connecting-IP` | Passed on. Cloudflare sets it; that it replaces a client-sent value through the real tunnel is still to be proven. |
 
-With that proposal, the trust would rest on the edge NetworkPolicy: in tunnel mode
+So no backend may use the address yet: the header check has not run in test or prod.
+The trust rests on the edge NetworkPolicy: in tunnel mode
 only pods labelled `app.kubernetes.io/name: cloudflared` in namespace
 `cloudflared` can reach Traefik.
 
@@ -470,10 +471,9 @@ state of `main`.
 - **A restarted Traefik can answer 404 or 503 for a moment.** Its readiness check
   `/ping` answers before the routes are loaded. The first check waits 10 seconds,
   which makes this less likely and does not rule it out. Step 6 above measures it.
-- **S3.1 stays open.** Its criterion that the edge overwrites the client-address
-  header is not met. The owner has not decided yet whether backends read
-  `CF-Connecting-IP` instead (ADR-52, open point 1). Until then no backend may trust
-  a client-address header.
+- **No backend may trust a client-address header yet.** The owner accepted
+  `CF-Connecting-IP` instead of the header that S3.1 asked for, with the four conditions
+  of [Client address](#client-address). The header check of each environment is still open.
 - The [HTTPS listeners](#https-to-the-origin) are off. The website does not need them:
   Cloudflare ends the TLS connection, redirects HTTP to HTTPS
   ([Cloudflare edge TLS](cloudflare-edge-tls.md)), and the connector reaches Traefik inside
