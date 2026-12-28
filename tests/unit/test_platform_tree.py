@@ -8,6 +8,7 @@ import http.client
 import importlib
 import io
 import os
+import re
 import shutil
 import subprocess  # nosec B404
 import sys
@@ -2120,6 +2121,22 @@ def test_pt014_an_environment_only_switches_known_namespaces(
     ]
 
 
+@pytest.mark.parametrize(
+    ("entry", "allowed"),
+    [
+        ({"enabled": True, "podSecurity": "privileged"}, True),
+        ({"enabled": True}, False),
+        ({"enabled": True, "podSecurity": "baseline"}, False),
+        ({"enabled": True, "podSecurity": "privileged", "more": 1}, False),
+    ],
+)
+def test_pt014_only_the_reviewed_namespace_is_privileged(
+    entry: dict[str, Any], allowed: bool
+) -> None:
+    assert pt.PRIVILEGED_NAMESPACES == {"logs"}
+    assert pt._namespace_entries_ok({"logs": entry}, ["logs"]) is allowed
+
+
 def test_pt014_namespaces_are_never_pruned(owner: Path) -> None:
     overlay = {"annotations": {pt.SYNC_OPTIONS_KEY: "Prune=true"}}
     file = f"{NAMESPACES}/values-prod.yaml"
@@ -2623,6 +2640,14 @@ def test_the_rollouts_project_cannot_grant_cluster_wide_rights() -> None:
         assert {doc["roleRef"]["kind"] for doc in docs if "roleRef" in doc} == {"Role"}
 
 
+# What one controller may do and the others may not: {add-on: rule}.
+EXTRA_RULES = {
+    "argo-rollouts-api-gateway": {
+        "apiGroups": [""],
+        "resources": ["pods/eviction"],
+        "verbs": ["create"],
+    }
+}
 COPIES = [item for item in pt.ROLLOUTS_SERVICES.items() if item[1] != "website"]
 
 
@@ -2641,13 +2666,14 @@ def test_the_controller_of_a_service_is_a_copy_of_the_first(
         want = renamed(load(ROOT, f"{ROLLOUTS}/values-{env}.yaml"), service)
         got = load(ROOT, f"{copy}/values-{env}.yaml")
         # The CRM is on in both live environments (docs/crm-launch.md, steps 6 and 10),
-        # user-service too. Another backend service is off until its launch
+        # user-service too, the gateway in test. Another service is off until its launch
         # (docs/backend-launch.md).
         on = (service, env) in {
             ("crm", "test"),
             ("crm", "prod"),
             ("user-service", "test"),
             ("user-service", "prod"),
+            ("api-gateway", "test"),
         }
         assert got == {**want, "enabled": on}, env
         spaces = load(ROOT, f"platform/addons/namespaces/values-{env}.yaml")
@@ -2685,6 +2711,15 @@ def test_the_templates_of_the_copies_differ_only_in_the_name(addon: str) -> None
         (ROOT / "platform/addons/argo-rollouts-crm/templates").iterdir()
     ):
         text = (ROOT / f"platform/addons/{addon}/templates/{item.name}").read_text()
+        if addon in EXTRA_RULES and item.name == "rbac.yaml":
+            text, count = re.subn(
+                r"  # Only the gateway: .*\n(?:  #.*\n)*"
+                r"  - apiGroups: \[\"\"\]\n    resources: \[pods/eviction\]\n"
+                r"    verbs: \[create\]\n",
+                "",
+                text,
+            )
+            assert count == 1
         assert text.replace(addon, "argo-rollouts-crm") == item.read_text(), item.name
 
 
@@ -2701,7 +2736,10 @@ def test_the_controller_of_a_service_has_the_same_rights_in_its_own_namespaces(
         assert spaces == {addon, target}
         for want, got in zip(first[env], docs, strict=True):
             assert got["metadata"]["name"] == want["metadata"]["name"]
-            assert got.get("rules") == want.get("rules")
+            rules = want.get("rules")
+            if got["kind"] == "Role" and want["metadata"]["name"].endswith("workloads"):
+                rules = [*rules, *filter(None, [EXTRA_RULES.get(addon)])]
+            assert got.get("rules") == rules
             assert got.get("roleRef") == want.get("roleRef")
             subject = {"kind": "ServiceAccount", "name": addon, "namespace": addon}
             assert got.get("subjects", [subject]) == [subject]

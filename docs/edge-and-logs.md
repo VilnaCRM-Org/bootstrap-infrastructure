@@ -2,8 +2,8 @@
 
 Issues 470, 689, 690, 692, 694, 697 and 698 (S9.3, S36.7, S36.8, S36.10, S36.12, S36.15 and
 S36.16). **Only the country block is on in the stack files**; it was
-[applied](#apply-the-country-block) to test and prod on 2026-12-27. Everything else on this page is off: no cluster has the log
-chart, and no values file of the edge turns on an access log. The state of each story and the open decisions are in
+[applied](#apply-the-country-block) to test and prod on 2026-12-27. The add-on `logs` is on in the values of test. In prod it is
+off, no values file of the edge turns on an access log, and the rest of this page is off too. The state of each story and the open decisions are in
 [the status table](../specs/issue-307-k8s-native-platform/edge-logs-status.md).
 
 | Part | Switch | Runs at | Way back |
@@ -12,14 +12,55 @@ chart, and no values file of the edge turns on an access log. The state of each 
 | Cache rules of the frontends | `contabo-clusters:edgeCdn` | Cloudflare | `enabled: false` |
 | Audit log of the API server | `contabo-clusters:apiAudit` | node, at its next reinstall | remove the key, reinstall |
 | Access log of the edge | `traefik.accessLog` of the edge add-on | Traefik | remove the values |
-| Log store and collector | `charts/platform-logs` | cluster | `enabled: false` |
+| Log store and collector | `platform/addons/logs` | cluster | [Remove the log store](#remove-the-log-store), after [the gateway](#let-the-api-gateway-read) |
 | Reading the blocked requests from Cloudflare | `blocks.enabled` of that chart | cluster, one pod | `false` |
 | Way for `iam-control` of the API gateway to the log store, test only | `gateway.enabled` of that chart | network policy | `false`, see [below](#let-the-api-gateway-read) |
+| The same way in prod, through a proxy with a login | `proxy.enabled` of that chart | cluster, one pod | `false` |
 | Copy in the locked bucket | `archive.enabled` of that chart | collector | `false`; written lines stay |
 
 A unit test says for each part whether it is on or off, in `tests/unit/test_platform_logs.py` or
 `tests/unit/test_contabo_clusters_edge_switches_program.py`. The pull request that turns a part on
 changes that test too.
+
+### Remove the log store
+
+Turn off the gateway and its reading first. Then:
+
+1. Merge `enabled: false`. **This alone stops nothing:** the chart then renders no object, and Argo CD does not empty an
+   Application by itself ([why](platform-tree.md#turn-it-off)).
+2. Start a sync with prune by hand. It removes the collector and the way of the gateway:
+
+   ```bash
+   kubectl --context <cluster-context> -n argocd patch application logs --type merge -p '{"operation":{"initiatedBy":{"username":"owner"},"sync":{"prune":true,"syncOptions":["ServerSideApply=true"]}}}'
+   ```
+
+3. Check that only the StatefulSet `victoria-logs` and the policies `default-deny` and `victoria-logs` are left. They stay,
+   because the store has no login:
+
+   ```bash
+   kubectl --context <cluster-context> -n logs get daemonset,deployment,statefulset,networkpolicy
+   ```
+
+4. To delete the store with its lines too, [approve it](admission-policies.md#deleting-what-holds-data), and delete the
+   policies last:
+
+   ```bash
+   kubectl --context <cluster-context> -n logs annotate statefulset victoria-logs vilna.io/delete-approved=true
+   ```
+
+   ```bash
+   kubectl --context <cluster-context> -n logs delete statefulset victoria-logs --cascade=foreground --wait
+   ```
+
+   Only when that has worked:
+
+   ```bash
+   kubectl --context <cluster-context> -n logs delete pvc data-victoria-logs-0
+   ```
+
+   ```bash
+   kubectl --context <cluster-context> -n logs delete networkpolicy default-deny victoria-logs
+   ```
 
 After the way back of the log chart, delete `/var/lib/vector-logs` on each node: it holds the read
 positions and the lines that were still waiting.
@@ -203,7 +244,8 @@ archive. Logpush, the push of Cloudflare to a bucket, costs money and is not use
 
 ### Audit lines of the gateway and of user-service
 
-Today the gateway writes no such line. It [must do so](#let-the-api-gateway-read) before it runs here.
+The gateway prints two lines for a decision. The one with `audit_event` becomes a `gateway` line, which also goes to the
+archive. The full record, which `iam-control` shows, stays an `app` line and never goes there.
 
 S16.15 and S14.18 write these lines. The collector takes a JSON line with the field `audit_event`
 on the top level, from the namespaces `api-gateway` (kind `gateway`) and `user-service` (kind
@@ -214,6 +256,8 @@ on the top level, from the namespaces `api-gateway` (kind `gateway`) and `user-s
 | `audit_event` | lower case, digits, `_` and `.`, for example `sign_in`; another form becomes `invalid` |
 | `outcome`, `reason` | lower case and `_`, for example `failed`, `wrong_password` |
 | `operation` | letters and `_`, the name of the operation, never a path |
+| `decision_id`, `route_id` | UUID |
+| `status`, `count` | three digits from 100 to 599; at most six digits |
 | `user_id` | UUID. No mail address and no login name |
 | `trace_id` | 32 hexadecimal digits, or the ray id |
 | `source_address` | one full address without a port; the line keeps only `203.0.0.0/16` or `2001:db8::/32` as `source_net` |
@@ -235,6 +279,7 @@ Measured on one machine with the images and the configuration of this repository
 | Vector, on every node | 60 MiB, about 100 with audit lines of megabytes | 171 MiB | 64 MiB | 256 MiB |
 | Reader of the blocks, one pod | 56 MiB | 64 MiB with 2000 events in each answer | 64 MiB | 128 MiB |
 | VictoriaLogs, one pod | 10 to 28 MiB | 156 MiB | 96 MiB | 256 MiB |
+| Proxy of prod (`vmauth`), one pod | 5 MiB | not measured | 16 MiB | 64 MiB |
 | Audit log in the API server | no difference seen (420 to 465 MiB with and without) | not measured | none | none |
 | Access log in Traefik | no difference seen (18 to 20 MiB) | not measured | none | none |
 | Rules at Cloudflare | none | none | none | none |
@@ -268,28 +313,22 @@ The policy is `scripts/k3s_audit_policy.yaml`. It has less than the story asks f
 
 ## Turn on the log store
 
-The chart is in `charts/platform-logs`, because Argo CD deploys every directory below
-`platform/addons`. A test runs steps 1 to 3 and the project of step 4 on a copy of the tree.
-Step 4 needs a code change first, and steps 5 and 6 have not been tried in this repository's
-add-ons.
+The add-on is `platform/addons/logs`, and Argo CD deploys it with its pin in `platform/versions.yaml`. Do these steps in this
+order, each in a pull request of its own, first for test. Test took steps 1 and 2 in one merge; if the add-on is then
+faster than its namespace, a [manual sync](platform-tree.md#if-the-first-sync-fails) helps. Prod takes them one by one. Argo CD tries a failed sync five times in 155 seconds and then
+waits for the next commit, so a later step must find the earlier one in the cluster. The exact lines are in
+[the hand-over](../specs/issue-356-api-gateway-launch/logs-handover.md).
 
-1. Move the chart to `platform/addons/logs`. The Makefile and
-   `tests/unit/test_platform_logs.py` name the old path.
-2. Add the pin of `tests/fixtures/platform/logs/pin.yaml` to `platform/versions.yaml`, with the
-   digest that `make test-platform-versions` prints. Newer images must be 14 days old.
-3. Move `tests/fixtures/platform/logs/addon-logs.yaml` to `platform/projects` and add it to
-   `kustomization.yaml` there.
-4. Add the namespace `logs` to the add-on `namespaces` and to `platform/projects/addon-namespaces.yaml`.
-   Its Pod Security level must be `privileged`, because the collector reads directories of the
-   node. The template of the add-on knows `podSecurity: privileged`, but PT014 refuses it in our
-   own values, so this step needs a reviewed exception for `logs` in PT014.
-   Turn the namespace on in every environment where observability is on, in a pull request of its
-   own, and wait until it exists there.
-5. Observability, only after that ([a namespace must exist before it is named](observability.md)):
-   add `{namespace: logs, ports: [9428, 9598]}` to `targets` and `logs` to `watch` and to
-   `watchNamespaces` of the operator. Then follow the rules PT008 and PT015 for the project of
-   observability and `platform/rbac/observability.yaml`.
-6. Turn the chart on in test. Check the alerts, then prod.
+1. The namespace `logs`, in the add-on `namespaces` and in `platform/projects/addon-namespaces.yaml`. Its Pod Security level
+   must be `privileged`, because the collector reads directories of the node; `baseline` refuses that too. PT014 has
+   a reviewed exception for this one name. Wait until the namespace exists.
+2. The add-on: its pin, its share of the memory and its entry in `platform/addon-exemptions.yaml`, because the collector runs as
+   root to read the log files. A newer image must be 14 days old. Check that both pods are ready and that a search finds lines.
+3. Observability ([a namespace must exist before it is named](observability.md)): `{namespace: logs, ports: [9428, 9598]}` in
+   `targets`, and `logs` in `watch` and in `watchNamespaces` of the operator, with the project and
+   `platform/rbac/observability.yaml` (PT008, PT015). This restarts the operator and probably vmagent, so follow
+   [the rule for the canaries](backend-launch.md#switch-on-the-metrics). Check the alerts.
+4. The same in prod, with `enabled: true` in `values-prod.yaml` last, after some days in test.
 
 Search from an admin machine, through Cloudflare Access:
 
@@ -302,7 +341,7 @@ curl http://127.0.0.1:9428/select/logsql/query --data-urlencode 'query=_time:1h 
 ```
 
 The network policy admits the collector, and vmagent for the metrics, which could read lines on
-the same port. `iam-control` of the API gateway has a rule of its own, which is off.
+the same port. `iam-control` of the API gateway has a rule of its own, in test only.
 
 Alerts: a collector or the store does not answer for 10 minutes, lines are dropped, the audit
 log of a node grows by more than 40 MB in an hour, lines wait for the bucket and none leaves
@@ -316,41 +355,60 @@ when nothing was written to it for 24 hours. The node keeps one rotated containe
 ## Let the API gateway read
 
 The [owner decided](backend-launch.md#owner-decisions) on 2026-12-26: the gateway writes its decisions to its own output and
-does not push to the store. Only `iam-control` reads the store, in test directly. In prod it needs a proxy with a login,
-which does not exist yet. **Never set the switch in prod**: the namespace `api-gateway-test` exists there too, and the store
-has no login. A test of the chart holds that it is off there.
+does not push to the store. Only `iam-control` reads the store: in test directly, in prod through a proxy with a login.
+**`gateway.enabled` can never be on in prod**: PT017 refuses it, because the store has no login.
 
-| Order | Who | What |
+| | Test | Prod |
 | --- | --- | --- |
-| 1 | Platform | The log store runs ([above](#turn-on-the-log-store)) |
-| 2 | Platform | In the values of test `gateway.enabled: true`. The tenant and the egress class `logs` are there |
-| 3 | api-gateway-service | The changes below, and only then its deployment |
+| Switch | `gateway.enabled` | `proxy.enabled` |
+| `accessLog.queryUrl` of the gateway | `http://victoria-logs.logs.svc:9428` | `http://victoria-logs-gateway.logs.svc:9428` |
+| Login | none | `iam-control` and a password |
+| Reads | every line of the store | the lines of the container `iam-gateway` in `api-gateway` |
+| Writes | possible | no |
 
-What api-gateway-service must change (read there at `300322e`):
+api-gateway-service has the query, the login and the label `app.kubernetes.io/name: iam-control` that both rules ask for
+(read there at `d7209eb`). `queryMaxRange` is 48 hours in test and 72 in prod, which is what the store keeps; the store deletes
+earlier when its disk limit is reached.
 
-1. `iam-gateway` writes each decision as one line on its output, by the
-   [contract above](#audit-lines-of-the-gateway-and-of-user-service). Today it pushes them to the store in the format of Loki.
-   `accessLog.pushUrl` goes away, also in its `docs/service-release.md`, `docs/helm-chart.md`, `docs/alerts.md` and
-   `docs/operations.md` ("Loki down").
-2. `accessLog.queryUrl` is `http://victoria-logs.logs.svc:9428` in `values-test.yaml`. **The query must match the lines of the
-   collector**, not those of the push, or it finds nothing. `queryMaxRange` stays: 48 hours in test and 72 in prod are what
-   the store keeps. The store deletes earlier when its disk limit is reached.
-3. `logs` instead of `observability` in the fixed list of `api-gateway.controlValues` in `deploy/chart/templates/_helpers.tpl`,
-   with library chart 0.12.0. Without it `iam-control` never becomes ready. `iam-gateway` needs neither class.
-4. The pods of `iam-control` keep the label `app.kubernetes.io/name: iam-control`. The rule admits only them.
+What to know in test:
 
-What to know before it is on:
-
-- **`iam-control` can then read and write every line of the store**, also those of other programs and the audit lines of the
+- **`iam-control` can read and write every line of the store**, also those of other programs and the audit lines of the
   cluster. The store has no login, and a network policy cannot tell a push from a query. The archive is not written from
   the store, so it cannot change it. The admin addresses of the store are closed with a key that nobody knows.
 - **It can also remove old lines and stop the store, only by writing a lot** (both seen in a container). Above the disk
   limit the store deletes its oldest day, and lines dated tomorrow count too. A fast stream of large pushes took it over its
   256 MiB of memory within seconds. No alert names either case, and `LogStoreDown` can miss a store that keeps restarting.
-- **`iam-control` depends on the store.** It is one pod. While it is away, `iam-control` is not ready. Turn the gateway off
-  before the log store or this rule.
-- The collector keeps only the fields of the contract. A field that the API of `iam-control` shows and the contract does not
-  have must first be added to the collector, with a review of what it may hold.
+
+In both:
+
+- **`iam-control` depends on the store**, and in prod on the proxy. Each is one pod. While one is away, `iam-control` is not
+  ready. Turn the gateway off before the log store or its way there.
+- The collector keeps only the fields of the contract in a `gateway` line. A new field needs a review of what it may hold.
+
+### The proxy of prod
+
+`vmauth` takes one login and two addresses: `/select/logsql/query`, to which it adds the filter for the namespace and the
+container, and `/health`. Everything else is refused. The store applies the filter to each part of a query, also to a subquery,
+and a filter in the request can only narrow it. The network policy admits only `iam-control`, and the store admits the proxy
+and not `iam-control`. The login goes through the cluster without TLS, so use the password nowhere else. A heavy
+query still costs the store memory, as in test.
+
+1. The add-on is on in prod ([above](#turn-on-the-log-store)), and Sealed Secrets works in the namespace `logs` (step 2 of
+   [the archive](#turn-on-the-archive)).
+2. The owner makes the password and seals it twice, with the certificate of prod: for the proxy and for the
+   gateway. The first line that it prints is `proxy.encryptedPassword`, the second belongs to the values of
+   `api-gateway-secrets`. Nothing prints the password:
+
+   ```bash
+   (set -o pipefail; p=$(openssl rand -hex 32) || exit 1; for t in logs/victoria-logs-gateway-login api-gateway-secrets/iam-control-log-store; do printf %s "$p" | kubeseal --raw --scope strict --namespace "${t%/*}" --name "${t#*/}" --cert sealing-prod.crt --from-file=/dev/stdin; echo; done)
+   ```
+
+3. Set `proxy.encryptedPassword` and `proxy.enabled: true` in `values-prod.yaml`. The pod is ready when the Secret exists.
+   A request without a login and one with an empty password must both get a 401.
+4. The gateway gets `accessLog.queryUrl` of the table and `accessLog.queryLogin` with the user `iam-control` and its Secret.
+
+For a new password do steps 2 and 3 again. Once both Secrets have the new value, restart the Deployment `victoria-logs-gateway` and
+`iam-control`; until that restart the proxy takes the old password. Between the two `iam-control` is not ready.
 
 ## Turn on the reading of the blocks
 
@@ -461,7 +519,7 @@ Afterwards run `docker stop old-logs`, which deletes the copy in the store, and 
 
 `make test-platform-logs` runs the pipeline in Vector and the alerts in `vmalert-tool`, without a
 network. `make test-platform-tenancy` runs it too, with the helm-unittest suites of the edge
-and of the log chart. `make test-policy` covers the Cloudflare rules in the guard.
+and of the add-on `logs`. `make test-policy` covers the Cloudflare rules in the guard.
 
 ## Limits
 

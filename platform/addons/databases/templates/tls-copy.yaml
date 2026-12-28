@@ -1,0 +1,147 @@
+{{/* The pod that copies the certificate of the server, for the CronJob and the Job. */}}
+{{- define "databases.tlsCopyPod" -}}
+restartPolicy: Never
+serviceAccountName: tls-copy
+automountServiceAccountToken: true
+enableServiceLinks: false
+securityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  seccompProfile:
+    type: RuntimeDefault
+containers:
+  - name: tls-copy
+    image: {{ include "databases.image" .Values.tlsCopy.image | quote }}
+    command: [python3, -I, -B, /app/tls-copy.py]
+    env:
+      - name: SOURCE_NAMESPACE
+        value: cert-manager
+      - name: SECRET_NAME
+        value: {{ .Values.cluster.certificate.secret | quote }}
+    securityContext:
+      allowPrivilegeEscalation: false
+      readOnlyRootFilesystem: true
+      capabilities:
+        drop: [ALL]
+    resources:
+      requests: {cpu: 10m, memory: 32Mi}
+      limits: {memory: 64Mi}
+    volumeMounts:
+      - name: script
+        mountPath: /app
+        readOnly: true
+volumes:
+  - name: script
+    configMap:
+      name: tls-copy
+{{- end -}}
+{{- if and .Values.enabled .Values.cluster.enabled .Values.cluster.certificate.enabled }}
+{{- $labels := dict "app.kubernetes.io/name" "tls-copy" "app.kubernetes.io/instance" .Release.Name "app.kubernetes.io/managed-by" .Release.Service }}
+# Copies the certificate of the server from `cert-manager` (docs/databases.md, "Certificate of
+# the server"), as in the add-ons kafka and valkey. The other half of the rights is in the
+# add-on cert-manager, templates/store-certificates.yaml.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: tls-copy
+  labels:
+    {{- toYaml $labels | nindent 4 }}
+automountServiceAccountToken: false
+---
+# Only this one name, also for `create`: the write is a server-side apply.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: tls-copy
+  labels:
+    {{- toYaml $labels | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [{{ .Values.cluster.certificate.secret }}]
+    verbs: [create, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: tls-copy
+  labels:
+    {{- toYaml $labels | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: tls-copy
+subjects:
+  - kind: ServiceAccount
+    name: tls-copy
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: tls-copy
+  labels:
+    {{- toYaml $labels | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: tls-copy
+  policyTypes: [Ingress, Egress]
+  egress:
+    {{- include "platform.apiServerEgress" . | nindent 4 }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: tls-copy
+  labels:
+    {{- toYaml $labels | nindent 4 }}
+data:
+  tls-copy.py: |
+    {{- .Files.Get "files/tls-copy.py" | nindent 4 }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: tls-copy
+  labels:
+    {{- toYaml $labels | nindent 4 }}
+spec:
+  schedule: "*/10 * * * *"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 300
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 120
+      template:
+        metadata:
+          labels:
+            {{- toYaml $labels | nindent 12 }}
+        spec:
+          {{- include "databases.tlsCopyPod" . | nindent 10 }}
+---
+# The same once in every sync. The operator stops looking after a cluster that names a Secret
+# which does not exist, so the cluster changes only after this Job. It tries again while
+# cert-manager still makes the certificate; if it fails, the sync ends before the cluster.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: tls-copy-now
+  labels:
+    {{- toYaml $labels | nindent 4 }}
+  annotations:
+    {{- toYaml .Values.annotations.tlsCopy | nindent 4 }}
+spec:
+  backoffLimit: 8
+  activeDeadlineSeconds: 900
+  template:
+    metadata:
+      labels:
+        {{- toYaml $labels | nindent 8 }}
+    spec:
+      {{- include "databases.tlsCopyPod" . | nindent 6 }}
+{{- end }}

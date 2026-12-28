@@ -128,7 +128,7 @@ turns it on by itself. The cluster remembers the choice until `make stack-down`.
 
 | Add-on | Namespace | Generated Secrets |
 | --- | --- | --- |
-| `databases` | `databases` | A sealing key, and one `<name>-login` per database; backups are off. A service whose migration needs the password gets a copy in its namespace, as soon as the add-ons may write there |
+| `databases` | `databases` | A sealing key, and one `<name>-login` per database, for the gateway also `gateway-runtime-login`; backups are off. A service whose migration needs the password gets a copy in its namespace, as soon as the add-ons may write there |
 | `kafka` | `kafka-test` | `kafka-tls`, `kafka-admin` |
 | `valkey` | `valkey-test` | `valkey-tls`, `valkey-acl` and `valkey-passwords` with the passwords in clear |
 | `flags` | `flags` | None; the flags come from the chart |

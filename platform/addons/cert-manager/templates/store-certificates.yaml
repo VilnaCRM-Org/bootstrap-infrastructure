@@ -18,7 +18,11 @@ spec:
   commonName: {{ .commonName }}
   dnsNames:
     {{- toYaml .dnsNames | nindent 4 }}
+  {{- if and (hasKey . "clientAuth") (not .clientAuth) }}
+  usages: [digital signature, key encipherment, server auth]
+  {{- else }}
   usages: [digital signature, key encipherment, server auth, client auth]
+  {{- end }}
   # The pods read a certificate only when they start. A month is the time to restart them.
   duration: 8760h
   renewBefore: 720h

@@ -1,0 +1,5 @@
+apiVersion: v2
+name: logs
+description: VictoriaLogs, the Vector node collector and the login of the API gateway (S9.3, S36.15, S16.4). See docs/edge-and-logs.md.
+type: application
+version: 0.1.0

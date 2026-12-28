@@ -70,7 +70,7 @@ tests:
     template: templates/rbac.yaml
     documentIndex: 0
     asserts:
-      - lengthEqual: {path: rules, count: 12}
+      - lengthEqual: {path: rules, count: 13}
       - notContains: {path: rules, content: {resources: [secrets]}, any: true}
       - notContains: {path: rules, content: {resources: [deployments]}, any: true}
       - contains:
@@ -192,11 +192,15 @@ tests:
     template: charts/argo-rollouts/templates/controller/poddisruptionbudget.yaml
     asserts:
       - equal: {path: spec.minAvailable, value: 1}
-  - it: is off in every environment until the launch of the service
+  - it: is on in test, and may evict pods there for a restart
     template: templates/rbac.yaml
     values: [../values.yaml, ../values-test.yaml]
     asserts:
-      - hasDocuments: {count: 0}
+      - hasDocuments: {count: 4}
+      - contains:
+          path: rules
+          content: {apiGroups: [""], resources: [pods/eviction], verbs: [create]}
+        documentIndex: 0
   - it: is off in prod until the launch of the service
     template: templates/rbac.yaml
     values: [../values.yaml, ../values-prod.yaml]

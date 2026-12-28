@@ -20,6 +20,8 @@ metadata:
   name: victoria-logs
   labels:
     {{- include "logs.storeLabels" . | nindent 4 }}
+  annotations:
+    {{- toYaml .Values.store.annotations | nindent 4 }}
 spec:
   serviceName: victoria-logs
   replicas: 1

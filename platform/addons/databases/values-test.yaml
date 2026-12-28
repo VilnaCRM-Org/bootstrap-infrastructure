@@ -7,6 +7,8 @@ apiServer:
 cluster:
   enabled: true
   allowFirstRelease: true
+  certificate:
+    enabled: true
 databases:
   core:
     namespace: core-service-test

@@ -1,5 +1,9 @@
 namespaces:
+  api-gateway-secrets:
+    enabled: true
   argo-rollouts:
+    enabled: true
+  argo-rollouts-api-gateway:
     enabled: true
   argo-rollouts-crm:
     enabled: true
@@ -16,6 +20,8 @@ namespaces:
   holding-page:
     enabled: true
   kafka-test:
+    enabled: true
+  logs:
     enabled: true
   mail-test:
     enabled: true

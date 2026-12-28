@@ -228,6 +228,7 @@ ADDON_EXTRA_NAMESPACES: dict[str, tuple[str, ...]] = {
         "edge",
         "kafka",
         "kafka-test",
+        "logs",
         "user-service",
         "user-service-test",
         "valkey",
@@ -315,6 +316,7 @@ TEST_ONLY_SWITCHES = (
     ("argocd", ("argo-cd", "statusPageReader", "enabled")),
     ("cloudflared", ("statusPage", "enabled")),
     ("cloudflared", ("uptimePage", "enabled")),
+    ("logs", ("gateway", "enabled")),
     ("mail-test", ("enabled",)),
     ("namespaces", ("namespaces", "mail-test", "enabled")),
     ("namespaces", ("namespaces", "status-page", "enabled")),
@@ -354,6 +356,9 @@ SCRAPE_QUERY = (
 # and it refuses CreateNamespace=true in a project without the kind.
 NAMESPACES_ADDON = "namespaces"
 NAMESPACES_PROJECT = f"{ADDON_PROJECT_PREFIX}{NAMESPACES_ADDON}"
+# The only namespaces of ours with the Pod Security level `privileged`, by exact name:
+# the log collector mounts directories of the node (docs/edge-and-logs.md).
+PRIVILEGED_NAMESPACES = frozenset({"logs"})
 PROTECTED_NAMESPACES = frozenset(
     {ARGOCD_NAMESPACE, "default", "kube-node-lease", "kube-public", "kube-system"}
 )
@@ -1193,6 +1198,11 @@ def _namespace_names(ck: Checker) -> list[Any]:
     return list(entries) if isinstance(entries, dict) else []
 
 
+def _namespace_shape(name: Any) -> dict[str, str]:
+    """What an entry holds besides its switch; PRIVILEGED_NAMESPACES is reviewed."""
+    return {"podSecurity": "privileged"} if name in PRIVILEGED_NAMESPACES else {}
+
+
 def _namespace_entries_ok(entries: Any, names: Sequence[Any]) -> bool:
     """Whether ``entries`` holds exactly ``names``, each only with a bool switch."""
     return (
@@ -1200,9 +1210,9 @@ def _namespace_entries_ok(entries: Any, names: Sequence[Any]) -> bool:
         and list(entries) == list(names)
         and all(
             isinstance(item, dict)
-            and set(item) == {"enabled"}
-            and type(item["enabled"]) is bool
-            for item in entries.values()
+            and type(item.get("enabled")) is bool
+            and item == {"enabled": item["enabled"], **_namespace_shape(name)}
+            for name, item in entries.items()
         )
     )
 
