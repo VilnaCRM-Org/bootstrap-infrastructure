@@ -1,3 +1,6 @@
 # The drill makes the Secret valkey-exporter itself and runs the exporter with it.
 exporter:
   enabled: true
+# The drill of the login does not wait until prod has it on.
+gatewayLogin:
+  enabled: true

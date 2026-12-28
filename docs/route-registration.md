@@ -6,7 +6,7 @@ How the routes of a service get into the API gateway (S7.7 of issue #307), and w
 | Part | Where | State |
 | --- | --- | --- |
 | The Job, after `setWeight: 100` | Library chart, [`routeRegister`](vilna-service-chart.md#route-registration-s77) | Ready, off |
-| Network: port 8081 of the gateway from the pods of the Job | `platform/tenancy`, class `gateway-control` | Active with the tenant of the gateway |
+| Network: port 8081 of the gateway from the pods of the Job | `platform/tenancy`, class `gateway-control` | Active with the tenant of the gateway. The tenant of the service needs the class in `egress`; user-service has it |
 | Admission of the Job and its pod | `images.routes` in `platform/addons/admission-policies` | Ready, off: the list is empty |
 | Tenant of the gateway, its right to create `tokenreviews` and its way to the API server | [Backend launch](backend-launch.md) | On, with the [platform parts of the gateway](backend-launch.md#the-gateway-in-test). The service is not |
 | The client, and the gateway that accepts the token (S16.7) | Repository `api-gateway-service` | Open |
