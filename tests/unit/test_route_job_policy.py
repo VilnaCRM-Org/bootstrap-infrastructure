@@ -13,6 +13,10 @@ from test_platform_tree_support import ROOT
 
 rc = pa.routes
 VALID = ROOT / "tests/charts/vilna-service-consumer/values/valid"
+CLIENT = (
+    "ghcr.io/vilnacrm-org/api-gateway-service@sha256:"
+    "bbd2f9466441471d5e0f754017eacb1f5644f449fca1ffc55a1861924af1a3d3"
+)
 ENTRY = "docker.io/a/b@sha256:" + "0" * 64
 needs_helm = pytest.mark.skipif(HELM is None, reason="helm is not installed")
 
@@ -27,18 +31,20 @@ def policies(env: str, *args: str) -> dict[str, Any]:
     }
 
 
-def test_no_client_is_admitted_in_test_and_prod() -> None:
+def test_test_and_prod_admit_the_one_client_of_the_gateway() -> None:
     """An entry is a decision of the owner: it goes with the client of the gateway."""
     values = load(ROOT, f"{ADDON}/values.yaml")
     assert values["images"]["routes"] == {"images": [], "command": []}
     for env in ("test", "prod"):
-        assert "routes" not in load(ROOT, f"{ADDON}/values-{env}.yaml")["images"]
+        assert load(ROOT, f"{ADDON}/values-{env}.yaml")["images"]["routes"] == {
+            "images": [CLIENT],
+            "command": ["/app/service", "route-register"],
+        }
 
 
 @needs_helm
-@pytest.mark.parametrize("env", ["test", "prod"])
-def test_without_an_entry_the_policy_of_the_load_judges_every_job(env: str) -> None:
-    found = policies(env)
+def test_without_an_entry_the_policy_of_the_load_judges_every_job() -> None:
+    found = policies("test", "--set-json", "images.routes.images=[]")
     assert rc.ROUTE_POLICY not in found
     names = [item["name"] for item in found[pa.JOB_POLICY]["matchConditions"]]
     assert names == ["argo-rollouts-or-load"]
@@ -46,8 +52,19 @@ def test_without_an_entry_the_policy_of_the_load_judges_every_job(env: str) -> N
 
 
 @needs_helm
+@pytest.mark.parametrize("env", ["test", "prod"])
+def test_only_this_client_with_its_command_is_admitted(env: str) -> None:
+    rules = [
+        item["expression"] for item in policies(env)[rc.ROUTE_POLICY]["validations"]
+    ]
+    assert f"c.image in ['{CLIENT}']" in rules[0]
+    assert "c.command == ['/app/service','route-register']" in rules[1]
+
+
+@needs_helm
 def test_with_an_entry_each_job_has_exactly_one_policy() -> None:
-    found = policies("test", "--set", f"images.routes.images={{{ENTRY}}}")
+    entry = json.dumps({"images": [ENTRY], "command": []})
+    found = policies("test", "--set-json", f"images.routes={entry}")
     (route,) = found[rc.ROUTE_POLICY]["matchConditions"]
     _first, rest = found[pa.JOB_POLICY]["matchConditions"]
     assert rest["expression"] == f"!{route['expression']}"

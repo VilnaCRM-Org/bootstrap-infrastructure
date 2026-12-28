@@ -576,14 +576,15 @@ def test_only_the_disposable_clusters_admit_the_images_of_the_e2e() -> None:
         "services": [tpt._probe_image(ROOT), stand_in],
         "routes": {"images": [client["image"]], "command": client["command"]},
     }
-    # Prod may change the mode of the images and nothing else. Test also admits the
-    # contract test of the backend services, by digest (docs/backend-launch.md).
+    # Prod may change the mode and the client of the gateway, which
+    # test_route_job_policy.py pins, and nothing else. Test also admits the contract
+    # test of the backend services, by digest (docs/backend-launch.md).
     images = {
         env: load(ROOT, f"{ADDON}/values-{env}.yaml")["images"]
         for env in ("test", "prod")
     }
-    assert not {*images["prod"]} - {"mode"}
-    assert not {*images["test"]} - {"mode", "services"}
+    assert not {*images["prod"]} - {"mode", "routes"}
+    assert not {*images["test"]} - {"mode", "routes", "services"}
     assert images["test"]["services"] == [
         "docker.io/schemathesis/schemathesis@sha256:"
         "ddf8b3c9e0b3ee7edfa65dad4d0c0e05c53fb5d92f99db379d40da01883474c7"
