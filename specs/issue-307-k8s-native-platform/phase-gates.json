@@ -32,12 +32,18 @@
   },
   "dropRecords": {
     "S26.4": "https://github.com/VilnaCRM-Org/bootstrap-infrastructure/blob/main/specs/issue-307-k8s-native-platform/architecture.md#adr-52-traefik-is-the-edge-behind-the-tunnel",
-    "S36.33": "https://github.com/VilnaCRM-Org/bootstrap-infrastructure/blob/main/specs/issue-307-k8s-native-platform/release-charts-status.md#decisions-of-the-owner",
-    "S36.41": "https://github.com/VilnaCRM-Org/bootstrap-infrastructure/blob/main/specs/issue-307-k8s-native-platform/release-charts-status.md#decisions-of-the-owner"
+    "S35.1": "https://github.com/VilnaCRM-Org/bootstrap-infrastructure/blob/main/specs/issue-307-k8s-native-platform/owner-decisions.md#custom-fields-leave-this-migration",
+    "S35.2": "https://github.com/VilnaCRM-Org/bootstrap-infrastructure/blob/main/specs/issue-307-k8s-native-platform/owner-decisions.md#custom-fields-leave-this-migration",
+    "S35.3": "https://github.com/VilnaCRM-Org/bootstrap-infrastructure/blob/main/specs/issue-307-k8s-native-platform/owner-decisions.md#custom-fields-leave-this-migration",
+    "S35.4": "https://github.com/VilnaCRM-Org/bootstrap-infrastructure/blob/main/specs/issue-307-k8s-native-platform/owner-decisions.md#custom-fields-leave-this-migration",
+    "S36.33": "https://github.com/VilnaCRM-Org/bootstrap-infrastructure/blob/main/specs/issue-307-k8s-native-platform/owner-decisions.md#dropped-stories",
+    "S36.41": "https://github.com/VilnaCRM-Org/bootstrap-infrastructure/blob/main/specs/issue-307-k8s-native-platform/owner-decisions.md#dropped-stories",
+    "S37.14": "https://github.com/VilnaCRM-Org/bootstrap-infrastructure/blob/main/specs/issue-307-k8s-native-platform/owner-decisions.md#dropped-stories"
   },
   "parityExceptions": {
-    "PM-73": "https://github.com/VilnaCRM-Org/bootstrap-infrastructure/blob/main/specs/issue-307-k8s-native-platform/release-charts-status.md#decisions-of-the-owner",
-    "PM-204": "https://github.com/VilnaCRM-Org/bootstrap-infrastructure/blob/main/specs/issue-307-k8s-native-platform/release-charts-status.md#decisions-of-the-owner"
+    "PM-73": "https://github.com/VilnaCRM-Org/bootstrap-infrastructure/blob/main/specs/issue-307-k8s-native-platform/owner-decisions.md#dropped-stories",
+    "PM-204": "https://github.com/VilnaCRM-Org/bootstrap-infrastructure/blob/main/specs/issue-307-k8s-native-platform/owner-decisions.md#dropped-stories",
+    "PM-269": "https://github.com/VilnaCRM-Org/bootstrap-infrastructure/blob/main/specs/issue-307-k8s-native-platform/owner-decisions.md#dropped-stories"
   },
   "parityCheck": "",
   "paritySignature": "",
@@ -81,7 +87,7 @@
           "stories": [
             "S39.2"
           ],
-          "fact": "H1 to H5 and H8 are done. H6 (mail relay) and H7 (two custodians) are open, and some dates are missing.",
+          "fact": "H1 to H5 and H8 are done. H6 (mail relay) and H7 (the key of the custodian) are open, and some dates are missing.",
           "record": ""
         },
         {
@@ -385,7 +391,7 @@
           "stories": [
             "S36.3"
           ],
-          "fact": "In pull request 926, switched off.",
+          "fact": "On `main` since #948, switched off.",
           "record": null
         },
         {
@@ -428,7 +434,7 @@
           "stories": [
             "S37.21"
           ],
-          "fact": "Code in pull request 927, switched off.",
+          "fact": "Code on `main` since #948, switched off.",
           "record": ""
         }
       ],

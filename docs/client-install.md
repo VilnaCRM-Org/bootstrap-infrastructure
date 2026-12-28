@@ -177,6 +177,20 @@ Do this before you install the component `kafka`, that is after `flags` in the o
 
 For three brokers set `kafka.replicas: 3` before the first start. You need three nodes.
 
+The image `kafka-exporter` in the list of images gives metrics about partitions that miss a copy. It is off,
+and Kafka works without it. To switch it on:
+
+1. Seal a Secret `kafka-exporter` with the key `password`, 24 to 128 letters and digits, for the namespace
+   `kafka`, and apply it.
+2. Set `kafka.exporter.enabled: true` and update the release `kafka` with `--timeout 20m`. A Job makes the user
+   of the exporter within about 10 minutes. Until then the exporter restarts, and Helm waits for it. No broker
+   restarts.
+3. When Kafka has its first topic, add `{namespace: kafka, ports: [9308]}` to `observability.targets` and update
+   the release `observability`. Earlier, the alert for missing metrics would fire.
+
+To renew its password, apply the new Secret, wait until the next Job of `kafka-exporter-user` is complete, and restart
+the Deployment `kafka-exporter`.
+
 A service brings its own part: a Job `provision-<service>-<hash>` creates its topics and its user in Kafka.
 It exists only in a second release of the service chart, `<service>-kafka` in the namespace `kafka` with the
 same values; the release in the namespace of the service does not contain it.

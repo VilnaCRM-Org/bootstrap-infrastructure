@@ -1,6 +1,6 @@
 # Status of the hosting and recovery stories
 
-State of 2026-12-26, for the branch `claude/epics-hosting-recovery`, joined with the other branches in
+State of 2026-12-27. The code is on `main` since
 [#948](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/948). The databases (#905) and Kafka (#902) are on `main`, off. The stories are in [epics.md](epics.md). Everything new is **off**.
 Nothing here ran against a real server, bucket or account.
 
@@ -11,9 +11,9 @@ Nothing here ran against a real server, bucket or account.
 | Story | State | What is there, and what is open |
 | --- | --- | --- |
 | S1.6 (#387) Test server in a second region | Done, by the server that exists | `rehearsal-1` runs in the United Kingdom, prod in the EU, and the cost ledger has it with its region fee. **No new server is needed.** The criterion for a sold-out region is closed by decision 8: the server was ordered by hand and imported. The snapshot of prod is not restored there on purpose (decision 4) |
-| S1.12 (#393) Grow rule and no AWS | Part | Join and leave of a fourth server were tried in containers ([Grow rule](../../docs/runbooks/grow-rule.md)); a unit test shows the one new firewall peer. A new AWS resource is refused by the preview guard. The check of all files for the word is `scripts/close_out.py references` ; **no pull-request check runs it yet** |
+| S1.12 (#393) Grow rule and no AWS | Part | Join and leave of a fourth server were tried in containers ([Grow rule](../../docs/runbooks/grow-rule.md)); a unit test shows the one new firewall peer. A new AWS resource is refused by the preview guard. The check of all files for the word is `scripts/close_out.py references`, which runs on each pull request ([#961](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/961)) |
 | S1.13 (#394) Rebuild from git and R2 | Part | Both ways were tried in containers. Open: `etcd-restore`, `rebuild`; the restore of the databases (`disaster-rebuild`) needs the add-on `databases` to be on. No weekly copy of prod is on the test server (decision 3). A missing or wrong sealing key stops the first boot with exit code 3 (unit tests) |
-| S1.14 (#395) State restore drill | Part | `scripts/custody.py`: nightly signed copy, check of age and signature with an alert, restore with one custodian key. Open: the second custodian, tokens, then the drill `state-restore` |
+| S1.14 (#395) State restore drill | Part | `scripts/custody.py`: nightly signed copy, check of age and signature with an alert, restore with the key of the custodian. Open: that key, tokens, then the drill `state-restore` |
 | S29.1 (#638) etcd snapshots | Done | The daily inventory was green on 22 to 25 December. The alert for a token without write access is a unit test and was never seen live, which decision 8 accepts |
 | S29.4 (#641) Node loss in prod | Part | Runbook, probe, time and limit of 5 minutes are in the drill `node-loss`. Open: that drill, and the standby, which needs the add-on `databases` to be on. Two servers at once are closed by decision 8 |
 | S36.13 (#695) Locked buckets | Waiting for `backup-lock` | The locks are in the program and the guard refuses a shorter one. Cloudflare has no token that can only write; the lock protects the copies |
@@ -22,9 +22,9 @@ Nothing here ran against a real server, bucket or account.
 | S38.4 (#752) Layout of the backups | Part | Each cluster has its own etcd token; the tokens of the other buckets come with their add-ons. Inventory green. Open: the drill `token-scope`. The alert for a missing base backup is on `main` and waits for the switch-on of `databases` |
 | S38.7 (#755) Test first, prod later | Part | Both clusters follow `main`. By decision 2 only k3s and the data services wait two weeks in test; any other platform change goes to test first through `values-test.yaml`. k3s has this order in its [runbook](../../docs/runbooks/k3s-upgrade.md). Open: the same order for the data services, before `databases` and Kafka are switched on |
 | S38.10 (#758) First-week acceptance | Part | [Runbook](../../docs/runbooks/first-week-acceptance.md) and `scripts/node_acceptance.py`, which gives the verdict. Open: `acceptance-test`, three days of steal data, the disks of prod, load tests, `node-loss`, the restore of the databases |
-| S38.12 (#760) No AWS, price scenarios | Part | The ledger prints the three scenarios, all below 125 USD. The check for AWS names is `scripts/close_out.py references`; no pull-request check runs it yet |
+| S38.12 (#760) No AWS, price scenarios | Part | The ledger prints the three scenarios, all below 125 USD. The check for AWS names is `scripts/close_out.py references`, which runs on each pull request ([#961](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/961)) |
 | S39.5 (#765) Mail relay | Part | [Mail relay](../../docs/mail-relay.md): comparison and port check. Brevo is chosen (decision 5). Open: account, port check from a server, expected number of mails |
-| S39.9 (#769) Escrow of the sealing key | Part | `scripts/custody.py escrow-put` refuses a wrong key and writes nothing. Open: the name of the second custodian (decision 1), then `sealing-escrow` and `rebuild` |
+| S39.9 (#769) Escrow of the sealing key | Part | `scripts/custody.py escrow-put` refuses a wrong key and writes nothing. Open: the key of the custodian, then `sealing-escrow` and `rebuild` |
 | S39.10 (#770) Idempotence and drift | Done | The gate and the nightly check run. The check opened [#918](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/918) for a changed TLS setting of prod and [#936](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/936) for a check that failed; both closed after good runs. The issue for a skipped night is a unit test |
 | S39.11 (#771) Destroy and recreate | Part | Every resource of the stack is protected, so only the server is wiped. Open: `rebuild`. The run on empty accounts is closed by decision 8 |
 | S39.13 (#773) Disaster rebuild in 4 hours | Part | The drill `disaster-rebuild` needs the databases of #905 and Kafka of #902 in test |
@@ -38,18 +38,18 @@ Nothing here ran against a real server, bucket or account.
 
 ## Decisions of the owner
 
-The owner accepted every recommendation on 2026-12-26 ("use recommended options and best practice ways"). **Two answers are still missing:**
-the name of the second custodian (1) and the date of the sitting (7).
+The owner accepted every recommendation on 2026-12-26 ("use recommended options and best practice ways"). **One answer is still missing:**
+the date of the sitting (7). The later decisions are in [Decisions of 2026-12-27](owner-decisions.md).
 
 | # | Question | Decision |
 | --- | --- | --- |
-| 1 | Who are the two custodians? They can read every secret | The owner, and one more person with access to an offline disk |
+| 1 | Who are the two custodians? They can read every secret | **The owner alone**, since [2026-12-27](owner-decisions.md#one-custodian), with the risk named there. Before: one more person |
 | 2 | S38.7: must every platform change wait two weeks in test? | **No.** Only k3s and the data services; everything else through the switch of test |
 | 3 | S36.14: a weekly copy of the prod backups on the test server? | **No.** An encrypted disk of the owner, with `backup_copy.py fetch`. The drills wipe the test server, and its token would open prod |
 | 4 | S1.6, S38.8: may test restore data of prod? | **No**, except in a site loss. Use the backups of test for the drills |
 | 5 | S39.5: Brevo as the mail relay, about 75 mails a day? | **Yes**, Mailjet if Brevo refuses the account. Both are free. The number is assumed |
 | 6 | S38.10: is the 12-month term wanted soon? | Do the free tests first, and stay on the monthly term until all passed. Until then the disk tests block nothing |
-| 7 | When is the sitting for the drills 1 to 8 on test? | One quiet half day, after the bundle is on `main` |
+| 7 | When is the sitting for the drills 1 to 8 on test? | [Proposed](owner-decisions.md#drills-on-test-proposed-not-confirmed): Saturday 2 January 2027, 10:00 to 14:00 (Asia/Tbilisi). **Not confirmed** |
 | 8 | May four criteria be closed without a live proof? S1.6: a sold-out region stops the apply. S29.1: a seen alert for a token without write access. S29.4: two lost servers at once. S39.11: a run on empty accounts | **Yes.** No order is planned; the alert has a unit test; `etcd-restore` proves the restore, and the rejoin of the other servers was tried in containers; empty accounts would need new paid ones |
 
 ## Reviews

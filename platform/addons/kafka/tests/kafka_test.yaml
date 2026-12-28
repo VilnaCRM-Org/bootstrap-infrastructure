@@ -1,6 +1,7 @@
 suite: kafka
 templates:
   - templates/configmaps.yaml
+  - templates/exporter.yaml
   - templates/networkpolicy.yaml
   - templates/pdb.yaml
   - templates/serviceaccounts.yaml
@@ -135,3 +136,58 @@ tests:
     template: templates/configmaps.yaml
     asserts:
       - failedTemplate: {errorPattern: no image with an S3 connector is reviewed}
+  - it: reads the metrics with a user of its own that never sees a private key
+    values: [../values-prod.yaml]
+    set: {enabled: true, exporter.enabled: true}
+    template: templates/exporter.yaml
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: --kafka.server=kafka-2.kafka-headless.kafka.svc.cluster.local:9093
+      - contains: {path: 'spec.template.spec.containers[0].args', content: --sasl.username=kafka-exporter}
+      - contains: {path: 'spec.template.spec.containers[0].args', content: --tls.enabled}
+      - notContains: {path: 'spec.template.spec.containers[0].args', content: --tls.insecure-skip-tls-verify}
+      - equal: {path: 'spec.template.spec.containers[0].env[0].valueFrom.secretKeyRef.name', value: kafka-exporter}
+      - equal: {path: 'spec.template.spec.volumes[0].secret.items', value: [{key: ca.crt, path: ca.crt}]}
+      - equal: {path: spec.template.spec.automountServiceAccountToken, value: false}
+      - matchRegex:
+          path: spec.template.spec.containers[0].image
+          pattern: ^docker\.io/danielqsj/kafka-exporter:v1\.12\.0@sha256:[0-9a-f]{64}$
+  - it: shows the metrics only to vmagent
+    values: [../values-prod.yaml]
+    set: {enabled: true, exporter.enabled: true}
+    template: templates/exporter.yaml
+    documentIndex: 2
+    asserts:
+      - equal:
+          path: spec.ingress
+          value:
+            - from:
+                - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: observability}}
+                  podSelector: {matchLabels: {app.kubernetes.io/name: vmagent}}
+              ports: [{protocol: TCP, port: 9308}]
+  - it: creates the user of the metrics from outside the brokers
+    values: [../values-prod.yaml]
+    set: {enabled: true, exporter.enabled: true}
+    template: templates/exporter.yaml
+    documentSelector: {path: kind, value: CronJob}
+    asserts:
+      - equal:
+          path: spec.jobTemplate.spec.template.spec.containers[0].command
+          value: [/bin/bash, /exporter-user/app/exporter-user.sh]
+      - equal: {path: spec.schedule, value: "8-59/10 * * * *"}
+      - equal: {path: spec.jobTemplate.spec.template.spec.automountServiceAccountToken, value: false}
+      - equal:
+          path: spec.jobTemplate.spec.template.spec.volumes[3].secret
+          value: {secretName: kafka-tls, defaultMode: 0440, items: [{key: ca.crt, path: ca.crt}]}
+  - it: runs without the exporter
+    set: {enabled: true, clusterId: bG9jYWwta2Fma2EtdmlsbQ}
+    asserts:
+      - hasDocuments: {count: 0}
+        template: templates/exporter.yaml
+  - it: refuses an exporter without a digest
+    set: {enabled: true, clusterId: bG9jYWwta2Fma2EtdmlsbQ, exporter.enabled: true, exporter.image.digest: ""}
+    template: templates/exporter.yaml
+    asserts:
+      - failedTemplate: {errorPattern: image.digest must match}

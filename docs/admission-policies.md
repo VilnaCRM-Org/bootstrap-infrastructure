@@ -238,8 +238,9 @@ than `kafka`, the policy admits only:
   and exactly the seven volumes of the library chart at their paths;
 - only `ca.crt` of the Secret `kafka-tls`, never the key of the brokers.
 
-Two exceptions. The add-on observability may write the Role and the RoleBinding
-`kube-state-metrics`, which its [alerts](observability.md#kafka-and-valkey) need. And
+Two exceptions. The add-on observability may write the Roles and the RoleBindings
+`kube-state-metrics` and `observability-scrape`, which its [alerts](observability.md#kafka-and-valkey) need.
+Both only read. And
 sealed-secrets may write the Role and the RoleBinding `sealed-secrets-unseal`, in prod
 only in `kafka` and in test only in `kafka-test` (`kafkaTenant.unsealNamespace`), the Role with at most
 the rights of its chart, the RoleBinding only from that Role to its own account. PT015 pins the rules of both Roles. Objects

@@ -27,6 +27,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+import yaml
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
@@ -1677,6 +1678,34 @@ class TestFindings:
         )
         assert codes(plan) == ["RI016"]
         assert "v1.33.0+k3s1" in plan["findings"][0]["message"]
+
+    @pytest.mark.parametrize(("done", "found"), [(True, []), (False, ["RI016"])])
+    def test_ri016_reads_the_record_of_upgrades(
+        self, tmp_path: Path, done: bool, found: list[str]
+    ) -> None:
+        """S29.5: a server may join after an upgrade that prod is done with."""
+        old = "v1.33.9+k3s1"
+        day = datetime.date(2026, 12, 1)
+        prod = {"start": day, "snapshot": "pre-upgrade-main-1-1"}
+        upgrade = {
+            "version": PIN,
+            "test": {"done": datetime.date(2026, 11, 1)},
+            "prod": {**prod, "done": day} if done else prod,
+        }
+        entry = ledger_entry("main-1", k3sVersion=old)
+        inputs = build_inputs(
+            tmp_path,
+            ledger=make_ledger(main_1=entry),
+            reports={"main-1": done_report("main-1", entry)},
+            **join_main(),
+        )
+        record = inputs.root / "platform/k3s-upgrades.yaml"
+        record.parent.mkdir(parents=True, exist_ok=True)
+        pin = inputs.root / "pulumi/clusters/k3s-pin.json"
+        pin.write_text(json.dumps({"version": PIN, "url": "u", "sha256": "s"}))
+        text = {"checked": day, "start": old, "minors": {"1.34": day}}
+        record.write_text(yaml.safe_dump({**text, "upgrades": [upgrade]}))
+        assert codes(ri.build_plan(inputs)) == found
 
     def test_ri017_former_member_needs_the_removal_acknowledgement(
         self, tmp_path: Path

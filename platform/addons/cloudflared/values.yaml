@@ -11,6 +11,8 @@ image:
 tokenSecret: tunnel-token
 antiAffinity:
   required: false
+# How long a pod stays on a lost server. Empty: 300 seconds, the default of Kubernetes.
+tolerations: []
 podDisruptionBudget:
   enabled: false
   minAvailable: 1

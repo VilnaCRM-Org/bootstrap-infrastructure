@@ -1,0 +1,54 @@
+{{- if .Values.enabled }}
+{{- range .Values.targets }}
+{{- if has .namespace (list "kafka" "kafka-test") }}
+{{- $own := `namespace="observability",job="kafka-exporter"` }}
+# What Kafka says about its topics (S29.7, docs/kafka.md, "Alerts"). The rules about its pods
+# are in messaging.yaml.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: kafka-exporter
+spec:
+  namespaceSelector:
+    matchNames: [{{ .namespace }}]
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: kafka-exporter
+  endpoints:
+    - port: metrics
+      metricRelabelings:
+        - action: keep
+          sourceLabels: [__name__]
+          regex: kafka_brokers|kafka_topic_partitions|kafka_topic_partition_under_replicated_partition|kafka_consumergroup_lag_sum
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: kafka
+spec:
+  groups:
+    - name: kafka
+      rules:
+        # A broker can be ready and still not follow, so its probe does not show this. A
+        # restart is over in a few minutes.
+        - alert: KafkaUnderReplicatedPartitions
+          expr: sum(kafka_topic_partition_under_replicated_partition{ {{- $own }}}) > 0
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: >-
+              {{ "{{ $value }}" }} partitions of Kafka have too few replicas in sync for 10
+              minutes. One more loss may stop the writes.
+        # Without its user or its rights the exporter answers, but names no topic.
+        - alert: MetricsSourceMissing
+          expr: absent(kafka_topic_partitions{ {{- $own }}})
+          for: 15m
+          labels:
+            job: kafka-exporter
+            severity: warning
+          annotations:
+            summary: No topic of Kafka is measured, so nobody is told about missing replicas.
+{{- end }}
+{{- end }}
+{{- end }}
