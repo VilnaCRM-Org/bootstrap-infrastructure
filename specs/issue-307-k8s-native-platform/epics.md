@@ -119,6 +119,8 @@ Planning assumptions:
 | E38  | Hosting on Contabo: provider guards, Cloudflare path, R2 backups, rehearsal node and acceptance tests | `bootstrap-infrastructure` | P1 (stories in P0, P1, P2, P3) | E0, E1, E2, E3, E4, E5, E22, E27, E29, E30                                                     | FR-104 to FR-112, NFR-39 to NFR-42                                                                                      | `not yet opened - a maintainer opens it`          | 12      |
 | E39  | Greenfield build: one pipeline from empty Contabo and Cloudflare accounts to a serving cluster        | `bootstrap-infrastructure` | P1 (stories in P0, P1, P2, P3) | E1, E3, E14, E22, E30, E36, E38 (interleaved with E1 and E3; see PA2)                          | FR-113 to FR-124, NFR-43 to NFR-46 (and FR-6, FR-23, NFR-10, NFR-16 through the amended stories)                        | `not yet opened - a maintainer opens it`          | 14      |
 
+The owner dropped S36.33, S36.41, S37.14 and E35 on 2026-12-27 ([decisions](owner-decisions.md)); the totals here are those of the plan before that.
+
 Totals: 40 epics, 408 stories of which 22 are superseded (greenfield, ADR-47) and carry no work, 386 active stories, 952 planned engineer-days (the greenfield round adds E39 with 14 stories and 33 engineer-days and supersedes 22 stories of 53 engineer-days; the hosting round added E38 with 12 stories and 30 engineer-days).
 
 Milestone M-WEB (PA9): 60 stories and 124 engineer-days, 12 of them human-only
@@ -670,7 +672,7 @@ the gateway capacity, so that P3 starts only on evidence.
   S16.10, **When** the exit review runs, **Then** each P2 exit criterion links
   its record
 - **Given** an add-on not running under enforcement or a pilot promoted outside git, **When** the review runs, **Then** P3 stays blocked and the item is raised to the product owner
-- **Given** a parity story of this phase that is not merged, **When** the exit record is prepared, **Then** it is refused
+- **Given** a parity story of this phase that is not merged and that the owner has not dropped ([decision](owner-decisions.md#dropped-stories)), **When** the exit record is prepared, **Then** it is refused
 - **Given** no rehearsal record of the shadow canary and the QA hooks (S37.21), or a bundle that has not recorded the principles (S37.22), **When** the exit record is prepared, **Then** it is refused
 - **Given** the website first serve of S19.6, **When** the exit review runs,
   **Then** the record links the first-serve probes and the date the 7-day
@@ -682,7 +684,7 @@ the gateway capacity, so that P3 starts only on evidence.
 
 **Verification:** Gate script of S0.8; exit checklist review
 
-**Depends on:** S0.9, S19.6, S37.21, S37.22, S17.8, S17.9, S8.6, S8.4, S6.6, S8.2, S16.10, S16.11, S36.1, S36.2, S36.3, S36.4, S36.6, S36.7, S36.8, S36.10, S36.11, S36.13, S36.14, S36.15, S36.16, S36.17, S36.18, S36.19, S36.25, S36.28, S36.29, S36.30, S36.32, S36.33, S36.34, S36.35, S36.38, S36.39, S36.40, S36.41, S36.42, S36.43, S12.11, S17.10
+**Depends on:** S0.9, S19.6, S37.21, S37.22, S17.8, S17.9, S8.6, S8.4, S6.6, S8.2, S16.10, S16.11, S36.1, S36.2, S36.3, S36.4, S36.6, S36.7, S36.8, S36.10, S36.11, S36.13, S36.14, S36.15, S36.16, S36.17, S36.18, S36.19, S36.25, S36.28, S36.29, S36.30, S36.32, S36.34, S36.35, S36.38, S36.39, S36.40, S36.42, S36.43, S12.11, S17.10
 
 **Traces:** FR-80
 
@@ -921,6 +923,7 @@ As an SRE, I want cloud-init user data that installs the pinned k3s (secrets enc
 - **Given** the user data, **When** it is scanned, **Then** it holds no plaintext secret, only a presigned R2 URL that expires within 1 hour and points to a per-node bootstrap object that the first-boot script deletes
 - **Given** the first server reinstalled, **When** cloud-init runs, **Then** it joins the existing cluster with `--server` and the current cluster version, and never runs `--cluster-init`
 - **Given** a change of the user data or the image id in code, **When** the preview runs, **Then** no server is replaced (`ignoreChanges` on `userData` and `imageId`) and upgrades go only through the system-upgrade-controller
+- Amended on 2026-12-26 by the owner: upgrades go by the runbook and its record, without the system-upgrade-controller
 - **Given** a reinstall after the first boot, **When** the reinstall script runs, **Then** it mints a new URL and bootstrap object and the node joins with the current version
 - **Given** the rehearsal node reinstalled, **When** the reinstall script runs, **Then** it starts a new one-node cluster and does not try to join
 - **Given** the main nodes built for M-WEB before the rehearsal server exists
@@ -937,9 +940,9 @@ As an SRE, I want cloud-init user data that installs the pinned k3s (secrets enc
 
 ### S1.9 Sealing key generation and custody
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Milestone:** M-WEB · **Size:** 2 days · **Human-only:** yes (key creation and custody by two custodians; agents never see plaintext)
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Milestone:** M-WEB · **Size:** 2 days · **Human-only:** yes (key creation and custody by the owner as the only custodian, decided 2026-12-27; agents never see plaintext)
 
-As a product owner, I want one bring-your-own sealing key per cluster generated once, held offline by two custodians and stored as an encrypted Pulumi secret, with strict scope (decided 2026-12-12), so that a rebuilt cluster unseals existing SealedSecrets and the main and rehearsal keys differ until a restore.
+As a product owner, I want one bring-your-own sealing key per cluster generated once, held offline by the custodian and stored as an encrypted Pulumi secret, with strict scope (decided 2026-12-12), so that a rebuilt cluster unseals existing SealedSecrets and the main and rehearsal keys differ until a restore.
 
 **Acceptance criteria:**
 
@@ -1573,7 +1576,7 @@ As an SRE, I want system-upgrade-controller Plans (rehearsal cluster first, main
 - **Given** a Plan merged for the rehearsal cluster, **When** the main cluster is queued, **Then** the main-cluster Plan waits two weeks and records the snapshot id
 - **Given** the pinned minor older than 90 days, **When** CI runs, **Then** it fails
 
-- Amended, 2026-12-27 (S4.5, #423): no upgrade controller. The runbook and the record of `scripts/k3s_upgrades.py` keep the order, the two weeks and the snapshot.
+- Amended, 2026-12-26 (S4.5, #423): no upgrade controller. The runbook and the record of `scripts/k3s_upgrades.py` keep the order, the two weeks and the snapshot.
 
 **Verification:** Plan render tests; age check unit tests
 
@@ -6727,6 +6730,8 @@ As a tech writer, I want the documented scale-out path with measured thresholds 
 
 ## Epic E35: core-service roadmap: nested and dynamic per-tenant fields
 
+**Not part of this migration** since 2026-12-27 ([decision](owner-decisions.md#custom-fields-leave-this-migration)). It goes on in `VilnaCRM-Org/core-service#400`.
+
 **Goal:** Product feature outside phases P0 to P5: JSONB attributes, field definitions, sort keys, indexes and the attribute filters.
 
 - **Owning repository:** `core-service`
@@ -6821,7 +6826,7 @@ As an SRE, I want load tests and a Citus run for the new tables, so that the fea
 - **Decision:** P-D2 (decided 2026-12-07): D3 becomes (b): frontend pull-request previews in the test cluster, at most 3 at once, 72 hour TTL (ADR-28).
 - **Decision:** P-D3 to P-D6, P-D8 to P-D10 (decided 2026-12-07): log archive, Slack, Perses, three CD test-gate layers, immutable backup copy, stateful prune safety and the account baseline (ADR-29 to ADR-36).
 - **Open item:** P-D7 is settled in favour of HA (ADR-45); the single EU site and the shared cluster stay with the owner. S36.44 records RTO and RPO per service and the owner signs before any flag goes above 5 percent.
-- **Decided, 2026-12-27:** S36.41 (a reviewer on prod promotion) is dropped by the owner, because it conflicts with automatic promotion. S36.33 is dropped too.
+- **Closed on 2026-12-27, S36.41 is dropped:** S36.41 (a reviewer on prod promotion) conflicts with automatic promotion. No service has a reviewer on prod promotion.
 
 ### S36.1 Publish precondition: the declared quality target on the exact commit
 
@@ -7162,11 +7167,11 @@ As a platform maintainer, I want R2 buckets with bucket lock (access and WAF log
 
 **Traces:** FR-84, NFR-34, NFR-35
 
-### S36.14 Immutable second copy of the pgBackRest repository and etcd snapshots
+### S36.14 Immutable second copy of the database backups and etcd snapshots
 
 **Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 3 days · **Human-only:** no
 
-As an SRE, I want the pgBackRest repository and the k3s etcd snapshots copied to the locked backup bucket, so that a deleted or encrypted primary backup can still be restored.
+As an SRE, I want the Barman backups of the databases and the k3s etcd snapshots copied to the locked backup bucket, so that a deleted or encrypted primary backup can still be restored.
 
 **Acceptance criteria:**
 
@@ -7367,7 +7372,7 @@ As a security engineer, I want the control-plane alerts of the old design (key r
 
 - **Given** a Cloudflare token-misuse or DNS-change event, **When** it is seen, **Then** an email and an issue exist
 - **Given** a harmless read event, **When** it is seen, **Then** nothing is sent
-- **Given** a failed pgBackRest backup, **When** it is seen, **Then** the alert fires
+- **Given** a failed database backup, **When** it is seen, **Then** the alert fires
 
 **Tasks:**
 
@@ -7616,7 +7621,7 @@ As a service developer, I want the chart, hook Jobs and policies installed in an
 
 ### S36.33 Pulumi runner image moves to GHCR
 
-- Dropped by the owner, 2026-12-27 (`release-charts-status.md`). The text below is history; nothing of it is scheduled.
+**Dropped by the owner on 2026-12-27** ([decision](owner-decisions.md#dropped-stories)).
 
 **Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 1 day · **Human-only:** no
 
@@ -7801,7 +7806,7 @@ As a product owner, I want a monthly cost delta on every Pulumi pull request and
 
 ### S36.41 Reviewer gate on prod promotion
 
-- Dropped by the owner, 2026-12-27 (`release-charts-status.md`). The text below is history; nothing of it is scheduled.
+**Dropped by the owner on 2026-12-27** ([decision](owner-decisions.md#dropped-stories)).
 
 **Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 1 day · **Human-only:** no
 
@@ -8322,6 +8327,8 @@ As an SRE, I want a workflow `flag-kill.yml` (`workflow_dispatch` with the exper
 **Traces:** FR-98, NFR-36, FR-45, FR-53
 
 ### S37.14 Version-level A/B for the frontends (cookie-keyed canary route)
+
+**Dropped by the owner on 2026-12-27** ([decision](owner-decisions.md#dropped-stories)).
 
 **Repository:** `bootstrap-infrastructure` · **Phase:** P4 · **Size:** 2 days · **Human-only:** no
 
@@ -8953,7 +8960,7 @@ As a platform maintainer, I want the choice of the free-tier SMTP relay of ADR-5
 
 **Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Milestone:** M-WEB · **Size:** 2 days · **Human-only:** no · **Lane:** Pulumi single writer
 
-As an SRE, I want the pipeline to log in to the state home as its first stage, a scheduled export of every stack (`pulumi stack export --show-secrets`, encrypted with age to the two custodian keys of H7) to the R2 bucket `pulumi-state-backup` at least daily, and the locked `key-escrow` bucket, so that the state is recoverable if the owner's account or token is lost.
+As an SRE, I want the pipeline to log in to the state home as its first stage, a scheduled export of every stack (`pulumi stack export --show-secrets`, encrypted with age to the custodian key of H7) to the R2 bucket `pulumi-state-backup` at least daily, and the locked `key-escrow` bucket, so that the state is recoverable if the owner's account or token is lost.
 
 **Acceptance criteria:**
 
@@ -9025,13 +9032,13 @@ As a platform maintainer, I want the repository and environment secrets and vari
 
 ### S39.9 Sealing-key escrow
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** yes (two custodians generate keys and commit the public halves)
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** yes (the custodian generates a key and commits the public half)
 
-As a product owner, I want the sealing key of each cluster backed up as an age-encrypted object in the locked `key-escrow` bucket for two custodians, in addition to the offline copy and the stack secret of S1.9, so that a rebuilt cluster opens existing SealedSecrets even if the state home is lost.
+As a product owner, I want the sealing key of each cluster backed up as an age-encrypted object in the locked `key-escrow` bucket for the custodian, in addition to the offline copy and the stack secret of S1.9, so that a rebuilt cluster opens existing SealedSecrets even if the state home is lost.
 
 **Acceptance criteria:**
 
-- **Given** the sealing key, **When** the escrow stage runs, **Then** the object in R2 decrypts only with the custodians' private keys and its fingerprint equals the offline copy
+- **Given** the sealing key, **When** the escrow stage runs, **Then** the object in R2 decrypts only with the custodian's private key and its fingerprint equals the offline copy
 - **Given** a rebuilt cluster and the escrow copy, **When** an existing SealedSecret is applied, **Then** it unseals
 - **Given** a key with the wrong fingerprint, **When** the escrow stage runs, **Then** it fails and writes nothing
 

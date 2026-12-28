@@ -4,7 +4,7 @@
     "[live-drills.json](live-drills.json) with `uv run python scripts/live_drill.py page`; change the catalog, not this page. **None of them has",
     "been done yet.** Times without a record are estimates.",
     "",
-    "- **One sitting on test:** the drills 1 to 8, about half a day (an estimate). Make the first mark of `etcd-restore` the evening before,",
+    "- **One sitting on test:** the drills 1 to 8, about half a day (an estimate). [Proposed, not confirmed](../../specs/issue-307-k8s-native-platform/owner-decisions.md#drills-on-test-proposed-not-confirmed): Saturday 2 January 2027, 10:00 to 14:00 (Asia/Tbilisi). Make the first mark of `etcd-restore` the evening before,",
     "  because k3s writes a snapshot only every 6 hours. 9 and 10 need",
     "  the add-on `databases` to be on in test. 11 and 12 touch prod and come last, at a quiet hour.",
     "- **See a drill, nothing runs:** `uv run python scripts/live_drill.py run <drill>`",
@@ -75,13 +75,13 @@
     },
     {
       "id": "state-restore",
-      "title": "Restore the Pulumi state with the key of one custodian",
+      "title": "Restore the Pulumi state with the key of the custodian",
       "stories": [
         "S1.14",
         "S39.6"
       ],
       "where": "your computer",
-      "needs": "the copy of [Custody](../custody.md) switched on, one custodian with the private key as a file, `gpg` and Pulumi, a token that reads `pulumi-state-backup` in `CUSTODY_ACCESS_KEY_ID` and `CUSTODY_SECRET_ACCESS_KEY`, `R2_ACCOUNT_ID`, and for the preview `CNTB_OAUTH2_CLIENT_ID` and the other `CNTB_OAUTH2_*` variables and `CLOUDFLARE_API_TOKEN` with a read token",
+      "needs": "the copy of [Custody](../custody.md) switched on, the private key of the custodian as a file, `gpg` and Pulumi, a token that reads `pulumi-state-backup` in `CUSTODY_ACCESS_KEY_ID` and `CUSTODY_SECRET_ACCESS_KEY`, `R2_ACCOUNT_ID`, and for the preview `CNTB_OAUTH2_CLIENT_ID` and the other `CNTB_OAUTH2_*` variables and `CLOUDFLARE_API_TOKEN` with a read token",
       "downtime": "none",
       "back": "nothing to undo: the restored state is in a private folder that the script deletes. `git status` must be clean",
       "stop": [
@@ -109,12 +109,12 @@
     },
     {
       "id": "sealing-escrow",
-      "title": "Store the sealing key of test for the custodians and open it again",
+      "title": "Store the sealing key of test for the custodian and open it again",
       "stories": [
         "S39.9"
       ],
       "where": "your computer and R2",
-      "needs": "two custodians in `pulumi/clusters/custodians.json`, the offline bundle of test with its passphrase, an R2 token with Object Read & Write for `key-escrow` only in `CUSTODY_ACCESS_KEY_ID` and `CUSTODY_SECRET_ACCESS_KEY`, `R2_ACCOUNT_ID`, and an empty private folder on an encrypted disk",
+      "needs": "a custodian in `pulumi/clusters/custodians.json`, the offline bundle of test with its passphrase, an R2 token with Object Read & Write for `key-escrow` only in `CUSTODY_ACCESS_KEY_ID` and `CUSTODY_SECRET_ACCESS_KEY`, `R2_ACCOUNT_ID`, and an empty private folder on an encrypted disk",
       "downtime": "none",
       "back": "none: `key-escrow` never deletes an object. A wrong key is refused before the write",
       "stop": [
@@ -134,7 +134,7 @@
           "run": "uv run python scripts/custody.py escrow-put --environment test --bundle {bundle} --go"
         },
         {
-          "do": "Open it with the key of one custodian. The fingerprints must match.",
+          "do": "Open it with the key of the custodian. The fingerprints must match.",
           "run": "uv run python scripts/custody.py escrow-open --environment test --identity {identity} --escrow-dir {new_dir}"
         },
         {

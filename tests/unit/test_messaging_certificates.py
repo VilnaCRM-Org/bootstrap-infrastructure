@@ -342,9 +342,12 @@ def test_the_order_is_checked(tmp_path: Path) -> None:
     images = tmp_path / "cert-manager/values.yaml"
     images.write_text(safe, "utf-8")
     assert order_problems(tmp_path, "test") == []
-    edit("kafka", exporter=on)
-    assert order_problems(tmp_path, "test") == ["kafka needs sealed.exporter"]
-    edit("kafka", exporter={"enabled": False})
+    sealed = {"admin": "AgBmaXh0dXJl"}
+    for gap in (sealed, {**sealed, "exporter": ""}):
+        edit("kafka", exporter=on, sealed=gap)
+        assert order_problems(tmp_path, "test") == ["kafka needs sealed.exporter"]
+    edit("kafka", sealed={**sealed, "exporter": "AgBleHBvcnRlcg"})
+    assert order_problems(tmp_path, "test") == []
     tenants = tmp_path.parent / "tenancy/tenants"
     tenants.mkdir(parents=True)
     tenant: dict[str, Any] = {"name": "x", "kafka": True, "egress": []}

@@ -16,7 +16,8 @@ clientEnv: prod
 # for a write with acks=all; one broker keeps one copy.
 replicas: 1
 # Argo CD never prunes or deletes the StatefulSet of the brokers (docs/admission-policies.md,
-# "Deleting what holds data"). Turned off, it stays until a person deletes it.
+# "Deleting what holds data") and the sealed passwords. Turned off, they stay until a person
+# deletes them.
 annotations:
   argocd.argoproj.io/sync-options: Prune=false,Delete=false
 # 22 characters of base64url, from `kafka-storage.sh random-uuid`. It never changes after
@@ -33,13 +34,24 @@ secrets:
   admin: kafka-admin
   # Keys tls.crt, tls.key and ca.crt. The subject is exactly CN=kafka.
   tls: kafka-tls
+  # Key `password` of the user kafka-exporter, letters and digits only. Only with the exporter.
+  exporter: kafka-exporter
+# Metrics about partitions that miss a copy, for the add-on observability (docs/kafka.md,
+# "Alerts"). The exporter logs in as the user kafka-exporter, which may only list topics and
+# groups. image repository, tag and digest equal the pin addons.kafka (PT009, PV020).
+exporter:
+  # Goes on together with `sealed.exporter`. A CronJob creates the user; no broker restarts.
+  enabled: false
+  image:
+    repository: docker.io/danielqsj/kafka-exporter
+    tag: v1.12.0
+    digest: sha256:c3e9a1ee6bdaea3f912e59d6faf2acde71264fa6182823bdd4626dd67fbc3451
 # What kubeseal prints for the key `password` of `secrets.admin`. It is not a secret. Empty:
 # the add-on creates no Secret.
 sealed:
   admin: ""
-# An emptied value must not take the password away from the running brokers.
-sealedAnnotations:
-  argocd.argoproj.io/sync-options: Prune=false,Delete=false
+  # The same for the key `password` of `secrets.exporter`.
+  exporter: ""
 # Copies the Secret `secrets.tls` from `cert-manager` into this namespace. Off: a person or
 # the operator of the cluster creates it.
 tlsCopy:
@@ -60,3 +72,9 @@ resources:
   broker:
     requests: {cpu: 200m, memory: 1Gi}
     limits: {memory: 1280Mi}
+  exporter:
+    requests: {cpu: 10m, memory: 32Mi}
+    limits: {memory: 64Mi}
+  exporterUser:
+    requests: {cpu: 50m, memory: 256Mi}
+    limits: {memory: 512Mi}

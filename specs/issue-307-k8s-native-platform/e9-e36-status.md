@@ -7,7 +7,8 @@ is a proposal, and the owner decides ([list](#proposed-drops)).
 
 - **Done**: the code is in this repository. "Not live" says what a person still has to do.
 - **Needed now**: protects the live website and is not finished.
-- **Waits**: for the service, story or person named in the last column.
+- **Waits**: for the service, story or person named in the last column. For S9.3, S36.1 to S36.3, S36.5, S36.8, S36.15, S36.16, S36.32 and
+  S36.44 the code came later, off, with #948: see [owner lists](owner-lists.md), the [edge and logs](edge-logs-status.md) and the [test gates](e36-test-gates-status.md).
 - **Later**: nothing blocks it, and it protects no visitor today.
 
 ## E9 Observability
@@ -63,7 +64,7 @@ is a proposal, and the owner decides ([list](#proposed-drops)).
 | S36.30 (#712) Scorecard and manifest scan | Mostly done | The nightly Scorecard runs. This pull request: GR004, Trivy on the rendered manifests. Open: record the first score |
 | S36.31 (#713) Pins of workflows | Done | This pull request: one rule for workflows, reusable workflows and local actions, and the weekly updates of Dependabot |
 | S36.32 (#714) k3d on service pull requests | Waits | Service pull requests |
-| S36.33 (#715) Runner image on GHCR | Dropped by the owner on 2026-12-27 | |
+| S36.33 (#715) Runner image on GHCR | Dropped by the [owner](owner-decisions.md#dropped-stories) | |
 | S36.34 (#716) Runbooks | Partly done | Release, rollback, stuck canary, node rebuild and drills exist, and with this pull request the steps for the Argo CD alerts, node loss, the restore of etcd and PostgreSQL, site loss, k3s upgrade, the grow rule and the [inventory](../../docs/runbooks/README.md) with its check. [A failed certificate](../../docs/runbooks/failed-certificate.md) too. [Promote, hold and roll back](../../docs/runbooks/release.md) and [a stuck application](../../docs/runbooks/stuck-application.md) as well, and the check demands them. Open: three live drills |
 | S36.35 (#717) Security baseline document | Done | This pull request: [the document](../../docs/platform-security-baseline.md), a checklist and a register of the controls with evidence |
 | S36.36 (#718) Rotation and expiry | Done, dates open | This pull request: a register of names and dates, and a weekly check that fails 30 days or more before a date. Owner: the real dates. The alerts on certificates exist and are active only in `local`, until cert-manager is on |
@@ -71,7 +72,7 @@ is a proposal, and the owner decides ([list](#proposed-drops)).
 | S36.38 (#720) Argo CD alerts | Done | This pull request |
 | S36.39 (#721) Cost labels | Partly done | This pull request: a register of owners and a monthly report. Open: an owner label on the workloads of the add-ons. In most upstream charts it can only be set together with the label of the pods, so it would restart pods of prod: for a pull request of its own. The cost-center label is a proposed drop |
 | S36.40 (#722) Cost delta | Done | This pull request: the monthly difference on pull requests that change `pulumi/clusters`, with the cap enforced. Owner: confirm that Contabo charges no egress |
-| S36.41 (#723) Reviewer for prod | Dropped by the owner on 2026-12-27 | |
+| S36.41 (#723) Reviewer for prod | Dropped by the [owner](owner-decisions.md#dropped-stories) | |
 | S36.42 (#724) Valkey TLS and AUTH | Code done, off | [Valkey](../../docs/valkey.md) requires TLS and a password for each user. Open: the owner turns it on |
 | S36.43 (#725) PostgreSQL audit log | Waits | The session on databases, and S9.3 |
 | S36.44 (#726) Availability record | Waits | The databases and the signature of the owner |
@@ -84,11 +85,11 @@ One story of another epic was part of the task:
 
 ## Proposed drops
 
-Only the owner decides. Each one made sense only with AWS, or repeats something that exists.
+Only the owner decides; S36.33 is decided. Each one made sense only with AWS, or repeats something that exists.
 
 | Story or part | Why it can go |
 | --- | --- |
-| S36.33 Runner image on GHCR | It exists so that ECR can be removed. AWS is gone, and no workflow uses a private image of ECR. The Redis image of Argo CD still comes from the public registry `ecr-public.aws.com`; it needs no account. The criterion that CI fails on a reference to ECR goes too, or that image must move first |
+| S36.33 Runner image on GHCR (**dropped on 2026-12-27**) | It exists so that ECR can be removed. AWS is gone, and no workflow uses a private image of ECR. The Redis image of Argo CD still comes from the public registry `ecr-public.aws.com`; it needs no account. The criterion that CI fails on a reference to ECR goes too, or that image must move first |
 | S36.21, the AWS part (PM-199 to PM-201, "the empty AWS accounts") | There is no AWS account left to list |
 | S36.26, the IAM pins, the access analyzer, the tag rule and a new Pulumi policy pack | The first two are recorded as void in the story. Contabo and Cloudflare resources have no such tags, and the pre-apply guard already refuses what is not on its list |
 | S36.39, the cost-center label | One owner pays for everything. The register of owners names who is responsible |

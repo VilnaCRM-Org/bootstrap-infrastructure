@@ -316,13 +316,20 @@ def test_the_addon_holds_the_scripts_and_no_reader_of_etcd() -> None:
 
     Its pod gets finished key pairs, so the exchange of a Cloudflare token stays out.
     """
+    exchange = inspect.getsource(r2.pair_of_token) + "\n\n"
+    call = """    token = environ.get("CLOUDFLARE_API_TOKEN")
+    if token and not any(pair):
+        pair = r2.pair_of_token(account, token)
+"""
+    cut = {
+        "backup_copy.py": (call,),
+        "r2_objects.py": (exchange, "import json\n", f'API = "{r2.API}"\n'),
+    }
     for name in ("backup_copy.py", "r2_objects.py", "_sigv4.py"):
         script = (ROOT / "scripts" / name).read_text("utf-8")
-        if name == "r2_objects.py":
-            exchange = inspect.getsource(r2.pair_of_token) + "\n\n"
-            for part in (exchange, "import json\n", f'API = "{r2.API}"\n'):
-                assert script.count(part) == 1
-                script = script.replace(part, "")
+        for part in cut.get(name, ()):
+            assert script.count(part) == 1
+            script = script.replace(part, "")
         copied = (ADDON / "files" / name).read_text("utf-8")
         assert copied == script, f"copy {name} again"
     chart = (ADDON / "templates/backup-copy.yaml").read_text("utf-8")

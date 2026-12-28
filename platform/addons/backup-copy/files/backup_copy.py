@@ -254,9 +254,6 @@ def open_bucket(name: str, role: str, environ: Mapping[str, str]) -> r2.Bucket:
     account = environ.get("R2_ACCOUNT_ID", "")
     names = f"{role}_ACCESS_KEY_ID", f"{role}_SECRET_ACCESS_KEY"
     pair = environ.get(names[0], ""), environ.get(names[1], "")
-    token = environ.get("CLOUDFLARE_API_TOKEN")
-    if token and not any(pair):
-        pair = r2.pair_of_token(account, token)
     if not all(pair):
         raise r2.R2Error(f"{names[0]} and {names[1]} are not set")
     return r2.Bucket(account, name, pair)

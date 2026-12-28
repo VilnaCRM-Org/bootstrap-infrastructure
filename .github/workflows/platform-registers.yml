@@ -2,16 +2,19 @@ name: Platform Registers
 
 # S36.36, S36.37 and S36.39 (issues 718, 719 and 721). Every Monday it fails when a secret
 # is due within 37 days; on the first of a month it collects the evidence of the last month.
+# S39.1 (issue 761): on every pull request, and every Monday, it fails when a file names the
+# removed cloud platform without an entry in the list, or when an old id of the plan is gone.
 # It only reads. `Nightly Failure Alert` opens the issue for a failed scheduled run.
 on:
+  pull_request:
   schedule:
     - cron: "23 5 * * 1"
     - cron: "37 5 1 * *"
   workflow_dispatch:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.schedule || github.run_id }}
-  cancel-in-progress: false
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.event.schedule || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:
   run:
@@ -28,10 +31,42 @@ jobs:
     with:
       allowlist: Kravalg,dmytrocraft
 
+  old-names:
+    name: Old names and ids
+    needs: dispatch-guard
+    if: >-
+      (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
+      && github.event.schedule != '37 5 1 * *'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+          # The commit before this one; on a pull request that is its base branch.
+          fetch-depth: 2
+
+      - name: No new mention of the removed cloud platform
+        run: python3 scripts/close_out.py references --limits
+
+      - name: Every superseded id is still there
+        if: always()
+        # A register that did not exist before is compared with an empty one.
+        run: |
+          base="${RUNNER_TEMP}/superseded-ids.json"
+          before="$(git rev-parse --verify 'HEAD^1')"
+          if git cat-file -e "${before}:docs/registers/superseded-ids.json"; then
+            git show "${before}:docs/registers/superseded-ids.json" > "${base}"
+          else
+            echo '{}' > "${base}"
+          fi
+          python3 scripts/superseded_ids.py check --base "${base}"
+
   expiry:
     name: Secret rotation dates
     needs: dispatch-guard
     if: >-
+      github.event_name != 'pull_request' &&
       (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
       && github.event.schedule != '37 5 1 * *'
     runs-on: ubuntu-latest
@@ -53,6 +88,7 @@ jobs:
     name: Monthly evidence
     needs: dispatch-guard
     if: >-
+      github.event_name != 'pull_request' &&
       (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
       && github.event.schedule != '23 5 * * 1'
     runs-on: ubuntu-latest

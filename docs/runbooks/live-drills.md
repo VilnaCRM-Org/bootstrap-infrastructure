@@ -4,7 +4,7 @@ The drills that only a person with the accounts can do, in the order to do them.
 [live-drills.json](live-drills.json) with `uv run python scripts/live_drill.py page`; change the catalog, not this page. **None of them has
 been done yet.** Times without a record are estimates.
 
-- **One sitting on test:** the drills 1 to 8, about half a day (an estimate). Make the first mark of `etcd-restore` the evening before,
+- **One sitting on test:** the drills 1 to 8, about half a day (an estimate). [Proposed, not confirmed](../../specs/issue-307-k8s-native-platform/owner-decisions.md#drills-on-test-proposed-not-confirmed): Saturday 2 January 2027, 10:00 to 14:00 (Asia/Tbilisi). Make the first mark of `etcd-restore` the evening before,
   because k3s writes a snapshot only every 6 hours. 9 and 10 need
   the add-on `databases` to be on in test. 11 and 12 touch prod and come last, at a quiet hour.
 - **See a drill, nothing runs:** `uv run python scripts/live_drill.py run <drill>`
@@ -21,8 +21,8 @@ been done yet.** Times without a record are estimates.
 | --- | --- | --- | --- | --- |
 | 1 | [backup-lock](#backup-lock): Prove that a locked copy cannot be deleted | S36.13, S36.14, S39.6 | R2 | none |
 | 2 | [token-scope](#token-scope): Prove that the token of one bucket cannot reach another | S38.4 | R2 | none |
-| 3 | [state-restore](#state-restore): Restore the Pulumi state with the key of one custodian | S1.14, S39.6 | your computer | none |
-| 4 | [sealing-escrow](#sealing-escrow): Store the sealing key of test for the custodians and open it again | S39.9 | your computer and R2 | none |
+| 3 | [state-restore](#state-restore): Restore the Pulumi state with the key of the custodian | S1.14, S39.6 | your computer | none |
+| 4 | [sealing-escrow](#sealing-escrow): Store the sealing key of test for the custodian and open it again | S39.9 | your computer and R2 | none |
 | 5 | [break-glass](#break-glass): Reach a root shell when Cloudflare Access is away | S38.3 | rehearsal-1 | test is away for 10 to 15 minutes (an estimate) |
 | 6 | [acceptance-test](#acceptance-test): Measure the disk and the CPU steal of the test server | S38.10 | rehearsal-1 | none; writes are slower for about two minutes |
 | 7 | [etcd-restore](#etcd-restore): Turn the test cluster back to a snapshot from R2 | S1.13, S39.13 | rehearsal-1 | test is away for about 15 minutes (an estimate) |
@@ -80,9 +80,9 @@ Prove that the token of one bucket cannot reach another.
 
 ## state-restore
 
-Restore the Pulumi state with the key of one custodian.
+Restore the Pulumi state with the key of the custodian.
 
-- **Needs:** the copy of [Custody](../custody.md) switched on, one custodian with the private key as a file, `gpg` and Pulumi, a token that reads `pulumi-state-backup` in `CUSTODY_ACCESS_KEY_ID` and `CUSTODY_SECRET_ACCESS_KEY`, `R2_ACCOUNT_ID`, and for the preview `CNTB_OAUTH2_CLIENT_ID` and the other `CNTB_OAUTH2_*` variables and `CLOUDFLARE_API_TOKEN` with a read token
+- **Needs:** the copy of [Custody](../custody.md) switched on, the private key of the custodian as a file, `gpg` and Pulumi, a token that reads `pulumi-state-backup` in `CUSTODY_ACCESS_KEY_ID` and `CUSTODY_SECRET_ACCESS_KEY`, `R2_ACCOUNT_ID`, and for the preview `CNTB_OAUTH2_CLIENT_ID` and the other `CNTB_OAUTH2_*` variables and `CLOUDFLARE_API_TOKEN` with a read token
 - **Downtime:** none
 - **Way back:** nothing to undo: the restored state is in a private folder that the script deletes. `git status` must be clean
 - **Stop if:** the script says that a copy is old or damaged: find out why the daily job did not alert
@@ -114,9 +114,9 @@ Restore the Pulumi state with the key of one custodian.
 
 ## sealing-escrow
 
-Store the sealing key of test for the custodians and open it again.
+Store the sealing key of test for the custodian and open it again.
 
-- **Needs:** two custodians in `pulumi/clusters/custodians.json`, the offline bundle of test with its passphrase, an R2 token with Object Read & Write for `key-escrow` only in `CUSTODY_ACCESS_KEY_ID` and `CUSTODY_SECRET_ACCESS_KEY`, `R2_ACCOUNT_ID`, and an empty private folder on an encrypted disk
+- **Needs:** a custodian in `pulumi/clusters/custodians.json`, the offline bundle of test with its passphrase, an R2 token with Object Read & Write for `key-escrow` only in `CUSTODY_ACCESS_KEY_ID` and `CUSTODY_SECRET_ACCESS_KEY`, `R2_ACCOUNT_ID`, and an empty private folder on an encrypted disk
 - **Downtime:** none
 - **Way back:** none: `key-escrow` never deletes an object. A wrong key is refused before the write
 - **Stop if:** the script says that the fingerprint is not `sealingCertSha256`: you hold the bundle of another key
@@ -139,7 +139,7 @@ Store the sealing key of test for the custodians and open it again.
    uv run python scripts/custody.py escrow-put --environment test --bundle {bundle} --go
    ```
 
-4. Open it with the key of one custodian. The fingerprints must match.
+4. Open it with the key of the custodian. The fingerprints must match.
 
    ```bash
    uv run python scripts/custody.py escrow-open --environment test --identity {identity} --escrow-dir {new_dir}

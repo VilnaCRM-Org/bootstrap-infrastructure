@@ -4,6 +4,7 @@
     "paths": [
       "AGENTS.md"
     ],
+    "limit": 14,
     "reason": "The owner replaces the AWS parts. The text is in the pull request of issue 493."
   },
   {
@@ -13,6 +14,61 @@
     ],
     "lines": "AWS_(ACCESS_KEY_ID|SECRET_ACCESS_KEY): \\$\\{\\{ secrets\\.R2_(ACCESS_KEY_ID|SECRET_ACCESS_KEY) \\}\\}$",
     "reason": "Pulumi reads the keys of Cloudflare R2 under the names of its S3 interface."
+  },
+  {
+    "kind": "guard",
+    "paths": [
+      "tests/unit/test_contabo_clusters_edge_switches_program.py"
+    ],
+    "lines": "\"cloudfront\"|no_cloudfront|no AWS resource|\"aws:cloudfront/distribution",
+    "reason": "Tests that the hosting program refuses the CDN of the old platform."
+  },
+  {
+    "kind": "in use",
+    "paths": [
+      "docs/account-baseline.md",
+      "pulumi/clusters/account-baseline.json",
+      "tests/unit/test_account_baseline.py"
+    ],
+    "reason": "The list of accounts. It says that only the registration of two domains is still at AWS, and which old controls are exceptions."
+  },
+  {
+    "kind": "in use",
+    "paths": [
+      "platform/addons/logs/files/archive.yaml",
+      "platform/addons/logs/templates/collector.yaml"
+    ],
+    "lines": "type: aws_s3$|name: AWS_(ACCESS_KEY_ID|SECRET_ACCESS_KEY)$",
+    "reason": "Vector writes the archive of the logs to Cloudflare R2 through its S3 interface, and reads these names."
+  },
+  {
+    "kind": "in use",
+    "paths": [
+      "platform/addons/backup-copy/files/_sigv4.py",
+      "platform/addons/backup-copy/files/r2_objects.py",
+      "scripts/_sigv4.py",
+      "scripts/r2_objects.py",
+      "tests/unit/r2_fakes.py",
+      "tests/unit/test_r2_objects.py"
+    ],
+    "lines": "(?i)aws4|AWS Signature Version 4|the_aws_example|s3\\.amazonaws\\.com",
+    "reason": "Signatures and answers of the S3 interface of R2, and the published example that tests them."
+  },
+  {
+    "kind": "in use",
+    "paths": [
+      "components/*"
+    ],
+    "lines": "aws[-_]lc",
+    "reason": "AWS-LC is an open-source library for cryptography. It runs in the program and needs no account."
+  },
+  {
+    "kind": "in use",
+    "paths": [
+      "tests/fixtures/cloudflare/audit.json"
+    ],
+    "lines": "\"product\": \"iam\"",
+    "reason": "Cloudflare names one of its own products so."
   },
   {
     "kind": "in use",
@@ -43,10 +99,16 @@
       "platform/versions.yaml",
       "tests/unit/test_platform_tree_support.py",
       "docs/platform-versions.md",
-      "charts/vilna-platform/licences.yaml"
+      "charts/vilna-platform/licences.yaml",
+      "docs/platform-components.md",
+      "local/k3d/cluster.yaml",
+      "tests/unit/test_component_languages.py",
+      "docs/platform-tree.md",
+      "scripts/platform_tree.py",
+      "tests/unit/test_platform_tree_cluster.py"
     ],
-    "lines": "ecr-public\\.aws\\.com",
-    "reason": "A public mirror of the Redis image of Argo CD. It needs no account."
+    "lines": "ecr-public\\.aws\\.com|The public registry of AWS, where Argo CD gets Redis|\\bAWS_REGISTRY\\b|^ +then AWS\\. The containerd|test_k3d_asks_the_mirrors_before_aws",
+    "reason": "A public mirror of the Redis image of Argo CD, and the two others that a test cluster asks before it. It needs no account."
   },
   {
     "kind": "in use",
@@ -96,6 +158,16 @@
   {
     "kind": "guard",
     "paths": [
+      "scripts/platform_databases.py",
+      "tests/unit/test_platform_databases_e2e.py",
+      "tests/unit/test_platform_prune_e2e.py"
+    ],
+    "lines": "\"\\.terraform\"|\"AWS_\", \"id-token\"",
+    "reason": "Leaves out a working folder of Terraform while it searches for images, and refuses an AWS variable in the workflow."
+  },
+  {
+    "kind": "guard",
+    "paths": [
       ".github/workflows/service-rules.yml",
       "docs/template-sync.md",
       "docs/platform-guardrails.md",
@@ -120,6 +192,33 @@
   {
     "kind": "guard",
     "paths": [
+      "Makefile"
+    ],
+    "lines": "no AWS \\(S10\\.5\\)",
+    "reason": "The help text of the check of the local cluster."
+  },
+  {
+    "kind": "guard",
+    "paths": [
+      "docs/local-cluster.md",
+      "scripts/platform_local.py",
+      "scripts/platform_local_config.py",
+      "tests/unit/test_platform_local.py",
+      "tests/unit/test_platform_local_config.py"
+    ],
+    "reason": "Refuses AWS names in the local cluster, keeps AWS variables away from a child process, and tests that."
+  },
+  {
+    "kind": "in use",
+    "paths": [
+      "platform/guardrails/reasons.yaml"
+    ],
+    "lines": "reason: [&*]iam\\b",
+    "reason": "The name of a YAML anchor for the reasons of our own identity service."
+  },
+  {
+    "kind": "guard",
+    "paths": [
       "scripts/platform_bundle.py",
       "tests/unit/test_platform_bundle.py"
     ],
@@ -132,6 +231,41 @@
     ],
     "lines": "(?i)kms",
     "reason": "The definition of Sigstore, unchanged. It can name a key of a cloud provider; no policy here does."
+  },
+  {
+    "kind": "in use",
+    "paths": [
+      "platform/addons/databases/files/objectstores-crd.yaml"
+    ],
+    "lines": "aws:kms|\\(boto3 decides, same as unset\\)",
+    "reason": "The definition of the backup plugin, unchanged. No object store here sets one of these values."
+  },
+  {
+    "kind": "in use",
+    "paths": [
+      "platform/addons/databases/templates/_helpers.tpl"
+    ],
+    "lines": "AWS_(DEFAULT_REGION|REQUEST_CHECKSUM_CALCULATION|RESPONSE_CHECKSUM_VALIDATION)$|stores other than AWS S3\\.$",
+    "reason": "The backups go to Cloudflare R2 through its S3 interface, and the plugin reads these names."
+  },
+  {
+    "kind": "history",
+    "paths": [
+      "docs/registers/superseded-ids.json"
+    ],
+    "reason": "The texts of the risks and decisions about the old platform."
+  },
+  {
+    "kind": "guard",
+    "paths": ["scripts/_analysis_cases.py"],
+    "lines": "a login of AWS",
+    "reason": "A case for the admission policy that refuses an analysis with a login."
+  },
+  {
+    "kind": "in use",
+    "paths": ["platform/addons/*/values-*.yaml"],
+    "lines": ": \"?Ag[A-Za-z0-9+/=]{300,}\"?( *#.*)?$",
+    "reason": "Sealed values are random text, so three letters can appear in them by chance."
   },
   {
     "kind": "history",

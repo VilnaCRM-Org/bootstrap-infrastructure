@@ -93,6 +93,7 @@ class Cluster:
             (r"get pod -n .*-o json", self.pod),
             (r"get pods -n kafka -o json", self.pods("kafka-0", "kafka-client")),
             (r"get pods -n valkey -o json", self.pods("valkey-0", "valkey-sentinel-0")),
+            (r"exec -n kafka deployment/kafka-exporter", self.exporter),
             (r"logs -n valkey job/exporter-user-2", "valkey-0: no change\n" * 4),
             (r"-n observability vmagent .*:9121/scrape", METRICS),
             (r"valkey-client .*valkey-exporter\.valkey\.svc", 1),
@@ -175,6 +176,13 @@ class Cluster:
     def pods(self, *names: str) -> str:
         """Return a list of pods."""
         return json.dumps({"items": [{"metadata": {"name": name}} for name in names]})
+
+    def exporter(self, _command: str) -> str:
+        """Report a missing replica while the last command left two brokers."""
+        scales = [call for call in self.calls if "scale" in call]
+        missing = int(bool(scales) and scales[-1].endswith("=2"))
+        name = "kafka_topic_partition_under_replicated_partition"
+        return f'# TYPE {name} gauge\n{name}{{partition="0",topic="a.b"}} {missing}\n'
 
     def primary(self, _command: str) -> str:
         """Name the primary; after a kill it is the other pod."""
@@ -311,6 +319,23 @@ def test_without_the_topics_the_drills_stop(
     assert [item["drill"] for item in evidence(repo)["results"]] == ["start"]
 
 
+@pytest.mark.parametrize("answer", ["kafka_brokers 3\n", 1])
+def test_metrics_without_a_topic_fail(cluster: Cluster, run: Any, answer: Any) -> None:
+    cluster.add(r"exec -n kafka deployment/kafka-exporter", answer)
+    with pytest.raises(pt.E2EError, match="the metrics"):
+        me.metrics_drill(run)
+
+
+def test_metrics_that_hide_a_lost_broker_fail(cluster: Cluster, run: Any) -> None:
+    healthy = cluster.exporter("")
+    cluster.add(r"exec -n kafka deployment/kafka-exporter", healthy)
+    with pytest.raises(pt.E2EError, match="missing replicas"):
+        me.metrics_drill(run)
+    # The drills after it get their third broker back.
+    scaled = [call for call in cluster.calls if "statefulset/kafka --replicas" in call]
+    assert scaled[-1].endswith("--replicas=3")
+
+
 @pytest.mark.parametrize(
     ("pattern", "answer", "problem"),
     [
@@ -319,6 +344,11 @@ def test_without_the_topics_the_drills_stop(
             r"vmagent .*/scrape.*valkey-history-1",
             '\nredis_exporter_last_scrape_error{err="dial"} 1\nredis_up 0\n',
             "history-1: redis_up 1 is missing: .*dial",
+        ),
+        (
+            r"vmagent .*/scrape.*valkey-0.*\|\| true",
+            "wget: download timed out\n",
+            "valkey-0: redis_up 1 is missing: .*timed out",
         ),
         (
             r"valkey-client .*valkey-exporter\.",
@@ -495,6 +525,19 @@ def test_the_drills_do_not_wait_for_a_pod_that_has_ended(
     waits = [call for call in cluster.calls if " wait pod " in call]
     assert len(waits) == 2 + len(me.VALKEY_USERS)
     assert all("-l !batch.kubernetes.io/job-name " in call for call in waits)
+    # Without its user the exporter is never Ready, so the Job comes before the waits.
+    made = next(n for n, c in enumerate(cluster.calls) if "create job -n kafka" in c)
+    assert "rollout status -n kafka statefulset/kafka" in cluster.calls[made - 1]
+    assert made < cluster.calls.index(waits[0])
+
+
+def test_a_failed_job_of_the_exporter_user_names_the_cause(
+    cluster: Cluster, run: Any
+) -> None:
+    cluster.add(r"get job -n kafka kafka-exporter-user ", '{"status": {"failed": 1}}')
+    cluster.add(r"logs -n kafka job/kafka-exporter-user", "no broker answers")
+    with pytest.raises(pt.E2EError, match="was not made: no broker answers"):
+        me.make_exporter_user(run)
 
 
 def test_no_sealed_secret_of_prod_reaches_the_cluster(

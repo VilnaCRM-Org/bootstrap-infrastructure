@@ -307,7 +307,7 @@ gh repo archive "$L" --yes
 
 ## Exit check
 
-S11.9 is done when all four are true:
+S11.9 is done when all five are true:
 
 1. No active reference in any live repository. In this one the command must print `0 findings`; for another give its clone as `--root`:
 
@@ -316,13 +316,28 @@ S11.9 is done when all four are true:
    ```
 
    It reads the list `docs/aws-references.json` of that repository, which says for each file why it may name AWS or Terraform. A line
-   that the list does not describe is a finding. On 2026-12-24 one is left here: `AGENTS.md`, which only the owner changes.
+   that the list does not describe is a finding. On 2026-12-27 one is left here: `AGENTS.md`, which only the owner changes.
+   The job "Old names and ids" of `Platform Registers` runs the command on every pull request with `--limits`: there the open file
+   passes while it has no more such lines than its `limit`. Lower the limit with every line that goes.
 2. No name is left: the lists of [Variables and secrets](#variables-and-secrets) show no `AWS_` name for any live repository, its
    environments (`--env <environment>`) or the organisation (`--org VilnaCRM-Org` in place of `-R`).
    Look at the secrets of each `--app` of C5.
 3. The cost ledger is at or under 125 USD with VAT and has no AWS line: `uv run python scripts/contabo_cost_ledger.py`.
    Over 125 USD the exit is refused: open an issue to change the servers or the budget.
 4. The parity sign-off S0.13 is recorded. Without it the exit is refused.
+5. No id of the plan is lost ([Old ids](#old-ids)): `python3 scripts/superseded_ids.py check` prints `0 findings`.
+
+## Old ids
+
+Issues, commits and records name risks, requirements, decisions and stories by their id. So an id that the plan gave up stays in its
+document, marked as superseded, and its number is never used again. [`superseded-ids.json`](registers/superseded-ids.json) lists them with
+a few words of each. The same job checks it on every pull request. It fails when a listed id is gone, is not marked any more or has
+other words, when it is there a second time without the mark, when a marked id is not in the list, when an entry of the base
+branch left the list or has other words, and when a number is missing in a row such as `R1`, `R2`, `R4`. It does not see that a **living** id was deleted
+at the end of its row, or that one of no row such as `OQ-GF-2` was: a reviewer must see that.
+
+To give up an id, mark it in its document and add it to the list. A table row begins with `**Superseded.**`; a heading ends with
+`(superseded by …)`. "Superseded in part" means that the id is still valid. Never take a line out of the list.
 
 ## What still names AWS here, and why
 
@@ -332,8 +347,12 @@ The exact list is [`aws-references.json`](aws-references.json).
 | --- | --- | --- |
 | In use | `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` in the Contabo workflows, scripts and their tests | Names of the S3 interface of Cloudflare R2. The values are R2 keys |
 | In use | `terraform-provider` | The Contabo provider reaches Pulumi through the Terraform bridge. There is no Terraform state |
+| In use | Names of the backup plugin of PostgreSQL | It reaches R2 through its S3 interface and names its settings after AWS |
+| In use | The archive of the logs and the signatures of `scripts/_sigv4.py` | They use the S3 interface of R2 |
+| In use | `aws-lc` in the lock files of the Rust programs | A library for cryptography that runs in the program |
+| In use | The [account baseline](account-baseline.md) | Two domains are still registered at AWS |
 | In use | `ecr-public.aws.com/docker/library/redis` | A public mirror of the Redis image of Argo CD, without an account |
-| Guard | Chart schema, pre-apply guard, edge spike and their tests | They refuse AWS resources and role annotations, or keep AWS variables away |
+| Guard | Chart schema, pre-apply guard, edge spike, local cluster and their tests | They refuse AWS resources and role annotations, or keep AWS variables away |
 | History | [ADRs](../specs/issue-307-k8s-native-platform/architecture.md), planning and evidence in `specs/`, closing records in `docs/` | Decision records. The removed AWS specs are listed in [Retired AWS platform](../specs/retired-aws-platform/README.md) |
 | History | Five exceptions in `.gitleaks.toml` with paths of deleted files | The secret scan also reads the history, where these files still are. This text has no AWS word, so the list does not show it |
 | Open | `AGENTS.md` | The owner replaces the text |
