@@ -128,6 +128,19 @@ def test_the_add_on_and_the_tunnel_agree(env: str, stack: str) -> None:
     assert config.view_access_team or not config.view_serve
 
 
+@pytest.mark.parametrize("env", ["test", "prod"])
+def test_the_view_and_the_proxy_of_the_metrics_agree(env: str) -> None:
+    """The view may not ask the DNS, so both add-ons hold the same address."""
+
+    def merged(addon: str) -> Any:
+        base = load(f"platform/addons/{addon}/values.yaml")
+        return pt._merge(base, load(f"platform/addons/{addon}/values-{env}.yaml"))
+
+    proxy = merged("observability")["view"]
+    assert merged(NAME)["metrics"]["address"] == proxy["address"]
+    assert proxy["enabled"] is SWITCHES[env]["tool"]
+
+
 def test_the_tool_has_the_fixes_of_both_critical_advisories() -> None:
     """GHSA-w7q8-74xp-j784 (1.17.0) and GHSA-h4q4-5hfg-qpqc (1.21.5)."""
     (image,) = load("platform/versions.yaml")["addons"][NAME]["images"]

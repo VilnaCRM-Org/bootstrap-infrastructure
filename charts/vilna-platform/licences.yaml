@@ -49,7 +49,7 @@ images:
   ghcr.io/cloudnative-pg/plugin-barman-cloud-sidecar: {licence: Apache-2.0 AND GPL-3.0-only, bundle: false, reason: "Databases of our own backend services; it contains Barman"}
   ghcr.io/vectordotdev/vector: {licence: MPL-2.0, bundle: false, reason: "Log store of our own clusters"}
   quay.io/victoriametrics/victoria-logs: {licence: Apache-2.0, bundle: false, reason: "Log store of our own clusters"}
-  docker.io/victoriametrics/vmauth: {licence: Apache-2.0, bundle: false, reason: "Log store of our own clusters"}
+  docker.io/victoriametrics/vmauth: {licence: Apache-2.0, bundle: false, reason: "Way to the logs and metrics of our own clusters"}
 # Definitions without an image.
 charts:
   gateway-api: {licence: Apache-2.0, bundle: true}

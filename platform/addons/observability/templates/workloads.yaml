@@ -1,0 +1,35 @@
+{{- if and .Values.enabled .Values.workloads }}
+# Signs of a short stall, which the alerts of the services themselves are too slow for
+# (docs/observability.md, "Alerts of a backend service").
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: workloads
+spec:
+  groups:
+    - name: workloads
+      rules:
+        {{- range .Values.workloads }}
+        {{- $ready := printf "kube_pod_status_ready{job=\"kube-state-metrics\",exported_namespace=\"%s\",condition=\"true\"}" . }}
+        # Only pods that are ready again count: a pod that a release takes away loses its
+        # readiness too, but does not get it back.
+        - alert: PodsLoseReadiness
+          expr: {{ printf "sum(decreases_over_time(%s[15m]) and %s == 1) >= 2" $ready $ready | toJson }}
+          labels:
+            workload: {{ . }}
+            severity: warning
+          annotations:
+            summary: Ready pods of {{ . }} failed their readiness probe twice or more in 15 minutes and came back. Look for a stall of a store or of a node at that time.
+        {{- if eq (trimSuffix "-test" .) "user-service" }}
+        # `increase` counts the first value of a new pod too, on purpose: a canary that never
+        # reached Valkey shows only there.
+        - alert: RateLimitStoreFails
+          expr: {{ printf "sum(increase(user_service_rate_limit_store_failures_total{namespace=\"%s\"}[10m])) > 0" . | toJson }}
+          labels:
+            workload: {{ . }}
+            severity: warning
+          annotations:
+            summary: Valkey did not answer the rate limiter of {{ . }}, so requests other than /api/health got a 503. One such failure aborts a canary.
+        {{- end }}
+        {{- end }}
+{{- end }}

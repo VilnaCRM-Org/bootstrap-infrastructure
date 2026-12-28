@@ -4,6 +4,12 @@ enabled: true
 mode: Deny
 images:
   mode: Deny
+  # The client that registers the routes of a service, with its one command
+  # (docs/route-registration.md). user-service pins the same digest.
+  routes:
+    images:
+      - ghcr.io/vilnacrm-org/api-gateway-service@sha256:bbd2f9466441471d5e0f754017eacb1f5644f449fca1ffc55a1861924af1a3d3
+    command: [/app/service, route-register]
 kafkaTenant:
   enabled: true
   unsealNamespace: kafka
