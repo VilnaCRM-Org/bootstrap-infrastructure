@@ -1,0 +1,21 @@
+# Readiness
+
+| Question | Answer |
+| --- | --- |
+| Does every requirement have a story and a proof? | Yes, see [epics-stories.md](epics-stories.md) |
+| Does something else have to come first? | The pull requests #993 to #997. They change the same files of `logs`, `observability`, `databases`, `valkey`, `edge` and the digests, so this one is updated after them |
+| New right in the cluster? | None. `platform/rbac` does not change |
+| Who must approve? | The owner of `/platform/`: four projects may now hold a PodDisruptionBudget (`databases`, `flags`, `logs`, `observability`) |
+| Can it be undone? | Yes, by a revert. Nothing with data changes in the first part |
+| Independent review? | **Not done yet.** This plan and the self-review come from the same author |
+
+## Proposals, not decided here
+
+1. **The service chart:** make `resources.limits.cpu` required in `charts/vilna-service`, with a default of
+   ten times the request, and a probe for a worker. It needs a release of the chart and changes in each service.
+2. **An admission rule for the service namespaces:** not worth it now. The chart, the quota with its
+   default limits and `service_render_rules.py` refuse the same faults before the merge. It would only catch an
+   object that somebody makes by hand, and a wrong rule stops a release.
+3. **The page of the audit:** Radar 1.23.1 hides a finding with a reason by the annotation
+   `radarhq.io/ignore-checks: singleReplica` on that one object, with the identifiers of its checks. Then the page shows open
+   points only. No check goes off for the others. It could be rendered next to the reasons; the first step is one add-on.
