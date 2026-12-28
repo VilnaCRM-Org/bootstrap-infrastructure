@@ -44,7 +44,7 @@ config:
       hosts: [apex, www, app]
       edgeService: http://traefik.edge.svc.cluster.local:80
       apiLogin:
-        enabled: false
+        enabled: true
         teamDomain: billowing-feather-7733.cloudflareaccess.com
     # Status page of the test cluster behind Access (issue 384), see
     # docs/status-page.md. The main stack refuses it.

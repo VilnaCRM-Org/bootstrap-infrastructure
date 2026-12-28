@@ -53,6 +53,12 @@ spec:
             - --mcp-read-only
             - --timeline-storage=memory
             - --no-version-check
+            {{- with .Values.metrics.address }}
+            # A fixed address, because the pod may not ask the DNS. A reader cannot change it:
+            # Radar refuses another server while this flag is set. The store holds one cluster.
+            - --prometheus-url=http://{{ . }}:8427
+            - --prometheus-single-cluster
+            {{- end }}
           env:
             # Its settings and caches; the root file system is read only.
             - name: HOME

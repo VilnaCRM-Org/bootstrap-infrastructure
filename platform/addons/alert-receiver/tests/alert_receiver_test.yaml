@@ -1,0 +1,52 @@
+suite: add-on alert-receiver
+release: {namespace: alert-receiver}
+templates: [templates/slack.yaml]
+tests:
+  - it: writes the sealed address of test and nothing else
+    values: [../values.yaml, ../values-test.yaml]
+    asserts:
+      - hasDocuments: {count: 1}
+      - isKind: {of: SealedSecret}
+      - equal: {path: metadata.name, value: alertmanager-slack}
+      - matchRegex: {path: spec.encryptedData.url, pattern: "^Ag[A-D][A-Za-z0-9+/]{700,}={0,2}$"}
+  - it: is off in prod until it has worked in test
+    values: [../values.yaml, ../values-prod.yaml]
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: would write the sealed address of prod and nothing else
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {enabled: true}
+    asserts:
+      - hasDocuments: {count: 1}
+      - isKind: {of: SealedSecret}
+      - equal: {path: metadata.name, value: alertmanager-slack}
+      - matchRegex: {path: spec.encryptedData.url, pattern: "^Ag[A-D][A-Za-z0-9+/]{700,}={0,2}$"}
+  - it: has no Secret before the owner has sealed the address
+    values: [../values.yaml]
+    set: {enabled: true}
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: writes the one Secret that Alertmanager reads, and never deletes it
+    values: [../values.yaml]
+    set:
+      enabled: true
+      slack.encryptedUrl: &sealed AgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+    asserts:
+      - hasDocuments: {count: 1}
+      - isKind: {of: SealedSecret}
+      - equal: {path: metadata.name, value: alertmanager-slack}
+      - equal: {path: metadata.namespace, value: observability}
+      - equal:
+          path: metadata.annotations
+          value: {argocd.argoproj.io/sync-options: "Prune=false,Delete=false"}
+      - equal: {path: spec.encryptedData, value: {url: *sealed}}
+      - equal:
+          path: spec.template
+          value: {metadata: {name: alertmanager-slack, namespace: observability}, type: Opaque}
+  - it: refuses an address that nobody sealed, and does not repeat it
+    values: [../values.yaml]
+    set:
+      enabled: true
+      slack.encryptedUrl: https://hooks.example.test/not-a-real-one
+    asserts:
+      - failedTemplate: {errorMessage: "slack.encryptedUrl is not the output of kubeseal --raw"}

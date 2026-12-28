@@ -1,0 +1,23 @@
+{{- if and .Values.enabled .Values.slack.encryptedUrl }}
+{{- if not (regexMatch "^Ag[A-Za-z0-9+/]{300,}={0,2}$" .Values.slack.encryptedUrl) }}
+{{- /* The message must not repeat the value: it could be the webhook itself. */}}
+{{- fail "slack.encryptedUrl is not the output of kubeseal --raw" }}
+{{- end }}
+# Strict scope: it unseals only under this name in this namespace, and only with the sealing
+# key of its cluster. The namespace has no route (PT019).
+apiVersion: bitnami.com/v1alpha1
+kind: SealedSecret
+metadata:
+  name: alertmanager-slack
+  namespace: observability
+  annotations:
+    {{- toYaml .Values.annotations | nindent 4 }}
+spec:
+  encryptedData:
+    url: {{ .Values.slack.encryptedUrl | quote }}
+  template:
+    metadata:
+      name: alertmanager-slack
+      namespace: observability
+    type: Opaque
+{{- end }}

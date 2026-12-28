@@ -39,6 +39,11 @@ a node; that is allowed for limits.
 | pgbouncer (second part) | 21m for the pod | 1 | It has one thread |
 | The rest | up to 153m | 500m to 2 | At least ten times the use |
 
+**The host can take CPU time too.** On 2026-12-28 main-3 did not get 17 to 47 percent of its CPU time, and
+the metric for steal stayed at 0. The new alert `NodeCpuMissing` sees that; over 36 hours it would have fired for 6.5 hours
+on main-3, 0.8 on main-1, 0.1 on main-2 and never in test. A limit adds its own pauses to such a stall, so it has
+to stay far from the use.
+
 **There were no peaks to look at.** After the merge watch `container_cpu_cfs_throttled_periods_total`
 for a day. Way back for one container: raise or remove its limit and write the reason.
 
@@ -51,6 +56,7 @@ for a day. Way back for one container: raise or remove its limit and write the r
 | cert-manager cainjector, VictoriaMetrics operator | Leader election |
 | vmalert | Both run each rule; Alertmanager and the store drop the copy |
 | vmagent | Both read each target, and the store keeps one sample for each 30 seconds (`dedup.minScrapeInterval`), so nothing is stored twice. The cost is 113 MB and 43m CPU more, and each target is asked twice |
+| Proxy of the cluster view (`metrics-view`) | No state |
 | Release report | Each pod writes its own report. For up to 30 seconds after a change the two can differ ([why that is safe](../../docs/release-report.md#two-pods-in-prod)) |
 | Proxy of the log store, flags (flags are still off) | No state |
 
@@ -63,15 +69,15 @@ The first version left the shares as they were and gave them as a reason. That i
 | Add-on | Share before | Share now | Requests in prod | Requests in test |
 | --- | --- | --- | --- | --- |
 | Argo CD, with requests that equal its use | 450 MB | 950 MB | 940 MB | 688 MB |
-| Observability, two vmagents and two vmalerts | 800 MB | 950 MB | 923 MB (940 on three nodes) | 604 MB |
+| Observability, two pods each of vmagent, vmalert and the proxy of the cluster view | 800 MB | 975 MB | 956 MB (973 on three nodes) | 621 MB |
 | Release report, two pods | 55 MB | 105 MB | 101 MB | 50 MB |
 
 | | Requests | Of the nodes | The limit of 60 percent | Left |
 | --- | --- | --- | --- | --- |
-| Test, one node | 9,375 MB | 39 percent | 14,400 MB | 5,025 MB |
-| Prod, two of three nodes | 16,555 MB | 34 percent | 28,800 MB | 12,245 MB |
+| Test, one node | 9,392 MB | 39 percent | 14,400 MB | 5,008 MB |
+| Prod, two of three nodes | 16,589 MB | 35 percent | 28,800 MB | 12,211 MB |
 
-Before this change `main` had 9,188 MB in test and 15,780 MB in prod. The [plan of the backend](../../docs/backend-launch.md)
+Before this change `main` had 9,205 MB in test and 15,797 MB in prod. The [plan of the backend](../../docs/backend-launch.md)
 adds about 0.8 GB in test for services that do not run yet, so about 4.2 GB stay free there.
 
 ## The second part: the stores
@@ -92,9 +98,14 @@ Nobody merges it.
 
 | Pull request | What restarts in prod | What clients notice |
 | --- | --- | --- |
-| 1. Kafka | The three brokers, one at a time, 60 seconds apart | Two of three copies are enough for a write. A producer sends some messages again: when a broker crashed in the E2E, 9 of 6000 failed and none was lost |
-| 2. Valkey | The cache, its Sentinels and the history, each one pod at a time. The three sets restart side by side | The cache changes its primary: about 7 seconds without writes in the E2E, then a new connection. The history has no automatic failover: some seconds without it when its primary restarts |
-| 3. PostgreSQL | Both standbys, then the primary; the two pooler pods one at a time | Open connections break once at the primary and once at each pooler pod; seconds without writes |
+| 1. Kafka | The three brokers, one at a time, 60 seconds apart | Two of three copies are enough for a write. In the drill all brokers were new after 233 s, and writes never stopped for more than 0.5 s. A producer with the normal repeats had 0 failures in 48,978 writes; one that never repeats had 5 in 48,846. None was lost |
+| 2. Valkey | The cache, its Sentinels and the history, each one pod at a time. The three sets restart side by side | In the drill all pods were new after 111 s. The cache changes its primary and took no write for 8 s; the history has no automatic failover and took none for 6 s. No confirmed key was lost |
+| 3. PostgreSQL | Both standbys, then the primary; the two pooler pods one at a time | Open connections break once at the primary and once at each pooler pod. In the drill nobody could write for 6.5 s when a standby takes over first, and for 15.9 s when the primary restarts where it is, the default. So the chart now sets `primaryUpdateMethod: switchover`. No confirmed row was lost |
+
+The drills ran on GitHub runners on 2026-12-28 ([Kafka and Valkey](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/runs/52395782579),
+[PostgreSQL](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/runs/52388224528)): three nodes, from pods without the new limit
+and spread to pods with them, while a client writes. They do not show the archive of PostgreSQL, two pooler
+pods, or the disks and the load of prod.
 
 In test each store has one pod, so each is away for some seconds to a minute, and the cache starts empty.
 **Never at the same time as a canary.** Wait until all is healthy before the next one.

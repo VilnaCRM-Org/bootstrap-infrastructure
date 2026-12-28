@@ -34,9 +34,10 @@ SYSTEM_MEMORY = {"test": 2_350_000_000, "prod": 1_034_000_000}
 # The share of each add-on in MB, from the memory plan in migration-strategy.md, 10.2.
 # Argo CD (plan 450) requests what it was measured to use, and prod runs two pods of its
 # repo-server and ApplicationSet controller. The plan of 800 for observability has grown
-# by the second pods of vmagent and vmalert. These request more than the plan, and
-# nobody has measured yet that less is enough: Argo Rollouts 268 (plan 70), cloudflared
-# 134 (100), edge 210 (200) and Sealed Secrets (40). The plan does not know
+# by the proxy of the cluster view and by the second pods of it, vmagent and vmalert.
+# These request more than the plan, and nobody has measured yet that less is enough:
+# Argo Rollouts 268 (plan 70), cloudflared 134 (100), edge 210 (200) and Sealed
+# Secrets (40). The plan does not know
 # holding-page, status-page, uptime-page, cluster-view, mail-test and the controllers
 # argo-rollouts-crm, argo-rollouts-user-service and argo-rollouts-api-gateway, which
 # get what the first one has.
@@ -59,7 +60,7 @@ SHARES = {
     "kafka": 3560,
     "logs": 390,
     "mail-test": 35,
-    "observability": 950,
+    "observability": 975,
     "release-report": 105,
     "replicator": 30,
     "restore-drill": 35,

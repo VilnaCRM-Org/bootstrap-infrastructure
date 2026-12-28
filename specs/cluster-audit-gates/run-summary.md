@@ -1,6 +1,6 @@
 # Run summary
 
-2026-12-28 to 2026-12-29, base `a3780e435`. The checks are listed in the pull requests, with what was not run.
+2026-12-28 to 2026-12-29, base `a78125c91`. The checks are listed in the pull requests, with what was not run.
 
 | Step | Result |
 | --- | --- |
@@ -9,7 +9,9 @@
 | Story 6, the stores | Done as one pull request, now split into three |
 | Acceptance review by another session | FAIL on 2026-12-29 for the first version; the points are fixed below, the second look is **open** |
 | Security review by another session | First part PASS for the head `8934b7f33` only; stores PASS on content, not as one merge. The new heads are **open** |
-| Merge and look at the clusters | **Open**: not before #995 to #997 |
+| Canary E2E | Success at `662c31374`, [run 52391168213](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/runs/52391168213) |
+| Rollout of three-node stores under load | Done on GitHub runners, [the numbers](architecture.md#the-second-part-the-stores) |
+| Merge and look at the clusters | **Open**: not before #996 and #997 |
 
 ## What came up while building
 
@@ -35,5 +37,5 @@
 
 1. `databases` and `observability` are Synced at the merged commit. If one is not, its project came too late: any commit on
    `main` at least 15 minutes later starts it again.
-2. Read the audit again. Expected are 49 findings in test and 31 in prod, then 43 and 21 with the stores.
+2. Read the audit again. Expected are 50 findings in test and 31 in prod, then 44 and 21 with the stores.
 3. For a day, look at the throttled CPU periods of Traefik, cloudflared, Argo CD and VictoriaMetrics.

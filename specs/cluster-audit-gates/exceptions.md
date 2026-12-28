@@ -1,14 +1,14 @@
 # Exceptions, one by one
 
-Read from both clusters on 2026-12-29 (`main` with #993 and #994): 116 findings in test, 114 in prod. The
+Read from both clusters on 2026-12-29 (`main` with #995): 119 findings in test, 117 in prod. The
 reasons in full are in `platform/guardrails/reasons.yaml`. The names are those of the audit page.
 
 | | Test | Prod |
 | --- | --- | --- |
-| Findings | 116 | 114 |
-| Fixed by the first pull request | 67 | 83 |
+| Findings | 119 | 117 |
+| Fixed by the first pull request | 69 | 86 |
 | Fixed by the three pull requests of the stores | 6 | 10 |
-| **Stay with a reason (this list)** | **39** | **17** |
+| **Stay with a reason (this list)** | **40** | **17** |
 | Belong to user-service (below) | 4 | 4 |
 
 ## Prod: 17
@@ -37,7 +37,7 @@ GR007 asks more than the audit does, so four more entries have a reason and no f
 the StatefulSets `argocd-application-controller`, `victoria-logs` and `vmalertmanager-metrics`, and of
 `replicator`, which is off.
 
-## Test: 39
+## Test: 40
 
 | # | Object | Finding | Why it stays |
 | --- | --- | --- | --- |
@@ -45,9 +45,9 @@ the StatefulSets `argocd-application-controller`, `victoria-logs` and `vmalertma
 | 5 to 7 | `cert-manager`, `cert-manager-cainjector` (two) | no readiness probe, no liveness probe | As prod 5 to 7 |
 | 8 | `edge/traefik` | token mounted | As prod 15 |
 | 9, 10 | `logs/vector` | runs as root, folder of the node | As prod 16 and 17 |
-| 11 to 39 | The 29 Deployments below | one replica | Test has one node. A second pod would be lost with the first one, and it takes memory of a small node |
+| 11 to 40 | The 30 Deployments below | one replica | Test has one node. A second pod would be lost with the first one, and it takes memory of a small node |
 
-The 29, by namespace:
+The 30, by namespace:
 
 - `argo-rollouts`, `argo-rollouts-api-gateway`, `argo-rollouts-crm`, `argo-rollouts-user-service`: one each (11 to 14)
 - `argocd`: `argocd-applicationset-controller`, `argocd-notifications-controller`, `argocd-redis`, `argocd-repo-server` (15 to 18)
@@ -55,8 +55,8 @@ The 29, by namespace:
 - `cloudflared/cloudflared`, `cluster-view/cluster-view`, `edge/traefik`, `holding-page/holding-page` (22 to 25)
 - `databases`: `barman-cloud`, `cnpg-controller-manager`, `pg-pooler` (26 to 28)
 - `mail-test/mailpit`, `release-report/release-report`, `sealed-secrets/sealed-secrets-controller` (29 to 31)
-- `observability`: `kube-state-metrics`, `perses`, `victoria-metrics-operator`, `vmagent-metrics`, `vmalert-metrics`, `vmsingle-metrics` (32 to 37)
-- `status-page/status-page`, `uptime-page/uptime-page` (38, 39)
+- `observability`: `kube-state-metrics`, `metrics-view`, `perses`, `victoria-metrics-operator`, `vmagent-metrics`, `vmalert-metrics`, `vmsingle-metrics` (32 to 38)
+- `status-page/status-page`, `uptime-page/uptime-page` (39, 40)
 
 ## user-service: 4 in each cluster
 

@@ -90,6 +90,9 @@ tunnel:
   connectors: 2
 dashboards:
   enabled: true
+view:
+  enabled: true
+  replicas: 2
 # Off (docs/observability.md, "Probes"). The texts are those of the uptime page.
 probes:
   targets:

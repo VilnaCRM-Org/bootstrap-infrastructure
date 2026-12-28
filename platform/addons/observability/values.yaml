@@ -227,9 +227,9 @@ probes:
       memory: 64Mi
 
 # The grow rule on live numbers (S38.11, docs/runbooks/grow-rule.md): what all pods request
-# against the nodes that are left when one is lost, and how long a disk takes to flush. It
-# needs a ClusterRole that lists the pods of every namespace, which the project of this
-# add-on refuses today: an owner decision.
+# against the nodes that are left when one is lost. It needs a ClusterRole that lists the
+# pods of every namespace, which the project of this add-on refuses today: an owner
+# decision. The time that a disk takes to flush is measured without it.
 capacity:
   enabled: false
   memoryShare: 0.6
@@ -251,6 +251,24 @@ dashboards:
     limits:
       cpu: "2"
       memory: 256Mi
+
+# vmauth between the cluster view and the metrics: the addresses that only read, and only for
+# the pod of the view (docs/kube-access.md, "Metrics in the view"). `address` is also in
+# `metrics.address` of the add-on cluster-view.
+view:
+  enabled: false
+  address: 10.43.0.90
+  replicas: 1
+  image:
+    repository: docker.io/victoriametrics/vmauth
+    tag: v1.157.0@sha256:f2691155bd12c39153ec26439e5d1b145f3bedc326d6b4c72965b06220f1c092
+  resources:
+    requests:
+      cpu: 5m
+      memory: 16Mi
+    limits:
+      cpu: 500m
+      memory: 64Mi
 
 # Sidecar that reloads a changed configuration (its image is set on the operator).
 reloader:

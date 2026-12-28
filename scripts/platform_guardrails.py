@@ -45,6 +45,7 @@ SECTIONS = ("rbac", "stateful", "scan", "workloads")
 NO_WORKLOADS = frozenset(
     {
         "admission-policies",
+        "alert-receiver",
         "api-gateway-access",
         "api-gateway-secrets",
         "backup-copy",
