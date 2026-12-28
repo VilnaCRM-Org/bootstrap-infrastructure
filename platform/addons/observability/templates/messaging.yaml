@@ -1,7 +1,7 @@
 {{- if and .Values.enabled .Values.messaging }}
 # Kafka and Valkey (docs/kafka.md, docs/valkey.md): how many of their pods are ready. The
-# probes ask the port of the clients, so a ready pod serves. Replicas that are out of sync
-# and the use of memory need metrics of the servers, which nothing exports yet.
+# probes ask the port of the clients, so a ready pod serves. Replicas of Kafka that are out of
+# sync are in kafka.yaml. The memory of both and the replicas of Valkey have no metrics yet.
 apiVersion: monitoring.coreos.com/v1
 kind: PrometheusRule
 metadata:

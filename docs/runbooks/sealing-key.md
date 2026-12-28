@@ -28,8 +28,8 @@ never commit it, send it by mail or paste it into a chat.
    openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -in sealing.key -out sealing.key.enc
    ```
 
-2. Give two people one copy each on an offline medium, and the password another way.
-3. Write down who has a copy, the date, and the fingerprint:
+2. Keep two copies on two offline media in two different places, and the password apart from both.
+3. Write down where each copy is, the date, and the fingerprint:
 
    ```bash
    openssl x509 -in sealing.crt -noout -fingerprint -sha256

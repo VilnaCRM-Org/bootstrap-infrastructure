@@ -88,6 +88,14 @@ def test_committed_pages_are_written_from_the_data(gate: pg.Gate) -> None:
         assert (st.SPEC / name).read_text(encoding="utf-8") == text
 
 
+def test_checklists_mark_the_dropped_stories(gate: pg.Gate) -> None:
+    text = pg.checklists(gate)
+    for name, mark in (("S36.33", True), ("S36.41", True), ("S36.43", False)):
+        link = f"[{name}]({gate.register.entries[name].link})"
+        assert link in text
+        assert (f"{link} (dropped)" in text) is mark
+
+
 def test_an_open_phase_is_blocked_and_names_what_is_missing(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
@@ -359,7 +367,7 @@ def test_a_lost_fix_needs_a_line_in_the_exceptions(
 
 def test_parity_waits_for_the_signature(capsys: pytest.CaptureFixture[str]) -> None:
     assert pg.main(["parity"]) == 1
-    assert "the owner has not signed the 22 exceptions" in capsys.readouterr().out
+    assert "the owner has not signed the 23 exceptions" in capsys.readouterr().out
 
 
 def test_write_makes_both_pages(directory: Path) -> None:

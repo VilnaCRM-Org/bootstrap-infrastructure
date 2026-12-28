@@ -21,6 +21,11 @@ MINORS = {"1.35": date(2026, 1, 1), "1.36": date(2027, 2, 1)}
 SNAPSHOT = "pre-upgrade-main-1-1769212800"
 
 
+DONE = {"start": date(2027, 1, 24), "snapshot": SNAPSHOT, "done": date(2027, 1, 25)}
+
+NEXT = {"start": DONE["done"], "snapshot": SNAPSHOT}
+
+
 def entry(version: str = "v1.35.8+k3s1", **parts: Any) -> dict[str, Any]:
     good = {
         "test": {"done": date(2027, 1, 10)},
@@ -118,8 +123,28 @@ def test_prod_gets_the_versions_in_their_order(tmp_path: Path) -> None:
 
 
 def test_the_next_minor_or_patch_passes(tmp_path: Path) -> None:
-    more = [entry(), entry("v1.35.9+k3s1"), entry("v1.36.1+k3s1")]
+    second = entry("v1.35.9+k3s1", prod={**DONE, "start": DONE["done"]})
+    more = [entry(prod=DONE), second, entry("v1.36.1+k3s1", prod=second["prod"])]
     assert ku.check(repo(tmp_path, *more), TODAY) == []
+
+
+@pytest.mark.parametrize("prod", [{}, {"done": date(2027, 1, 26)}])
+def test_prod_finishes_one_version_before_the_next(
+    tmp_path: Path, prod: dict[str, Any]
+) -> None:
+    first = entry(prod={**DONE, "done": None, **prod} if prod else entry()["prod"])
+    second = entry("v1.36.1+k3s1", prod=DONE)
+    root = repo(tmp_path, first, second)
+    assert ku.check(root, TODAY) == [
+        "KU004 v1.36.1+k3s1 prod must first be done with v1.35.8+k3s1"
+    ]
+    assert ku.running(root, "v1.34.13+k3s1", TODAY) == "v1.34.13+k3s1"
+
+
+def test_a_finished_version_cannot_start_again(tmp_path: Path) -> None:
+    """After a way back an old prod.done would let a newer server join."""
+    root = repo(tmp_path, entry(prod=DONE))
+    assert "take prod.done out" in ku.may_start(root, "v1.35.8+k3s1", TODAY)
 
 
 @pytest.mark.parametrize(
@@ -143,6 +168,39 @@ def test_prod_needs_two_weeks_in_test_and_a_snapshot(
 def test_a_day_in_the_future_is_refused(tmp_path: Path) -> None:
     root = repo(tmp_path, entry(test={"done": date(2027, 3, 2)}, prod={}))
     assert ku.check(root, TODAY) == ["KU004 v1.35.8+k3s1 has a day in the future"]
+
+
+def test_a_server_runs_what_prod_is_done_with(tmp_path: Path) -> None:
+    old, new, newer = "v1.34.13+k3s1", "v1.35.8+k3s1", "v1.36.1+k3s1"
+    root = repo(
+        tmp_path,
+        entry(prod=DONE),
+        entry(newer, prod=NEXT),
+    )
+    assert ku.check(root, TODAY) == []
+    # The next upgrade has only started, so some servers may still have the old version.
+    assert ku.running(root, old, TODAY) == new
+    # A server that was reinstalled later reports a newer version itself.
+    assert ku.running(root, newer, TODAY) == newer
+    # A day in the future is no fact.
+    assert ku.running(root, old, date(2027, 1, 24)) == old
+    assert ku.running(root, "unknown", TODAY) == "unknown"
+    assert ku.running(repo(tmp_path, entry()), old, TODAY) == old
+
+
+def test_a_broken_record_says_nothing_about_a_server(tmp_path: Path) -> None:
+    old = "v1.34.13+k3s1"
+    assert ku.running(tmp_path, old, TODAY) == old
+    assert ku.running(repo(tmp_path, entry(test={}, prod=DONE)), old, TODAY) == old
+
+
+def test_prod_is_not_done_before_it_starts(tmp_path: Path) -> None:
+    early = {**DONE, "done": date(2027, 1, 23)}
+    found = ku.check(repo(tmp_path, entry(prod=early)), TODAY)
+    assert found == ["KU005 v1.35.8+k3s1: prod.done is before prod.start"]
+    late = {**DONE, "done": date(2027, 3, 2)}
+    found = ku.check(repo(tmp_path, entry(prod=late)), TODAY)
+    assert found == ["KU004 v1.35.8+k3s1 has a day in the future"]
 
 
 def test_prod_may_start_only_after_the_wait(

@@ -4,7 +4,8 @@ Issue [#640](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/640
 keeps running with two. Test has one server: if it is lost, go to [Test](#test).
 
 **Two or three prod servers are down:** the API does not answer and nothing can be moved. Do not taint anything. Start the
-servers in the panel, and if that does not help, [restore etcd](etcd-restore-contabo.md).
+servers in the panel, but **not one that was away before and that a case of
+[the list](#the-server-comes-back) fits**: it stays off for now. If that does not help, [restore etcd](etcd-restore-contabo.md).
 
 `kubectl` needs [personal kube credentials](../cloudflare-access.md#personal-kube-credentials) and the path through a server
 that lives, for example `kube-main-2.vilnacrm.com`.
@@ -15,12 +16,13 @@ that lives, for example `kube-main-2.vilnacrm.com`.
 | --- | --- |
 | 0 s | The Cloudflare tunnels and the Services still try the pods of the lost server for some seconds |
 | about 50 s | The node is `NotReady`, and Services stop sending requests to its pods |
-| about 6 min | The pods of Deployments start on another server, also those of the edge and of the tunnel. They tolerate a lost node for 300 s |
+| about 1.5 min | The edge and the tunnel start their second pod on the third server. They tolerate a lost node for 30 s |
+| about 6 min | The pods of all other Deployments start on another server. They tolerate a lost node for 300 s |
 | never | Pods with a volume or of a StatefulSet. Kubernetes cannot know if the server still writes, so a human must say it |
 
-The edge and the tunnel have two pods on two servers, so the site stays up. For these minutes it has only one of each. A
-tolerance of 30 seconds makes that shorter, but restarts both once, so it comes with a pull request of its own
-([status](../../specs/issue-307-k8s-native-platform/e22-e29-e38-status.md), S29.3).
+The edge and the tunnel have two pods on two servers, so the site stays up. Until
+then it has only one of each. The times are computed from the settings; the drill of S29.4 measures them. The one server of test
+keeps the 300 s, because a pod has no other place there.
 
 Known gap: k3s runs **one** CoreDNS pod. If it was on the lost server, no pod of the cluster resolves names until it
 starts elsewhere. That is one more reason not to wait for the 6 minutes.
@@ -56,7 +58,7 @@ starts elsewhere. That is one more reason not to wait for the 6 minutes.
 
 6. Check the site: `make edge-tls-probe HOST=vilnacrm.com WAF=1`.
 7. Server back, or lost for good? Continue below. Until then prod has no reserve: **do not restart, upgrade or drain
-   another server.**
+   another server.** What to do during an upgrade is in [Upgrade k3s](k3s-upgrade.md#a-server-is-lost-in-the-middle-of-the-upgrade).
 
 **The taint was set and the server still runs?** Remove it at once, and look for two running copies of a pod:
 
@@ -66,7 +68,17 @@ kubectl taint nodes <node> node.kubernetes.io/out-of-service=nodeshutdown:NoExec
 
 ## The server comes back
 
-Start it in the panel, wait until `kubectl get nodes` shows it `Ready`, then remove the taint with the command above. It
+**Look before you start it.** Was the whole cluster taken back to the old k3s version while it was away, or is that being done? Then the list does not
+apply: do [Way back](k3s-upgrade.md#way-back) for this server too. Its step 8 needs `--previous-binary`, also here, and only a server without an old
+k3s is replaced. In every other situation the first case that fits counts:
+
+1. `prod.done` was written in [the record](../k3s-upgrades.md) while it was away, and it still has the older version, or you cannot tell, because
+   its node was deleted or the API does not answer? Do not start it, also not for a restore: [replace it](#replace-the-server).
+2. etcd was restored while it was away? Do not just start it: do step 8 of [Restore etcd](etcd-restore-contabo.md#restore). Its disk is kept,
+   also when its node was deleted. The snapshot can hold the taint, so step 8 ends with a look at it.
+3. Its node was deleted? Do not start it, [replace it](#replace-the-server).
+
+None of these: start it in the panel, wait until `kubectl get nodes` shows it `Ready`, then remove the taint with the command above. It
 stays on the node otherwise, and no pod starts there. etcd catches up by itself.
 
 ## Replace the server
@@ -83,9 +95,12 @@ For a server whose disk or hardware is lost. It gets the same name and the same 
    number. The steps are in
    [Re-joining a former member](../k3s-node-bootstrap.md#re-joining-a-former-member-generation-2-or-later). For main-1
    too the role is `join`, because the cluster lives.
-3. Before you approve, read `joinServer` in the plan. It must be a server that lives. The plan takes the first server by name
+3. Before you approve, read `joinServer` in the plan. It must be a server that lives. The only exception is step 9 of
+   [Restore etcd](etcd-restore-contabo.md#restore), when only main-3 is left. The plan takes the first server by name
    that has a verified report, and does not know which one is lost.
-4. If RI016 refuses the join, the pin differs from the k3s version in the last reports. The cause and the remedy are in
+   The plan also does not ask the servers for their version: `kubectl get nodes` must show the version of the pin for every other server.
+   Otherwise the first boot stops k3s on the new server, after its disk was wiped.
+4. If RI016 refuses the join, the pin differs from the k3s version of another server. The cause and the remedy are in
    [Upgrade k3s](k3s-upgrade.md#known-limit-joins-after-an-upgrade).
 5. **A new server with another id cannot take the place today.** Ask Contabo to repair the server under the same id. A changed
    `importId` replaces a protected server in the Pulumi state, and the preview guard refuses that for every server. It needs a

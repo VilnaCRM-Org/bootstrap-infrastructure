@@ -8,11 +8,14 @@
   the pin;
 * KU003 a list of minors that nobody has compared with upstream for 90 days;
 * KU004 an upgrade that skips a minor, goes back, or stands in the wrong order;
-* KU005 an upgrade of prod less than two weeks after test, or without the etcd
-  snapshot.
+* KU005 an upgrade of prod less than two weeks after test, without the etcd snapshot,
+  or finished before it started.
 
 ``may-start`` answers one question before a prod server is touched: has this version
 run in test for two weeks, and is the snapshot written down?
+
+``running`` tells the reinstall plan (RI016) which version a server of prod has: the one
+of its last boot report, or a newer one that the record says every server got.
 """
 
 from __future__ import annotations
@@ -53,6 +56,7 @@ class Upgrade:
     test: date | None
     prod: date | None
     snapshot: str
+    done: date | None
 
 
 @dataclass(frozen=True)
@@ -90,7 +94,9 @@ def _part(node: Any, keys: set[str], where: str) -> Mapping[str, Any]:
 def _upgrade(node: Any, where: str) -> Upgrade:
     entry = _part(node, {"version", "test", "prod"}, where)
     test = _part(entry.get("test") or {}, {"done"}, f"{where}.test")
-    prod = _part(entry.get("prod") or {}, {"start", "snapshot"}, f"{where}.prod")
+    prod = _part(
+        entry.get("prod") or {}, {"start", "snapshot", "done"}, f"{where}.prod"
+    )
     snapshot = prod.get("snapshot", "")
     if not isinstance(snapshot, str):
         raise RecordError(f"{where}.prod.snapshot must be the name of the snapshot")
@@ -100,6 +106,7 @@ def _upgrade(node: Any, where: str) -> Upgrade:
         _day(test, "done", f"{where}.test") if test else None,
         _day(prod, "start", f"{where}.prod") if prod else None,
         snapshot,
+        _day(prod, "done", f"{where}.prod") if "done" in prod else None,
     )
 
 
@@ -182,17 +189,23 @@ def _prod_step(before: Upgrade, item: Upgrade, day: date) -> str:
     if before.prod and day < before.prod:
         return f"prod would get it before {before.text}"
     step = _step_problem(before, item)
-    return f"prod {step}" if step else ""
+    if step:
+        return f"prod {step}"
+    if before.prod and (before.done is None or day < before.done):
+        return f"prod must first be done with {before.text}"
+    return ""
 
 
 def _own_problems(item: Upgrade, today: date) -> list[str]:
     """Return what is wrong with one entry, whatever stands before it."""
     found = []
-    if any(day and day > today for day in (item.test, item.prod)):
+    if any(day and day > today for day in (item.test, item.prod, item.done)):
         found.append(f"KU004 {item.text} has a day in the future")
     gap = _prod_gap(item, item.prod) if item.prod else ""
     if gap:
         found.append(f"KU005 {item.text}: {gap}")
+    if item.prod and item.done and item.done < item.prod:
+        found.append(f"KU005 {item.text}: prod.done is before prod.start")
     return found
 
 
@@ -234,9 +247,30 @@ def may_start(root: Path, version: str, today: date) -> str:
         if item.version == wanted:
             broken = order_problems(state, today)
             step = _prod_step(on_prod, item, today)
+            if item.done:
+                return "the record says that prod is done with it: take prod.done out"
             return broken[0] if broken else step or _prod_gap(item, today)
         on_prod = item if item.prod else on_prod
     return f"{RECORD} has no entry for {version}"
+
+
+def running(root: Path, reported: str, today: date) -> str:
+    """Return the version of a prod server whose last boot report says ``reported``.
+
+    An upgrade writes no boot report. So a newer version counts when the record says
+    that prod is done with it. A record with a broken order counts for nothing.
+    """
+    try:
+        state = load(root)
+        newest, text = parse_version(reported), reported
+    except RecordError:
+        return reported
+    if order_problems(state, today):
+        return reported
+    for item in state.upgrades:
+        if item.done and item.version > newest:
+            newest, text = item.version, item.text
+    return text
 
 
 def _report(problems: Sequence[str], warn: bool) -> int:

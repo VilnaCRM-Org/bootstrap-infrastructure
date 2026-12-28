@@ -294,6 +294,53 @@ def test_an_open_entry_and_an_unused_one_are_findings(tmp_path: Path) -> None:
     assert kinds == {"open": 1}
 
 
+OWN_IDENTITY = (
+    "iam-control and iam-gateway",
+    "read-iam-valkey, iam_runtime and iam-owner",
+    "iam.events.v1, iam.policy.state.v1 and iam-database-ca",
+    "the users iam-*",
+)
+
+
+@pytest.mark.parametrize("own", OWN_IDENTITY)
+def test_our_own_identity_service_is_no_mention_and_hides_none(own: str) -> None:
+    """The API gateway calls its parts iam-..., which has nothing to do with AWS."""
+    assert close_out.REFERENCE.search(own) is None
+    for more in ("an IAM role", "iam-role", "iam_role", "iam:PassRole", "KMS", "AWS"):
+        assert close_out.REFERENCE.search(f"{own} and {more}"), more
+
+
+@pytest.mark.parametrize(
+    "text", ["--enable-iam-database-authentication", "iam.PolicyDocument()"]
+)
+def test_a_name_of_aws_iam_is_a_mention(text: str) -> None:
+    assert close_out.REFERENCE.search(text)
+
+
+@pytest.mark.parametrize(
+    "name", ["EC2_INSTANCE_ID", "EBS_VOLUME_ID", "SES_SMTP_HOST", "ACM_CERTIFICATE_ARN"]
+)
+def test_a_service_inside_a_setting_is_a_mention(name: str) -> None:
+    assert close_out.REFERENCE.search(name)
+
+
+@pytest.mark.parametrize("text", ["9ec29904bc", "4d50ebs1", "sessions", "acme"])
+def test_a_checksum_or_a_word_is_no_mention_of_a_service(text: str) -> None:
+    assert close_out.REFERENCE.search(text) is None
+
+
+@pytest.mark.parametrize(("limit", "code"), [(2, 0), (1, 1), (None, 1)])
+def test_a_pull_request_may_not_add_to_an_open_file(
+    tmp_path: Path, limit: int | None, code: int
+) -> None:
+    entry = _entry(kind="open", **({} if limit is None else {"limit": limit}))
+    root = _repository(tmp_path, {"a/x.md": "AWS\nKMS\n"}, [entry, OWN])
+    argv = ["references", "--root", str(root)]
+    assert close_out.main([*argv, "--limits"]) == code
+    # The exit check of the epic accepts no open file at all.
+    assert close_out.main(argv) == 1
+
+
 def test_a_repository_without_a_list_shows_everything(tmp_path: Path) -> None:
     findings, _ = close_out.reference_problems(_repository(tmp_path, {"x": "IAM\n"}))
     assert findings == ["x:1: not on the list"]
