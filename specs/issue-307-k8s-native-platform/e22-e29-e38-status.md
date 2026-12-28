@@ -18,7 +18,7 @@ The later state of S29.1, S29.4, S38.4, S38.7, S38.10 and S38.12 is in [hosting-
 | --- | --- | --- |
 | S22.1 (#602) Manual restore drill, measured RTO | Waits, then needs live | The add-on `databases` (#905) is here, off, with a restore that compares every table. Open: the first backup in test. Then one drill by hand gives the time ([Restore PostgreSQL](../../docs/runbooks/postgres-restore.md)) |
 | S22.2 (#603) Drill check script | Done | `restore_drill.py check` compares two clusters: rows, checksum and a smoke query for each database. An unreachable one fails. 100 % branch coverage, tried against PostgreSQL 19 |
-| S22.3 (#604) Weekly CronJob | Code done, off | The add-on `platform/addons/restore-drill`, both drills (newest state, and 13 days 23 hours). Tried on k3d with an earlier chart of #905. Open: the switch, and the issue and page for a failed drill (S9.11, #478) |
+| S22.3 (#604) Weekly CronJob | On in test, off in prod | The add-on `platform/addons/restore-drill`, both drills (newest state, and 13 days 23 hours). Tried on k3d with an earlier chart of #905. Open: the switch in prod, and the issue and page for a failed drill (S9.11, #478) |
 | S22.4 (#605) Runbook inventory | Code done | [Inventory](../../docs/runbooks/README.md) and `make test-runbooks`; the unit tests fail on a dead link, a missing owner or an unknown command. Open: no runbook has a live drill date |
 
 ## E29 k3s operations (#332)

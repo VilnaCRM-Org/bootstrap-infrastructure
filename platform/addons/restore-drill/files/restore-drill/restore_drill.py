@@ -22,6 +22,7 @@ shows that and no log (docs/kube-access.md).
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import os
 import ssl
@@ -65,6 +66,7 @@ class State:
     smoke: bool = False
     lsn: int = 0
     tables: dict[str, tuple[int, int]] = field(default_factory=dict)
+    writes: dict[str, int] = field(default_factory=dict)
     unreadable: list[str] = field(default_factory=list)
 
 
@@ -80,6 +82,7 @@ def read_state(path: Path) -> State:
             state.smoke = rest == ["t"]
         elif kind == "table":
             state.tables[rest[0]] = (int(rest[1]), int(rest[2]))
+            state.writes[rest[0]] = int(rest[3])
         elif kind == "unreadable":
             state.unreadable.append(rest[0])
     state.done = text.endswith("\ndone\n")
@@ -111,7 +114,10 @@ def compare(before: State, restored: State, after: State) -> tuple[list[str], in
         found = restored.tables.get(name)
         if found is None and name in after.tables:
             problems.append(f"{name} is missing")
-        elif after.tables.get(name) != wanted:
+        elif (after.tables.get(name), after.writes.get(name)) != (
+            wanted,
+            before.writes[name],
+        ):
             continue  # it changed during the drill, so there is no fixed value
         elif found != wanted:
             problems.append(
@@ -200,7 +206,7 @@ def cluster_api() -> Api:
                     return response.status, json.load(response)
             except urllib.error.HTTPError as error:
                 return error.code, {}
-            except (OSError, ValueError):
+            except (OSError, ValueError, http.client.HTTPException):
                 # The network policy opens for a new pod only after some seconds.
                 time.sleep(POLL_SECONDS)
         return 0, {}
@@ -248,7 +254,8 @@ def restore(drill: Drill, cluster: dict[str, Any], args: argparse.Namespace) -> 
         }
     else:
         drill.sleep(args.settle_seconds)
-    # The scratch cluster goes with this pod, also when the Job is killed.
+    # The scratch cluster goes with this pod: at once when the Job runs out of time, and
+    # for a pod that was evicted or crashed when the Job itself is deleted a day later.
     metadata["ownerReferences"] = [
         {
             "apiVersion": "v1",
@@ -279,6 +286,8 @@ def run_restore(drill: Drill, args: argparse.Namespace) -> bool:
         result = {"seconds": restore(drill, cluster, args)}
     except DrillError as error:
         result = {"error": str(error)}
+    except Exception as error:  # noqa: BLE001 - else nothing deletes the scratch cluster
+        result = {"error": f"the restore step broke ({type(error).__name__})"}
     (args.work / "restore.json").write_text(json.dumps(result), encoding="utf-8")
     print(f"restore: {result}")
     return True

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import http.client
 import importlib.util
 import json
 import runpy
@@ -43,10 +44,12 @@ def write(
     smoke: str = "t",
     extra: tuple[str, ...] = (),
     done: bool = True,
+    writes: int = 0,
 ) -> None:
     lines = [f"lsn\t{lsn}", f"smoke\t{smoke}", *extra]
     lines += [
-        f"table\t{name}\t{rows}\t{total}" for name, (rows, total) in tables.items()
+        f"table\t{name}\t{rows}\t{total}\t{writes}"
+        for name, (rows, total) in tables.items()
     ]
     path = work / label / f"{database}.tsv"
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -109,6 +112,20 @@ def test_a_difference_fails_the_database(
     out = capsys.readouterr().out
     assert out.startswith("FAIL core:")
     assert problem in out
+
+
+def test_a_row_that_came_and_went_during_the_drill_is_no_difference(
+    tmp_path: Path,
+) -> None:
+    """The source looks the same before and after, but the copy caught the row."""
+    write(tmp_path, rd.SOURCE, {"q": (0, 0)}, writes=4)
+    write(tmp_path, rd.RESTORED, {"q": (1, 9)})
+    write(tmp_path, rd.SOURCE_AFTER, {"q": (0, 0)}, writes=6)
+    states = [
+        rd.read_state(tmp_path / label / "core.tsv")
+        for label in (rd.SOURCE, rd.RESTORED, rd.SOURCE_AFTER)
+    ]
+    assert rd.compare(*states) == ([], 0)
 
 
 @pytest.mark.parametrize(
@@ -306,6 +323,24 @@ def test_a_failed_restore_leaves_its_reason_for_the_verdict(
     assert "restore drill FAILED" in capsys.readouterr().out
 
 
+def test_a_restore_that_breaks_still_ends_with_a_verdict_and_no_cluster(
+    cluster: Cluster,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Without a result the verdict would not start, and the copy would stay."""
+
+    def broken(drill: rd.Drill, manifest: dict[str, Any], args: Any) -> int:
+        drill.api("POST", PATH, {**manifest})
+        raise KeyError("a detail that must not be shown")
+
+    monkeypatch.setattr(rd, "restore", broken)
+    assert cluster.restore() == {"error": "the restore step broke (KeyError)"}
+    assert cluster.main("verdict", "core") == 1
+    assert cluster.existing is None
+    assert "a detail" not in capsys.readouterr().out
+
+
 def test_verdict_passes_and_deletes_the_scratch_cluster(
     cluster: Cluster, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -454,7 +489,7 @@ def test_check_reads_both_clusters_with_the_script(
         '#!/bin/sh\necho "$@" >> "$CALLS"\n'
         'case "$*" in *--dbname=gone*) exit 2;; esac\n'
         '[ "$PGPASSWORD" = pw ] || exit 3\n'
-        "printf 'lsn\\t5\\nsmoke\\tt\\ntable\\tpublic.a\\t1\\t2\\ndone\\n'\n"
+        "printf 'lsn\\t5\\nsmoke\\tt\\ntable\\tpublic.a\\t1\\t2\\t3\\ndone\\n'\n"
     )
     psql.chmod(0o755)
     calls = tmp_path / "calls"
@@ -521,10 +556,11 @@ def test_api_client_sends_the_token_and_reports_errors_as_a_status(
     naps: list[float] = []
     monkeypatch.setattr(rd.time, "sleep", naps.append)
     refused = urllib.error.HTTPError("u", 409, "conflict", {}, None)  # type: ignore[arg-type]
-    for error, status in ((refused, 409), (OSError("no route"), 0)):
+    cut = http.client.IncompleteRead(b"{")
+    for error, status in ((refused, 409), (OSError("no route"), 0), (cut, 0)):
         monkeypatch.setattr(rd.urllib.request, "urlopen", fail(error))
         assert api("GET", "/x", None) == (status, {})
-    assert len(naps) == rd.API_ATTEMPTS
+    assert len(naps) == 2 * rd.API_ATTEMPTS
 
 
 def test_the_command_line_names_what_is_missing(

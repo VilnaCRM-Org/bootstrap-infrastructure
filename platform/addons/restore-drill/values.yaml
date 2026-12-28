@@ -11,6 +11,9 @@ image:
   tag: 3.14.10-alpine3.24
   digest: sha256:5862d971d1f0ae26b258cefa4e893556b1d3aba81bd2ff30888704ad378bab67
 restoreDrill:
+  # `true` stops every drill. `enabled: false` alone does not: Argo CD never removes the last
+  # objects of an add-on by itself.
+  suspend: false
   # One CronJob for each entry. It restores the newest state and reads all of it. With
   # `compare: true` it also reads `pg` and compares the two. With `ageHours` it restores the
   # state of that many hours ago; that fails when nothing was written to `pg` since then.

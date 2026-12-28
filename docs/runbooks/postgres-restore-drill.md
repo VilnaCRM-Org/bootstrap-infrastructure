@@ -13,7 +13,7 @@ scratch cluster. It writes nothing to `pg` or to the backups, and it never resta
 
 | CronJob | Restores | Compares with |
 | --- | --- | --- |
-| `restore-drill-latest` in test | The newest state | `pg`: rows and a checksum of each table that did not change during the drill |
+| `restore-drill-latest` in test | The newest state | `pg`: rows and a checksum of each table that nobody wrote to during the drill |
 | `restore-drill-latest` in prod | The newest state | Nothing. Every table must be readable |
 
 **In prod no step connects to `pg`.** The drill has no address of it, and no network rule opens the way. A unit test refuses a drill in prod that compares.
@@ -37,11 +37,14 @@ PASS users
 restore drill passed
 ```
 
-`<n>` is the time of the restore for the RTO. After a failure the first line is the reason if there was no copy. Everything else is in the log.
+`<n>` is the time of the restore for the RTO. After a failure the first line is the reason if there was no copy. A pod that ended without a
+message was evicted, broke, or ran out of time. After a drill has passed once, a failed one shows the Application `restore-drill` as `Degraded` until the next one starts. Everything else is in the log.
+The pod is deleted a day later. After that the CronJob still has the time of the last drill that passed, `lastSuccessfulTime`.
 
 ### Start it by hand
 
-This needs a login that may create a Job ([emergency access](../kube-access.md#emergency-access)):
+This needs a login that may create a Job ([emergency access](../kube-access.md#emergency-access)). All drills use the same scratch cluster, and a second
+one deletes that of the first. So start only while no other pod `restore-drill-latest-…` runs, and in test between 25 and 55 minutes after the hour:
 
 ```bash
 kubectl -n databases create job --from=cronjob/restore-drill-latest restore-drill-by-hand
@@ -97,7 +100,12 @@ chart. After an upgrade of the operator with a new default field the drill fails
 
 The image, the settings and the databases of the drill repeat those of the add-on `databases`. A unit test fails when they differ, so change both.
 
-Way back: `enabled: false`. If a scratch cluster is left, delete it: `kubectl -n databases delete cluster pg-drill-latest`. **Never `pg`.**
+If the pod of a drill is evicted or crashes, its scratch cluster stays until the next drill, at most for a day.
+
+**Stop it:** `restoreDrill.suspend: true` in the values of the environment, with the new digest. A drill that runs ends as usual, no new one starts.
+
+**Remove it:** `enabled: false`, then a manual sync of the Application `restore-drill` with prune ([Turn it off](../platform-tree.md#turn-it-off), step 2). Without
+that sync the drill **goes on**, because Argo CD does not remove the last objects of an add-on by itself. If a scratch cluster is left, delete it: `kubectl -n databases delete cluster pg-drill-latest`. **Never `pg`.**
 
 **No alarm reaches a person yet.** A failed drill is a failed Job. The issue and the page come from the alert bridge, S9.11. Until
 then add an alert on `kube_job_status_failed` for these jobs or look every week.
@@ -107,9 +115,11 @@ prod on the test server. The safe default is that each cluster restores its own 
 
 ## Is there a backup, and how old is it
 
-The backup holds the whole cluster, so one backup has all databases. A drill of test proves both: without a base backup there is no copy, and
-a copy that is not the same as `pg` now fails. **The drill of prod proves only that there is a backup that can be read,** not how old it
-is, because it never asks `pg`. With a login, for both:
+The backup holds the whole cluster, so one backup has all databases. A drill of test proves that
+base backup and WAL together give the present state. **It does not prove that the base backup is new:** an old one with all WAL since then passes too.
+The drill of prod proves only that there is a backup that can be read, because it never asks `pg`.
+
+The alert `DatabaseBackupTooOld` watches the base backup, but no person gets the alerts yet. With a login:
 
 ```bash
 kubectl -n databases get objectstores.barmancloud.cnpg.io pg -o jsonpath='{.status.serverRecoveryWindow}{"\n"}'

@@ -87,3 +87,6 @@ private addresses are allowed in the network policies, throw-away passwords, no 
 | The values of test, 3,000 rows in `gateway` and 50,020 in `users` | **Passed.** Restored in 50 s, the whole Job took 162 s. All 4 tables equal to the source, also one whose owner may not change its rows |
 | The values of prod, on the same databases | **Passed.** Restored in 50 s, the whole Job 152 s. No connection from the drill in the logs of the three instances, no instance restarted, scratch cluster and volume gone |
 | The last message of the pod | Held the seconds and one line for each database, in the passed drills and in the failed one |
+| Started by its schedule, 17 minutes after the hour | **Passed** without a person, restored in 50 s |
+| The restore container killed in the middle of a drill | No verdict, and the scratch cluster stayed. With `ttlSecondsAfterFinished` it went by itself: tried with 60 s, the add-on has a day |
+| A row added after the first read and deleted before the last | **Passed.** The table counted as written to, although both reads saw no row. The copy did not hold the row this time; a unit test covers that case |
