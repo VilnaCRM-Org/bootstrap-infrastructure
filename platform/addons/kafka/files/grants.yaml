@@ -14,10 +14,10 @@ owners:
     groupPrefixes: [core-service]
   api-gateway-service:
     topicPrefixes: [iam.]
-    # The last one is for the state drill of test. This list has no environments and knows no
-    # operations, so it permits the user in prod too, and with `Write`: only the declaration
-    # of api-gateway-service keeps it out of prod and reading.
-    users: [iam-control, iam-gateway, iam-gateway-bootstrap, iam-control-probe, iam-state-drill]
+    users: [iam-control, iam-gateway, iam-gateway-bootstrap, iam-control-probe]
+    # For the drill of its state, never in prod. This list knows no operations: only the
+    # declaration of api-gateway-service keeps the user reading.
+    testUsers: [iam-state-drill]
     groupPrefixes: [iam-]
     transactionalPrefixes: [iam-]
   notification-service:

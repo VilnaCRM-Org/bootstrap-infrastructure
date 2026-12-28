@@ -40,7 +40,6 @@ KAFKA_USERS = {
         "iam-gateway",
         "iam-gateway-bootstrap",
         "iam-control-probe",
-        "iam-state-drill",
     ),
     "notification-service": ("notification-service",),
 }

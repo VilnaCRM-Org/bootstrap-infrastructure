@@ -12,7 +12,7 @@ off, no values file of the edge turns on an access log, and the rest of this pag
 | Cache rules of the frontends | `contabo-clusters:edgeCdn` | Cloudflare | `enabled: false` |
 | Audit log of the API server | `contabo-clusters:apiAudit` | node, at its next reinstall | remove the key, reinstall |
 | Access log of the edge | `traefik.accessLog` of the edge add-on | Traefik | remove the values |
-| Log store and collector | `platform/addons/logs` | cluster | `enabled: false`, after [the gateway](#let-the-api-gateway-read) |
+| Log store and collector | `platform/addons/logs` | cluster | `enabled: false`, after [the gateway](#let-the-api-gateway-read). The StatefulSet `victoria-logs` stays until a person deletes it |
 | Reading the blocked requests from Cloudflare | `blocks.enabled` of that chart | cluster, one pod | `false` |
 | Way for `iam-control` of the API gateway to the log store, test only | `gateway.enabled` of that chart | network policy | `false`, see [below](#let-the-api-gateway-read) |
 | The same way in prod, through a proxy with a login | `proxy.enabled` of that chart | cluster, one pod | `false` |
@@ -274,12 +274,13 @@ The policy is `scripts/k3s_audit_policy.yaml`. It has less than the story asks f
 ## Turn on the log store
 
 The add-on is `platform/addons/logs`, and Argo CD deploys it with its pin in `platform/versions.yaml`. Do these steps in this
-order, each in a pull request of its own, first for test. Argo CD tries a failed sync five times in 155 seconds and then
+order, each in a pull request of its own, first for test. Test took steps 1 and 2 in one merge; if the add-on is then
+faster than its namespace, a [manual sync](platform-tree.md#if-the-first-sync-fails) helps. Prod takes them one by one. Argo CD tries a failed sync five times in 155 seconds and then
 waits for the next commit, so a later step must find the earlier one in the cluster. The exact lines are in
 [the hand-over](../specs/issue-356-api-gateway-launch/logs-handover.md).
 
 1. The namespace `logs`, in the add-on `namespaces` and in `platform/projects/addon-namespaces.yaml`. Its Pod Security level
-   must be `privileged`, because the collector reads directories of the node; `baseline` refuses that too. So PT014 needs
+   must be `privileged`, because the collector reads directories of the node; `baseline` refuses that too. PT014 has
    a reviewed exception for this one name. Wait until the namespace exists.
 2. The add-on: its pin, its share of the memory and its entry in `platform/addon-exemptions.yaml`, because the collector runs as
    root to read the log files. A newer image must be 14 days old. Check that both pods are ready and that a search finds lines.

@@ -2,8 +2,7 @@
 
 For package 6 of the [plan](plan.md). The branch has the add-on `platform/addons/logs`, its project, the proxy for prod, the rule
 in PT017 that `gateway.enabled` is never on in prod, the tests and [the runbook](../../docs/edge-and-logs.md#turn-on-the-log-store).
-The parts below are **not** in it: files of package 6, and two exceptions that the owner has approved. Until step 2 is applied, the
-checks of the tree fail on this branch, because an add-on without a pin is refused.
+**Steps 1 and 2 below are done with pull request 990.** The others follow; their digests must be computed again.
 
 ## Approved by the owner
 
