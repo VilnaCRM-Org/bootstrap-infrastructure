@@ -822,7 +822,7 @@ come through Cloudflare and not from a cache.
 **The last two do not prove that a forged address is ignored.** They show that it opens nothing and breaks nothing. No answer
 says which address the gateway believes; its access log does. The proof is
 [Prove the client address of the gateway](edge.md#prove-the-client-address-of-the-gateway), directly after the apply in prod. In
-test, a member sees the own address in that log before prod opens
+test, a member runs the same proof with a login before prod opens
 ([conditions](../specs/issue-356-api-gateway-launch/coraza.md#conditions)).
 
 The routes that the gateway has for user-service must have `GET /api/health` and `GET /version.json` as anonymous and

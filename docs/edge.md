@@ -399,40 +399,48 @@ kubectl --context <context> delete -f "$F"
   `kubectl --context <context> -n website-test get pod,service,httproute edge-echo`
   must find nothing. The pod stops after 30 minutes, but the Service and the route stay.
 
-Prod has no backend that needs the address yet. The first one is the gateway, and its proof shows no header to a visitor.
+In prod the gateway needs the address: its limits and those of user-service count by it. Its proof shows no header to a visitor.
 
 ### Prove the client address of the gateway
 
 S16.11. `scripts/api_address_probe.py` only reads. It sends one plain request and one for each of seven forged address
-headers to `/version.json` of the host `api`, and then compares the log of the gateway with the real address.
+headers to `/api/users` of the host `api`, without a login of the service, and then compares the log of the gateway with the
+real address. The gateway refuses these requests with 401. It logs every refusal, but only a sample of what it lets through.
 
 ```bash
 uv run python scripts/api_address_probe.py ask --host api.vilnacrm.com --record api-address.json
 ```
 
-It prints a ray id for each request. Run it in a private folder outside the repository: only you can read the record. Get the lines of the gateway with these ray ids from the log store, one JSON object
-per line, into a file. `<name>` is the field in which the gateway writes the client address that its limits use. Then:
+In test the host asks for a login. A member of the team logs in first, and does this before prod is opened:
 
 ```bash
-uv run python scripts/api_address_probe.py check --record api-address.json --log gateway-lines.json --field <name>
+cloudflared access login --quiet https://api.vilnacrmtest.com
+```
+
+```bash
+CF_ACCESS_TOKEN="$(cloudflared access token -app=https://api.vilnacrmtest.com)" uv run python scripts/api_address_probe.py ask --host api.vilnacrmtest.com --record api-address.json
+```
+
+Each request has an id of its own, which begins with `address-probe`. Run it in a private folder outside the repository: only you
+can read the record. Search the namespace of the gateway in the [log store](edge-and-logs.md) for `address-probe` and save the lines, one JSON object
+per line, into a file. Then:
+
+```bash
+uv run python scripts/api_address_probe.py check --record api-address.json --log gateway-lines.json
 ```
 
 - **Only the second command is a proof.** It passes when each request that reached the gateway has a line with the real
-  address in that field, in full or in the short form of the collector, and no line has the forged one. Cloudflare may refuse a forged
-  request with 403; that is good too. If the gateway itself answered 403, its log has the ray id, and the check fails.
-- The gateway must write the ray id (`CF-Ray`) and the client address of a request into one line, and answer
-  `/version.json` without a login, with `no-store`.
+  address in `client_address`, in full or in the short form of the collector, and no line has the forged one. Cloudflare may refuse a forged
+  request with 403; that is good too.
+- The gateway must repeat the id of the request in `X-Request-Id` and write it with the client address into one line. The
+  first command stops when it does not repeat it.
 - The record holds your own public address. Do not commit it, and delete both files after the check.
-- **In test the host asks for a login,** so the first command fails there. A member of the team opens
-  `https://api.vilnacrmtest.com/version.json` in a browser after the login and `https://www.cloudflare.com/cdn-cgi/trace` for
-  the own address, and compares it with the line of the gateway. A forged header needs a request with the cookie of that
-  login; do not put the cookie into a file or a chat.
 
 ### The host api
 
 The edge has the listener `api`, and only `api-gateway-test`, in prod `api-gateway`, may attach a route.
 `platform/addons/edge/tests/values/api-host.yaml` holds the same lines for the check of the edge.
-The name does not resolve before [Cloudflare](cloudflare-access.md#the-host-api) has it, in either environment.
+The name resolves only after [Cloudflare](cloudflare-access.md#the-host-api) has it. Both stack files list it.
 
 **Traefik loads no route at all, of any host, until it can read every namespace in its list.** So for each environment:
 
@@ -445,7 +453,7 @@ The name does not resolve before [Cloudflare](cloudflare-access.md#the-host-api)
 4. After the restart every host that worked before still answers. If one does not, revert the change: the Gateway loses
    the listener and Traefik the namespace.
 
-Between this and the first route of the gateway, the host answers 404 inside the cluster. Nothing outside can ask for it.
+Between this and the first route of the gateway, the host answers 404. Nothing outside can ask for it before Cloudflare has the name.
 
 ### Withdraw
 

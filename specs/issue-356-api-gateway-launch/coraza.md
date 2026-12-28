@@ -15,7 +15,7 @@
 | --- | --- | --- |
 | Cloudflare Free Managed Ruleset | Blocks widespread known attacks, for all hosts of the zone | On for both zones in code ([edge TLS](../../docs/cloudflare-edge-tls.md)). It is much smaller than the Core Rule Set |
 | Country block | Blocks the countries the owner chose | On in both stacks |
-| Gateway | Passes on only the paths and methods of a reviewed list; its own request rules and limits per address | Runs in test, and in prod without a public name. Conditions 2 and 3 show the evidence |
+| Gateway | Passes on only the paths and methods of a reviewed list; its own request rules and limits per address | Switched on in test behind the login, and in prod under its public name. Condition 2 shows the closed paths. Condition 3 shows a limit of user-service; the one of the gateway is 2,000 requests a second for each address and is not reached there |
 | user-service | Checks every input itself | Runs behind it |
 | Test | Only the team reaches the host | On in the stack of test. Prod has no login |
 

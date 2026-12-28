@@ -453,7 +453,7 @@ admit one object of it: `alertmanager-slack` in `observability` (PT015, PT019).
 
 It needs a monitor outside the cluster, which is not chosen yet. Then add its Secret `alertmanager-heartbeat` to `alert-receiver`
 and to `ADDON_FOREIGN_OBJECTS` and `SEALED_OPAQUE` in `scripts/platform_tree.py`, a change with a security review. Let the
-monitor wait 10 minutes. `AlertsReachNobody` stops only with Slack.
+monitor wait 10 minutes. `AlertsReachNobody` stops with Slack or with `alertmanager.issues.enabled`.
 
 ## No data is never success
 

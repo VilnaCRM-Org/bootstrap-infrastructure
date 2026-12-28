@@ -1,15 +1,20 @@
 """Prove from outside which client address the API gateway sees (S16.11, issue 550).
 
-Two steps, both read-only and without a credential:
+Two steps, both read-only:
 
 * ``ask`` sends one plain request and one request per forged address header to
-  ``/version.json`` of the host ``api``. The gateway must answer 200, fresh from the
-  origin. Cloudflare may refuse a forged request itself with 403. It writes a record
-  with the ray id of every answer and the address that Cloudflare saw
+  ``/api/users`` of the host ``api``, each with a request id of its own. The gateway
+  must refuse it with 401 and repeat that id: it logs every refusal, but only a sample
+  of what it lets through. Cloudflare may refuse a forged request itself with 403. It
+  writes a record with the ids and the address that Cloudflare saw
   (``/cdn-cgi/trace``).
-* ``check`` reads that record and the lines of the gateway for those ray ids, as the
-  log store returns them. Every request that reached the gateway must have its line,
-  with the real address in the field that ``--field`` names, and nowhere the forged one.
+* ``check`` reads that record and the lines of the gateway for those ids, as the log
+  store returns them. Every request that reached the gateway must have its line, with
+  the real address in the field ``client_address``, and nowhere the forged one.
+
+The host of test is behind Cloudflare Access. There ``ask`` needs the token of your own
+login in ``CF_ACCESS_TOKEN``, like ``gateway_smoke.py``. It goes only to that host and
+is never written down.
 
 Only the second step proves the client address: the answer of a gateway does not show
 it. The record holds the public address of the computer that asked, so it stays local,
@@ -22,6 +27,7 @@ import argparse
 import ipaddress
 import json
 import os
+import re
 import secrets
 import sys
 import urllib.error
@@ -31,10 +37,16 @@ from http.client import HTTPException
 from pathlib import Path
 from typing import Any
 
+from _gateway_probe import MARKER, PRIVATE
 from _release_http import Opener, default_opener
-from _site_probe import UNCACHED, VERSION_PATH
 
-HOSTS = ("api.vilnacrm.com", "api.vilnacrmtest.com")
+TEST_HOST = "api.vilnacrmtest.com"
+HOSTS = ("api.vilnacrm.com", TEST_HOST)
+TOKEN = re.compile(r"[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+")
+REQUEST_ID = "X-Request-Id"
+# The words to search the log for. The collector cuts nothing out of such an id.
+ID_PREFIX = "address-probe"
+FIELD = "client_address"
 TRACE_PATH = "/cdn-cgi/trace"
 TIMEOUT = 15
 MAX_BODY = 4096
@@ -71,9 +83,9 @@ def _get(
         raise ProbeError(f"{host}{path}: {type(error).__name__}") from None
 
 
-def own_address(opener: Opener, host: str) -> str:
+def own_address(opener: Opener, host: str, login: Mapping[str, str]) -> str:
     """Return the address that Cloudflare sees for this computer."""
-    status, _headers, body = _get(opener, host, TRACE_PATH, {})
+    status, _headers, body = _get(opener, host, TRACE_PATH, login)
     lines = body.decode("utf-8", "replace").splitlines() if status == 200 else []
     found = dict(line.partition("=")[::2] for line in lines).get("ip", "")
     try:
@@ -82,36 +94,32 @@ def own_address(opener: Opener, host: str) -> str:
         raise ProbeError(f"{host}{TRACE_PATH}: status {status}, no address") from None
 
 
-def _fresh(headers: Any) -> bool:
-    """Return whether the answer surely comes from the origin."""
-    control = (headers.get("Cache-Control") or "").lower().split(",")
-    return (
-        "no-store" in [item.strip() for item in control]
-        and headers.get("CF-Cache-Status") in UNCACHED
-        and not headers.get("Age")
-    )
-
-
-def ask_once(opener: Opener, host: str, header: str) -> dict[str, Any]:
+def ask_once(
+    opener: Opener, host: str, header: str, login: Mapping[str, str]
+) -> dict[str, Any]:
     """Send one request, with one forged header unless it is ``PLAIN``."""
     value = f"for={FORGED}" if header == "Forwarded" else FORGED
-    extra = {} if header == PLAIN else {header: value}
-    path = f"{VERSION_PATH}?probe={secrets.token_hex(8)}"
-    status, headers, _body = _get(opener, host, path, extra)
-    ray = str(headers.get("CF-Ray") or "").partition("-")[0]
-    if not ray:
-        raise ProbeError(f"{host}: an answer without a ray id, header {header}")
-    if status == 403 and header != PLAIN:
-        return {"header": header, "ray": ray, "reached": False}
-    if status != 200 or not _fresh(headers):
-        raise ProbeError(f"{host}: status {status} or a cached answer, header {header}")
-    return {"header": header, "ray": ray, "reached": True}
+    forged = {} if header == PLAIN else {header: value}
+    name = f"{ID_PREFIX}-{secrets.token_hex(8)}"
+    extra = {**login, **forged, REQUEST_ID: name}
+    status, headers, _body = _get(opener, host, PRIVATE, extra)
+    if status == 403 and header != PLAIN and not headers.get(MARKER):
+        return {"header": header, "id": name, "reached": False}
+    if status != 401 or not headers.get(MARKER):
+        raise ProbeError(
+            f"{host}: status {status}, no refusal of the gateway: {header}"
+        )
+    # Nobody else can know the id, so the answer is also not from a cache.
+    if headers.get(REQUEST_ID) != name:
+        raise ProbeError(f"{host}: the gateway did not take the request id: {header}")
+    return {"header": header, "id": name, "reached": True}
 
 
-def ask(opener: Opener, host: str) -> dict[str, Any]:
+def ask(opener: Opener, host: str, token: str = "") -> dict[str, Any]:
     """Return the record of one run."""
-    address = own_address(opener, host)
-    requests = [ask_once(opener, host, header) for header in (PLAIN, *HEADERS)]
+    login = {"cf-access-token": token} if token else {}
+    address = own_address(opener, host, login)
+    requests = [ask_once(opener, host, header, login) for header in (PLAIN, *HEADERS)]
     return {"host": host, "address": address, "requests": requests}
 
 
@@ -170,37 +178,37 @@ def _holds(line: Any, parts: Sequence[str]) -> bool:
     return any(part in text for text in _texts(line) for part in parts)
 
 
-def _address_problems(lines: list[Any], real: Sequence[str], field: str) -> list[str]:
+def _address_problems(lines: list[Any], real: Sequence[str]) -> list[str]:
     """Return what is wrong with the addresses in the lines of one request."""
     found = []
     if any(_holds(line, spellings(FORGED)) for line in lines):
         found.append("the line has the forged address")
-    values = [_values(line, field) for line in lines]
+    values = [_values(line, FIELD) for line in lines]
     if not all(value and value <= set(real) for value in values):
-        found.append(f"the field {field} is not the real address")
+        found.append(f"the field {FIELD} is not the real address")
     return found
 
 
 def _request_problems(
-    item: Mapping[str, Any], own: list[Any], real: Sequence[str], field: str
+    item: Mapping[str, Any], own: list[Any], real: Sequence[str]
 ) -> list[str]:
     """Return what the lines of one request do not prove."""
     if not item["reached"]:
         return ["refused outside, but the gateway has a line"] if own else []
     if not own:
-        return [f"no line of the gateway with ray id {item['ray']}"]
-    return _address_problems(own, real, field)
+        return [f"no line of the gateway with request id {item['id']}"]
+    return _address_problems(own, real)
 
 
-def problems(record: Mapping[str, Any], log: str, field: str) -> list[str]:
+def problems(record: Mapping[str, Any], log: str) -> list[str]:
     """Return what the lines of the gateway do not prove, empty when all is proven."""
     lines, found = _lines(log), []
     if [item["header"] for item in record["requests"]] != [PLAIN, *HEADERS]:
         raise ProbeError("the record is not complete: run `ask` again")
     real = spellings(record["address"])
     for item in record["requests"]:
-        own = [line for line in lines if _holds(line, (item["ray"],))]
-        wrong = _request_problems(item, own, real, field)
+        own = [line for line in lines if _holds(line, (item["id"],))]
+        wrong = _request_problems(item, own, real)
         found.extend(f"{item['header']}: {text}" for text in wrong)
     return found
 
@@ -208,21 +216,26 @@ def problems(record: Mapping[str, Any], log: str, field: str) -> list[str]:
 def _cmd_ask(args: argparse.Namespace, opener: Opener) -> int:
     if args.record.exists():
         raise ProbeError(f"{args.record} exists: delete it or name another file")
-    record = ask(opener, args.host)
+    token = ""
+    if args.host == TEST_HOST:
+        token = os.environ.get("CF_ACCESS_TOKEN", "").strip()
+        if not TOKEN.fullmatch(token):
+            raise ProbeError("CF_ACCESS_TOKEN must hold the token of your Access login")
+    record = ask(opener, args.host, token)
     # Only this user may read the address, and an old record is never mixed up.
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
     with open(os.open(args.record, flags, 0o600), "w", encoding="utf-8") as target:
         target.write(json.dumps(record, indent=2) + "\n")
     for item in record["requests"]:
         state = "answered by the gateway" if item["reached"] else "refused outside"
-        print(f"- {item['header']}: {state}, ray id {item['ray']}")
+        print(f"- {item['header']}: {state}, request id {item['id']}")
     print("The client address is not proven yet: run `check` with the gateway log.")
     return 0
 
 
 def _cmd_check(args: argparse.Namespace, _opener: Opener) -> int:
     record = json.loads(args.record.read_text(encoding="utf-8"))
-    found = problems(record, args.log.read_text(encoding="utf-8"), args.field)
+    found = problems(record, args.log.read_text(encoding="utf-8"))
     for line in found:
         print(f"- {line}")
     if not found:
@@ -240,9 +253,6 @@ def main(argv: Sequence[str] | None = None, opener: Opener | None = None) -> int
     asking.set_defaults(run=_cmd_ask)
     checking = steps.add_parser("check", help="compare the record with the log")
     checking.add_argument("--log", required=True, type=Path)
-    checking.add_argument(
-        "--field", required=True, help="the field of the client address in the log"
-    )
     checking.set_defaults(run=_cmd_check)
     for step in (asking, checking):
         step.add_argument("--record", required=True, type=Path)
