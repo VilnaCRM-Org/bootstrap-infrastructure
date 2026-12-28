@@ -179,9 +179,9 @@ can. **The first deployment to prod has no canary for the same reason:** its ana
 It is the first one only while `deploy/prod` does not exist **and** no tag `prod/*` does. Both are read in every look, and no
 input, variable or label changes the time. A read that fails is no answer: the look does not count, and the third one in a
 row fails the run. Right before the write the job `promote` asks again and refuses when the branch exists. From then on
-every promotion needs the 2 hours.
+every promotion needs the 2 hours, except [behind the closed API](#before-the-api-is-public).
 
-**A version that somebody put on `deploy/prod` by hand is the first deployment.** The next promotion then needs the 2 hours.
+**A version that somebody put on `deploy/prod` by hand is the first deployment.** The next promotion is then not the first one.
 While that version has no verdict, a run for a newer release does not wait: it ends with "nothing to promote" and "has no
 verdict". The job `watch` finds the verdict once `deploy.prod` is `true`, and the promotion needs another run after that: the
 next scheduled one, the end of a `Release PR` run, or a start by hand.
@@ -193,8 +193,15 @@ The time counts only while runs look at test, with at most 60 minutes between tw
 of the owner, 2026-12-29), because nobody can visit them in prod before that. Every other gate is the same.
 
 Nobody has to switch this back. Every start of `promote.yml` reads `publicHosts.hosts` in `pulumi/clusters/Pulumi.main.yaml`
-on `main`. As soon as it names `api`, or cannot be read, the 2 hours apply. A run that already waits keeps the rule of its
-start, for at most 3 hours and 30 minutes: cancel it and start `promote.yml` again when `api` opens.
+on `main`. As soon as it names another host than `apex`, `www` and `app`, or cannot be read, the 2 hours apply.
+
+**The apply opens the name before the merge,** and until the merge `main` still says that the API is closed. So when `api` opens:
+
+1. Before the apply, set `USER_SERVICE_PROMOTION_AUTOMATION_ENABLED` and `API_GATEWAY_PROMOTION_AUTOMATION_ENABLED` to
+   `false`, and cancel the runs of `promote.yml` that wait for one of the two services. A waiting run keeps the rule of its
+   start, for at most 3 hours and 30 minutes.
+2. Apply, check and merge at once.
+3. After the merge set both variables to `true` again and start `promote.yml` for both services.
 
 ### A service without a public page
 

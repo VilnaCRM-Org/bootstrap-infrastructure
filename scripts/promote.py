@@ -81,6 +81,8 @@ FIRST_SOAK = 30 * 60
 # it, nobody visits them, so the owner accepted the shorter soak (2026-12-29).
 BEHIND_API = frozenset({"api-gateway-service", "user-service"})
 PROD_HOSTS = "pulumi/clusters/Pulumi.main.yaml"
+# None of these public names leads to one of them.
+OTHER_HOSTS = ("apex", "www", "app")
 # A rollout has an hour, like in prod, and Argo CD some minutes before it.
 LATE = 75 * 60
 # The scheduled runs can be 8 hours apart, so three of them may have a bad look.
@@ -162,16 +164,18 @@ def trusted_run(github: GitHub, service: str) -> int | None:
 
 
 def api_is_closed(root: Path) -> bool:
-    """Return whether the prod stack surely opens no public name ``api``.
+    """Return whether the prod stack surely opens no public name of the API.
 
     A file that is missing or has another shape is no proof, so the long soak applies.
     """
     try:
         data = yaml.safe_load((root / PROD_HOSTS).read_text(encoding="utf-8"))
         hosts = data["config"]["contabo-clusters:zeroTrust"]["publicHosts"]["hosts"]
-    except (OSError, UnicodeDecodeError, yaml.YAMLError, KeyError, TypeError):
+    except (OSError, ValueError, yaml.YAMLError, KeyError, TypeError):
         return False
-    return isinstance(hosts, list) and "apex" in hosts and "api" not in hosts
+    if not isinstance(hosts, list) or "apex" not in hosts:
+        return False
+    return all(host in OTHER_HOSTS for host in hosts)
 
 
 @dataclass(frozen=True)

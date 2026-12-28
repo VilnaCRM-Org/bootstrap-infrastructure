@@ -1052,6 +1052,13 @@ def test_a_service_behind_the_closed_api_needs_half_an_hour(dark: World) -> None
     "text",
     [
         HOSTS("[apex, www, app, api]"),
+        HOSTS("[apex, www, app, shadow-api]"),
+        HOSTS("[apex, API]"),
+        HOSTS("[apex, api.vilnacrm.com]"),
+        HOSTS("[apex, [api]]"),
+        HOSTS("[apex, 2026-13-45]"),
+        HOSTS("{apex: 1}"),
+        HOSTS("null"),
         HOSTS("[]"),
         HOSTS("apex"),
         "config: {}",
@@ -1079,7 +1086,7 @@ def test_the_rule_knows_the_real_stack_file() -> None:
     text = (ROOT / pm.PROD_HOSTS).read_text(encoding="utf-8")
     names = yaml.safe_load(text)["config"]["contabo-clusters:zeroTrust"]["publicHosts"]
     assert "apex" in names["hosts"]
-    assert pm.api_is_closed(ROOT) is ("api" not in names["hosts"])
+    assert pm.api_is_closed(ROOT) is (set(names["hosts"]) <= set(pm.OTHER_HOSTS))
     assert pm.BEHIND_API == {"api-gateway-service", "user-service"}
 
 
