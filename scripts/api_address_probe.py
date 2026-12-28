@@ -83,9 +83,9 @@ def _get(
         raise ProbeError(f"{host}{path}: {type(error).__name__}") from None
 
 
-def own_address(opener: Opener, host: str, login: Mapping[str, str]) -> str:
+def own_address(opener: Opener, host: str, access: Mapping[str, str]) -> str:
     """Return the address that Cloudflare sees for this computer."""
-    status, _headers, body = _get(opener, host, TRACE_PATH, login)
+    status, _headers, body = _get(opener, host, TRACE_PATH, access)
     lines = body.decode("utf-8", "replace").splitlines() if status == 200 else []
     found = dict(line.partition("=")[::2] for line in lines).get("ip", "")
     try:
@@ -95,13 +95,13 @@ def own_address(opener: Opener, host: str, login: Mapping[str, str]) -> str:
 
 
 def ask_once(
-    opener: Opener, host: str, header: str, login: Mapping[str, str]
+    opener: Opener, host: str, header: str, access: Mapping[str, str]
 ) -> dict[str, Any]:
     """Send one request, with one forged header unless it is ``PLAIN``."""
     value = f"for={FORGED}" if header == "Forwarded" else FORGED
     forged = {} if header == PLAIN else {header: value}
     name = f"{ID_PREFIX}-{secrets.token_hex(8)}"
-    extra = {**login, **forged, REQUEST_ID: name}
+    extra = {**access, **forged, REQUEST_ID: name}
     status, headers, _body = _get(opener, host, PRIVATE, extra)
     if status == 403 and header != PLAIN and not headers.get(MARKER):
         return {"header": header, "id": name, "reached": False}
@@ -115,11 +115,11 @@ def ask_once(
     return {"header": header, "id": name, "reached": True}
 
 
-def ask(opener: Opener, host: str, token: str = "") -> dict[str, Any]:
+def ask(opener: Opener, host: str, login: str = "") -> dict[str, Any]:
     """Return the record of one run."""
-    login = {"cf-access-token": token} if token else {}
-    address = own_address(opener, host, login)
-    requests = [ask_once(opener, host, header, login) for header in (PLAIN, *HEADERS)]
+    access = {"cf-access-token": login} if login else {}
+    address = own_address(opener, host, access)
+    requests = [ask_once(opener, host, header, access) for header in (PLAIN, *HEADERS)]
     return {"host": host, "address": address, "requests": requests}
 
 
@@ -216,12 +216,12 @@ def problems(record: Mapping[str, Any], log: str) -> list[str]:
 def _cmd_ask(args: argparse.Namespace, opener: Opener) -> int:
     if args.record.exists():
         raise ProbeError(f"{args.record} exists: delete it or name another file")
-    token = ""
+    login = ""
     if args.host == TEST_HOST:
-        token = os.environ.get("CF_ACCESS_TOKEN", "").strip()
-        if not TOKEN.fullmatch(token):
+        login = os.environ.get("CF_ACCESS_TOKEN", "").strip()
+        if not TOKEN.fullmatch(login):
             raise ProbeError("CF_ACCESS_TOKEN must hold the token of your Access login")
-    record = ask(opener, args.host, token)
+    record = ask(opener, args.host, login)
     # Only this user may read the address, and an old record is never mixed up.
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
     with open(os.open(args.record, flags, 0o600), "w", encoding="utf-8") as target:
