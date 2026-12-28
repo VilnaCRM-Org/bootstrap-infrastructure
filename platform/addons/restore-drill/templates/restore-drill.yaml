@@ -1,6 +1,13 @@
-{{- if .Values.restoreDrill.enabled }}
+{{- if .Values.enabled }}
 {{- $drill := .Values.restoreDrill }}
-{{- $names := keys (.Values.databases | default dict) | sortAlpha }}
+{{- $names := .Values.databases | default list | sortAlpha }}
+{{- if not $drill.drills }}
+{{- fail "restoreDrill.drills needs at least one drill" }}
+{{- end }}
+{{- $compares := false }}
+{{- range $drill.drills }}
+{{- if not .ageHours }}{{ $compares = true }}{{ end }}
+{{- end }}
 {{- if not $names }}
 {{- fail "restoreDrill needs at least one entry in databases" }}
 {{- end }}
@@ -11,6 +18,7 @@ apiVersion: v1
 kind: ConfigMap
 metadata:
   name: restore-drill
+  namespace: {{ $.Values.namespace }}
   labels:
     {{- include "restore-drill.labels" . | nindent 4 }}
 data:
@@ -27,6 +35,7 @@ apiVersion: v1
 kind: ConfigMap
 metadata:
   name: restore-drill-smoke
+  namespace: {{ $.Values.namespace }}
   labels:
     {{- include "restore-drill.labels" . | nindent 4 }}
 data:
@@ -36,6 +45,7 @@ apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: restore-drill
+  namespace: {{ $.Values.namespace }}
   labels:
     {{- include "restore-drill.labels" . | nindent 4 }}
 automountServiceAccountToken: false
@@ -46,6 +56,7 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
   name: restore-drill
+  namespace: {{ $.Values.namespace }}
   labels:
     {{- include "restore-drill.labels" . | nindent 4 }}
 rules:
@@ -64,6 +75,7 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
   name: restore-drill
+  namespace: {{ $.Values.namespace }}
   labels:
     {{- include "restore-drill.labels" . | nindent 4 }}
 roleRef:
@@ -73,13 +85,14 @@ roleRef:
 subjects:
   - kind: ServiceAccount
     name: restore-drill
-    namespace: {{ .Release.Namespace }}
+    namespace: {{ .Values.namespace }}
 ---
 # The policy `databases` gives every pod DNS and the API server. These add the rest.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: restore-drill
+  namespace: {{ $.Values.namespace }}
   labels:
     {{- include "restore-drill.labels" . | nindent 4 }}
 spec:
@@ -91,7 +104,7 @@ spec:
     - to:
         - podSelector:
             matchExpressions:
-              - {key: cnpg.io/cluster, operator: In, values: {{ include "restore-drill.clusters" (list "pg" $drill.drills) }}}
+              - {key: cnpg.io/cluster, operator: In, values: {{ include "restore-drill.clusters" (list (ternary "pg" "" $compares) $drill.drills) }}}
       ports:
         - {protocol: TCP, port: 5432}
     {{- if $drill.report }}
@@ -103,11 +116,14 @@ spec:
       ports:
         - {protocol: TCP, port: 8082}
     {{- end }}
+{{- if $compares }}
 ---
+# Only a drill that compares may reach `pg`.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: restore-drill-source
+  namespace: {{ $.Values.namespace }}
   labels:
     {{- include "restore-drill.labels" . | nindent 4 }}
 spec:
@@ -123,11 +139,13 @@ spec:
               app.kubernetes.io/name: restore-drill
       ports:
         - {protocol: TCP, port: 5432}
+{{- end }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: restore-drill-operator
+  namespace: {{ $.Values.namespace }}
   labels:
     {{- include "restore-drill.labels" . | nindent 4 }}
 spec:
@@ -150,6 +168,7 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: restore-drill-cluster
+  namespace: {{ $.Values.namespace }}
   labels:
     {{- include "restore-drill.labels" . | nindent 4 }}
 spec:
@@ -185,6 +204,7 @@ apiVersion: batch/v1
 kind: CronJob
 metadata:
   name: restore-drill-{{ $kind }}
+  namespace: {{ $.Values.namespace }}
   labels:
     {{- include "restore-drill.labels" $ | nindent 4 }}
 spec:

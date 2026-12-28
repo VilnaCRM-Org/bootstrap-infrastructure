@@ -1,0 +1,40 @@
+{{- if .Values.enabled }}
+{{- if lt (int .Values.replicas) 2 }}
+{{- fail "cluster-dns needs at least 2 replicas" }}
+{{- end }}
+# The manifest of k3s has no `replicas`, so k3s never sets the number back. An autoscaler
+# with a fixed number also puts it right after somebody has changed it. It needs no metric.
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: coredns
+  namespace: kube-system
+  labels:
+    app.kubernetes.io/name: cluster-dns
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: coredns
+  minReplicas: {{ .Values.replicas }}
+  maxReplicas: {{ .Values.replicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target: {type: Utilization, averageUtilization: 80}
+---
+# The drain of a server waits until the other pod is ready.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: coredns
+  namespace: kube-system
+  labels:
+    app.kubernetes.io/name: cluster-dns
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      k8s-app: kube-dns
+{{- end }}

@@ -1,0 +1,4 @@
+# Pods of the CoreDNS that k3s deploys (docs/cluster-dns.md). Only on a cluster with more
+# than one server: the pods never share one.
+enabled: false
+replicas: 2

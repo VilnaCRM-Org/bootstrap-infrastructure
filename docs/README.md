@@ -217,6 +217,7 @@ Continuous integration runs automatically on every pull request. You can also va
 - [Platform tree](platform-tree.md) describes `platform/`, the Argo CD core
   app-of-apps, the first-boot bootstrap contract, `make test-platform-tree`,
   `make test-platform-cluster CLUSTER=k3d|kind|canary` and the Argo CD bump steps.
+- [Second CoreDNS pod](cluster-dns.md) describes how prod keeps finding names when a server is lost.
 - [Edge](edge.md) describes the Traefik edge behind the tunnel: the Gateway for
   routes, exposure modes, the hostPort policy and the enable order.
 - [Edge protection and logs](edge-and-logs.md) describes the country block at Cloudflare and,

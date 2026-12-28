@@ -28,7 +28,7 @@ apiVersion: postgresql.cnpg.io/v1
 kind: Cluster
 metadata:
   name: pg-drill-{{ .kind }}
-  namespace: {{ .root.Release.Namespace }}
+  namespace: {{ .root.Values.namespace }}
   labels:
     app.kubernetes.io/name: restore-drill
 spec:
@@ -71,7 +71,7 @@ resources:
 
 {{/* A step that calls the API. */}}
 {{- define "restore-drill.python" -}}
-image: {{ include "restore-drill.image" .root.Values.restoreDrill.pythonImage }}
+image: {{ include "restore-drill.image" .root.Values.image }}
 {{ include "restore-drill.container" . }}
 env:
   - name: POD_NAME

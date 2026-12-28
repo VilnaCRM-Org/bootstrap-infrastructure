@@ -6,19 +6,24 @@ real loss, see [Restore PostgreSQL](postgres-restore.md). This page is the drill
 
 ## What it does
 
-The chart `charts/restore-drill` has the drill. **It is off and nothing deploys it.** Each run makes a scratch cluster from
-the backups in R2, compares every table of every database with the source, prints one line per database, and deletes the
-scratch cluster. It writes nothing to `pg` or to the backups.
+The add-on `platform/addons/restore-drill` has the drill. **It is off in test and in prod.** Each run makes a scratch cluster from
+the backups in R2, reads every table of every database, prints one line per database, and deletes the
+scratch cluster. It writes nothing to `pg` or to the backups, and it never restarts or changes `pg`.
 
 | CronJob | Restores | Compares with |
 | --- | --- | --- |
-| `restore-drill-latest` | The newest state | `pg`: rows and a checksum of each table that did not change during the drill |
-| `restore-drill-window` (optional) | The state 335 hours (13 days and 23 hours) ago | Nothing, because `pg` has moved on. Every table must be readable |
+| `restore-drill-latest`, only in test | The newest state | `pg`: rows and a checksum of each table that did not change during the drill |
+| `restore-drill-day`, only in prod | The state 24 hours ago | Nothing. Every table must be readable |
+
+**In prod no step connects to `pg`.** The drill has no address of it, and no network rule opens the way. A unit test refuses a drill in prod that compares.
+
+The scratch cluster needs about 600 MB of memory and a volume of 10 GiB for some minutes, on any server with room. It runs with the lowest priority,
+so it never pushes out another pod.
 
 It fails if a table is missing or different, or if a database has only busy tables and one came back empty, a database does not answer, the restored state is more than one WAL segment (16 MiB)
 behind, no table was found, or the scratch cluster cannot be made or deleted.
 
-Start it by hand, and read the result:
+Start it by hand, and read the result. In prod the name is `cronjob/restore-drill-day`:
 
 ```bash
 kubectl -n databases create job --from=cronjob/restore-drill-latest restore-drill-by-hand
@@ -47,7 +52,7 @@ while sleep 1; do kubectl -n databases port-forward service/pg-restore-rw 5002:5
 ```
 
 ```bash
-python3 charts/restore-drill/files/restore-drill/restore_drill.py check --source 127.0.0.1:5001 --restored 127.0.0.1:5002 --logins <dir> core gateway users
+python3 platform/addons/restore-drill/files/restore-drill/restore_drill.py check --source 127.0.0.1:5001 --restored 127.0.0.1:5002 --logins <dir> core gateway users
 ```
 
 Exit code 0 means that every table that did not change meanwhile is equal. A table that changed is only checked to be there; a note names it if it came
@@ -56,18 +61,21 @@ answer.
 
 ## Turn the drill on
 
-The add-on [databases](../databases.md) is on in test and prod. Do this after its first base backup exists. One pull request for test, later one for prod.
+It has its own add-on, but works in the namespace `databases`, because the operator looks only there. `ADDON_FOREIGN_OBJECTS` names each of its
+objects, and `platform/rbac/restore-drill.yaml` pins its rights. It may create a scratch cluster and delete only its own, and it has no right on a Secret.
 
-1. Move the files into the add-on: `templates/`, `files/restore-drill` and `tests/` of `charts/restore-drill` to the same folders of
-   `platform/addons/databases`, and `restoreDrill` of its `values.yaml` into the values of the add-on. Delete the chart. It cannot
-   live in its own add-on, because PT015 lets only `databases` write in that namespace.
-2. Set `restoreDrill.pythonImage` to the Python image that `platform/versions.yaml` pins for `status-page`, and add it to the pins
-   of `databases`.
-3. Add the Role and the RoleBinding of the drill to `platform/rbac/databases.yaml`, their reasons to `platform/guardrails/reasons.yaml`, and the kinds that it creates to the AppProject of
-   `databases`. `platform_tree.py check` names what is missing.
-4. Move the path in `tests/unit/test_restore_drill.py` and take `charts/restore-drill` out of the target `test-platform-tenancy`.
-5. `restoreDrill.enabled: true` in `values-test.yaml`. Start it by hand once, then write the date into the [inventory](README.md).
-6. `window` only after 15 days of backups.
+1. Test: `enabled: true` in `platform/addons/restore-drill/values-test.yaml`, with the new digest in `platform/versions.yaml`. After the merge
+   start it by hand as above. It must print `restore drill passed`. Write the date and the seconds into [Times](#times).
+2. Prod, only after step 1, and when `pg` has a base backup that is older than 24 hours: the same in `values-prod.yaml`. The three servers must be up,
+   because the scratch cluster needs room. Start `restore-drill-day` by hand once.
+3. After 15 days of backups add a second drill for the end of the recovery window to `values-prod.yaml`, and `CronJob/databases/restore-drill-window` to
+   `ADDON_FOREIGN_OBJECTS`: `window: {schedule: "17 4 * * 0", ageHours: 335}` (13 days and 23 hours).
+
+A password that was changed less than 24 hours ago fails the drill of prod: the copy still has the old one. Start it again a day later.
+
+The image, the settings and the databases of the drill repeat those of the add-on `databases`. A unit test fails when they differ, so change both.
+
+Way back: `enabled: false`. If a scratch cluster is left, delete it: `kubectl -n databases delete cluster pg-drill-latest`, in prod `pg-drill-day`. **Never `pg`.**
 
 **No alarm reaches a person yet.** A failed drill is a failed Job. The issue and the page come from the alert bridge, S9.11. Until
 then add an alert on `kube_job_status_failed` for these jobs or look every week.
@@ -79,11 +87,11 @@ prod on the test server. The safe default is that each cluster restores its own 
 
 | Time | Value |
 | --- | --- |
-| Restore of the newest state (RTO) | Not measured on a server. In the lab 40 seconds for 50,500 rows |
+| Restore of the newest state (RTO) | Not measured on a server. In the lab 40 to 90 seconds for about 50,000 rows |
 | Age of the newest restored row (RPO) | Not measured on a server. `archive_timeout` allows one minute |
 
 ## What is proven
 
-[Drill record](../../specs/issue-332-k3s-operations/drill-record.md), "Restore drill", on 2026-12-23, on k3d with the chart of #905: a good drill,
-a drill to an earlier time, and drills that must fail. The chart of #905 changed afterwards, so try it once more on k3d. **Not proven:** the encryption with our key, because the object store
+[Drill record](../../specs/issue-332-k3s-operations/drill-record.md), "Restore drill": on 2026-12-23 a good drill, a drill to an earlier time and drills that must
+fail, and on 2026-12-28 this add-on beside the databases as prod has them, with three servers and three instances. **Not proven:** the encryption with our key, because the object store
 of the lab does not know it, R2 itself, a restore with real amounts of data, and the alarm.

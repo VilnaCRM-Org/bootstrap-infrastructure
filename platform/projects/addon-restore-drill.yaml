@@ -1,0 +1,39 @@
+# Project of the add-on Application `restore-drill` (docs/runbooks/postgres-restore-drill.md).
+# It writes into `databases`, because the operator looks only there. ADDON_FOREIGN_OBJECTS
+# names every object, and platform/rbac/restore-drill.yaml pins its rights and its
+# NetworkPolicies (PT015). It may write no Cluster and no Secret: the Job itself makes the
+# scratch cluster.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: addon-restore-drill
+  namespace: argocd
+spec:
+  description: Add-on restore-drill (platform/addons/restore-drill)
+  sourceRepos:
+    - https://github.com/VilnaCRM-Org/bootstrap-infrastructure.git
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: restore-drill
+    - server: https://kubernetes.default.svc
+      namespace: databases
+  namespaceResourceWhitelist:
+    - group: ''
+      kind: ConfigMap
+    - group: ''
+      kind: ServiceAccount
+    - group: batch
+      kind: CronJob
+    - group: networking.k8s.io
+      kind: NetworkPolicy
+    - group: rbac.authorization.k8s.io
+      kind: Role
+    - group: rbac.authorization.k8s.io
+      kind: RoleBinding
+  namespaceResourceBlacklist:
+    - group: argoproj.io
+      kind: AppProject
+    - group: argoproj.io
+      kind: Application
+    - group: argoproj.io
+      kind: ApplicationSet

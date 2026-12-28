@@ -1,0 +1,2 @@
+enabled: true
+restoreDrill: {drills: {latest: {schedule: "17 2 * * 0"}}}

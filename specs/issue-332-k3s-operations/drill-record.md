@@ -58,3 +58,16 @@ After these runs one rule was added to the comparison: a changed table that came
 database has no equal table. Only unit tests cover that rule.
 
 `helm unittest` covers the rendered objects, and `tests/unit/test_restore_drill.py` the script with every branch.
+
+### The add-on beside the databases of prod, 2026-12-28
+
+Three k3s servers v1.34.13 in containers, the add-on `databases` with the values of prod (three instances, two operators, two plugin pods) and
+the add-on `restore-drill`. The same differences to the real one as above, and no Pooler. The target of the prod drill was 3 minutes ago in place of 24 hours.
+
+| Drill | Result |
+| --- | --- |
+| `restore-drill-latest` with the values of test | **Passed.** Restored in 90 s, part of it the load of an image by hand. 53,000 rows in 4 tables equal to the source |
+| `restore-drill-day` with the values of prod, 100 rows written after the target time | **Passed.** Restored in 70 s, `core` with 50,000 rows and without the 100 later ones. The logs of the three instances show no connection from the drill, and no instance restarted. The scratch cluster and its volume were gone afterwards |
+| A pod with the label of the prod drill calls `pg-rw` and `pg-r` | **Refused**, as it must be |
+
+The restore step of the scratch cluster was started again twice in the second drill before it passed. The kubelet does that by itself.

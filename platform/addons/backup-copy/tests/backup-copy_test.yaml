@@ -1,13 +1,13 @@
 suite: backup copy
 templates: [templates/backup-copy.yaml]
-release: {name: databases, namespace: databases}
+release: {name: backup-copy, namespace: backup-copy}
 tests:
   - it: renders nothing with the committed values
     asserts:
       - hasDocuments: {count: 0}
   - it: needs an image with a digest
     values: [backup-copy_on.yaml]
-    set: {backupCopy.pythonImage.digest: ""}
+    set: {image.digest: ""}
     asserts:
       - failedTemplate: {errorPattern: sha256 digest}
   - it: needs the account
@@ -18,22 +18,31 @@ tests:
   - it: copies the databases twice an hour, and never the snapshots of etcd
     values: [backup-copy_on.yaml]
     asserts:
-      - hasDocuments: {count: 3}
+      - hasDocuments: {count: 4}
       - equal: {path: spec.schedule, value: "13,43 * * * *"}
-        documentIndex: 2
+        documentIndex: 3
       - contains:
           path: spec.jobTemplate.spec.template.spec.containers[0].command
           content: --bucket=backups-pg
-        documentIndex: 2
+        documentIndex: 3
       - equal: {path: spec.jobTemplate.spec.template.spec.automountServiceAccountToken, value: false}
-        documentIndex: 2
-  - it: gives the key of the databases only to their copy
+        documentIndex: 3
+  - it: deletes the old copies too
     values: [backup-copy_on.yaml]
     documentSelector: {path: metadata.name, value: copy-backups-pg}
     asserts:
       - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].command
+          content: --prune
+      - contains:
           path: spec.jobTemplate.spec.template.spec.containers[0].env
-          content: {name: BACKUP_SSE_KEY, valueFrom: {secretKeyRef: {name: backup-s3, key: sse-key}}}
+          content: {name: BACKUP_SSE_KEY, valueFrom: {secretKeyRef: {name: backup-copy, key: BACKUP_SSE_KEY}}}
+  - it: does not render without a sealed value
+    values: [backup-copy_on.yaml]
+    set:
+      backupCopy.encrypted.COPY_ACCESS_KEY_ID: ""
+    asserts:
+      - failedTemplate: {errorPattern: the sealed value COPY_ACCESS_KEY_ID is required}
   - it: carries the whole script
     values: [backup-copy_on.yaml]
     documentSelector: {path: kind, value: ConfigMap}

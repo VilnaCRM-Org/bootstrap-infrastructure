@@ -36,21 +36,21 @@ been done yet.** Times without a record are estimates.
 
 Prove that a locked copy cannot be deleted.
 
-- **Needs:** an R2 token with Object Read & Write for the bucket `backups-copy-locked` only; its key pair in `COPY_ACCESS_KEY_ID` and `COPY_SECRET_ACCESS_KEY`, and `R2_ACCOUNT_ID`
+- **Needs:** an R2 token with Object Read & Write for one locked bucket only, `backups-copy-locked` (etcd) or `backups-pg-locked` (databases); its key pair in `COPY_ACCESS_KEY_ID` and `COPY_SECRET_ACCESS_KEY`, and `R2_ACCOUNT_ID`
 - **Downtime:** none
 - **Way back:** nothing to undo: one empty object stays until its lock ends after 30 days
 - **Stop if:** the script says that the bucket has no lock, or fails with another error: then nothing is proved, and [R2 buckets](../r2-buckets.md) shows the lock
 
-1. See what it would do.
+1. See what it would do. `{bucket}` is the bucket of the backups, `backups-etcd` or `backups-pg`. The script takes its locked bucket.
 
    ```bash
-   uv run python scripts/backup_copy.py lock
+   uv run python scripts/backup_copy.py lock --bucket {bucket}
    ```
 
 2. Write one empty object, then try to overwrite and to delete it. Both must be refused, and the reason must name the lock and not a missing right of the token.
 
    ```bash
-   uv run python scripts/backup_copy.py lock --go
+   uv run python scripts/backup_copy.py lock --bucket {bucket} --go
    ```
 
 3. Revoke the token in the Cloudflare dashboard, unless the backup copy uses it.

@@ -5,6 +5,9 @@ namespaces:
     enabled: true
   argo-rollouts-user-service:
     enabled: true
+  # The add-on follows later: the controller of sealed-secrets needs the namespace first.
+  backup-copy:
+    enabled: true
   cert-manager:
     enabled: true
   cluster-view:

@@ -77,7 +77,7 @@ For an experiment the block `experiment` of the flag file has the same queries. 
 
 ## A restore drill reports
 
-With `restoreDrill.report: true` the drill of `charts/restore-drill` sends its verdict: the name of the drill, how long the
+With `restoreDrill.report: true` the add-on `restore-drill` sends its verdict: the name of the drill, how long the
 restore took, and `PASS` or `FAIL` for each database. The bridge takes only the drills in its value `drills`. How many rows a table has, and what is wrong, stays in the log of the Job.
 
 - The issue `[prod] Restore drill: latest`, with the label `restore-drill`, has the last results. A failed one adds a comment.

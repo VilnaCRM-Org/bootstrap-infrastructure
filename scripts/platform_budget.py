@@ -39,9 +39,11 @@ SYSTEM_MEMORY = {"test": 2_350_000_000, "prod": 1_034_000_000}
 # argo-rollouts-user-service, which get what the first one has.
 # In prod three brokers request 3255 with the Job
 # that copies the certificate (plan 2400), the pods of Valkey 620 (600), and the
-# databases 2181 with the sidecars, and 604 more for the copy of a restore.
+# databases 2181 with the sidecars, and 604 more for the copy of a restore. The scratch
+# cluster of restore-drill needs the same 604 for some minutes a week.
 SHARES = {
     "argocd": 450,
+    "backup-copy": 70,
     "argo-rollouts": 270,
     "argo-rollouts-crm": 270,
     "argo-rollouts-user-service": 270,
@@ -54,6 +56,7 @@ SHARES = {
     "observability": 800,
     "release-report": 55,
     "replicator": 30,
+    "restore-drill": 35,
     "sealed-secrets": 70,
     "holding-page": 70,
     "status-page": 140,

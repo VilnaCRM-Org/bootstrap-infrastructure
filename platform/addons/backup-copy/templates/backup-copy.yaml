@@ -1,6 +1,6 @@
-{{- if .Values.backupCopy.enabled }}
+{{- if .Values.enabled }}
 {{- $copy := .Values.backupCopy }}
-{{- $image := $copy.pythonImage }}
+{{- $image := .Values.image }}
 {{- if not (regexMatch "^sha256:[0-9a-f]{64}$" (toString $image.digest)) }}
 {{- fail "the backup copy needs an image with a sha256 digest" }}
 {{- end }}
@@ -47,6 +47,23 @@ spec:
             except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10]
       ports:
         - {protocol: TCP, port: 443}
+{{- if $copy.enabled }}
+---
+apiVersion: bitnami.com/v1alpha1
+kind: SealedSecret
+metadata:
+  name: backup-copy
+  labels:
+    app.kubernetes.io/name: backup-copy
+spec:
+  encryptedData:
+    {{- range $name, $value := $copy.encrypted }}
+    {{ $name }}: {{ required (printf "the sealed value %s is required (docs/backup-copy.md)" $name) $value }}
+    {{- end }}
+  template:
+    metadata:
+      name: backup-copy
+    type: Opaque
 {{- range $bucket, $entry := $copy.buckets }}
 ---
 apiVersion: batch/v1
@@ -85,16 +102,12 @@ spec:
           containers:
             - name: copy
               image: {{ required "image repository" $image.repository }}:{{ required "image tag" $image.tag }}@{{ $image.digest }}
-              command: [python3, -B, -E, -s, /app/backup_copy.py, copy, --bucket={{ $bucket }}, --go]
+              command: [python3, -B, -E, -s, /app/backup_copy.py, copy, --bucket={{ $bucket }}, --prune, --go]
               env:
                 - {name: R2_ACCOUNT_ID, value: {{ required "accountId" $copy.accountId | quote }}}
-                {{- range tuple "SOURCE_ACCESS_KEY_ID" "SOURCE_SECRET_ACCESS_KEY" "COPY_ACCESS_KEY_ID" "COPY_SECRET_ACCESS_KEY" }}
-                - name: {{ . }}
-                  valueFrom: {secretKeyRef: {name: {{ $copy.secretName }}, key: {{ . }}}}
-                {{- end }}
-                {{- with $entry.sseKey }}
-                - name: BACKUP_SSE_KEY
-                  valueFrom: {secretKeyRef: {name: {{ .name }}, key: {{ .key }}}}
+                {{- range $name, $value := $copy.encrypted }}
+                - name: {{ $name }}
+                  valueFrom: {secretKeyRef: {name: backup-copy, key: {{ $name }}}}
                 {{- end }}
               resources:
                 requests: {cpu: 50m, memory: 64Mi}
@@ -111,5 +124,6 @@ spec:
               configMap: {name: backup-copy}
             - name: scratch
               emptyDir: {sizeLimit: {{ $copy.scratch }}}
+{{- end }}
 {{- end }}
 {{- end }}

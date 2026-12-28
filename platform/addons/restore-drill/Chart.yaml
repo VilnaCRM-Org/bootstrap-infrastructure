@@ -1,0 +1,6 @@
+apiVersion: v2
+name: restore-drill
+description: Weekly restore drill of the PostgreSQL archive (issues 603 and 604, docs/runbooks/postgres-restore-drill.md). Local chart without an upstream.
+type: application
+version: 0.1.0
+appVersion: 3.14.10
