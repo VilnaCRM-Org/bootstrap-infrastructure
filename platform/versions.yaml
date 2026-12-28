@@ -173,7 +173,7 @@ addons:
       path: platform/addons/argocd
       # renovate: datasource=helm registryUrl=https://argoproj.github.io/argo-helm depName=argo-cd addon=argocd
       version: 10.20.2
-      digest: sha256:eb16bf3124d14d46d002738c4063bd4b922df458b98be20f3c873d1321843b63
+      digest: sha256:6c9c27b9f5c3e796f5dbd3ca24e18ed466cf50085b09414c33e3026b3e813a68
     released: 2026-11-30
     adopted: 2026-12-17
     images:
@@ -307,7 +307,7 @@ addons:
       path: platform/addons/databases
       # renovate: datasource=helm registryUrl=https://cloudnative-pg.github.io/charts depName=cloudnative-pg addon=databases
       version: 0.30.0
-      digest: sha256:74d52624a49a3d67342c85fc98e219f144e8100cd6de1eaa02d1da030ee475f3
+      digest: sha256:cbc315df0c0675b9a51da1226f6d3904132e3b7e450f900d3cf306a6f8d7402a
     # CloudNativePG 1.31.0, the youngest part.
     released: 2026-12-10
     adopted: 2026-12-24
@@ -469,7 +469,7 @@ addons:
       path: platform/addons/observability
       # renovate: datasource=helm registryUrl=https://victoriametrics.github.io/helm-charts depName=victoria-metrics-operator addon=observability
       version: 0.69.0
-      digest: sha256:3a813ccb73ae3db1be6108cf5813428830107f8200d2599aa9153781255a91c1
+      digest: sha256:c2ab2493e1d86c7bbeb7867d0bb1c91384967a24b6d1456a9a6671c9002c4095
     released: 2026-11-27
     adopted: 2026-12-22
     images:
@@ -545,7 +545,7 @@ addons:
       path: platform/addons/edge
       # renovate: datasource=helm registryUrl=https://traefik.github.io/charts depName=traefik addon=edge
       version: 43.3.1
-      digest: sha256:35284590c9dea8ac2e8de9df5354c3327436603eb8b37aa1aaff5d0e01255127
+      digest: sha256:d250a962ea3a30fb87da165398356761c89c65172c44fc7bf1462fe03409f581
     released: 2026-12-17
     adopted: 2026-12-22
     images:
@@ -614,7 +614,7 @@ addons:
       path: platform/addons/release-report
       upstream: false
       version: 0.1.0
-      digest: sha256:5078091b4f5c257bbc1fac478b214323bdd4b9806e52f5b0b8f3c69a12c41d4f
+      digest: sha256:7adac9986854d4e11eb0a03e66af1cdf36e71cb9d6fb6590333202fd7fe9b198
     released: 2026-11-15
     adopted: 2026-12-27
     images:
@@ -675,7 +675,7 @@ addons:
       path: platform/addons/kafka
       upstream: false
       version: 0.1.0
-      digest: sha256:ec68d0c0fd2970c21559bf1535b9cbaf8613b095025f64ad061998542cba7465
+      digest: sha256:04d58cc7789bda58ccf9084c7b6eae989410c39004c384418963fa6fb144da91
     released: 2026-10-20
     adopted: 2026-12-23
     images:
@@ -694,7 +694,7 @@ addons:
       path: platform/addons/valkey
       upstream: false
       version: 0.1.0
-      digest: sha256:a375a65c1aef6f9c3f91ce339d37d0fa6bbc513987aa08d3d85cdb2779206252
+      digest: sha256:651e39ea148c234d3ebb29f20a55e569bcf566b5a0bf727c7b487d2ca04990b9
     released: 2026-12-09
     adopted: 2026-12-23
     images:

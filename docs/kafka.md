@@ -2,7 +2,7 @@
 
 `platform/addons/kafka` is the event bus of the services (issues 330 and 317): Apache Kafka
 4.3.2 in KRaft mode as a plain StatefulSet, without an operator. It is on in
-test and off in prod; [Turn it on](#turn-it-on) has the order.
+test and prod; [Turn it on](#turn-it-on) has the order.
 
 | | Prod | Test |
 | --- | --- | --- |

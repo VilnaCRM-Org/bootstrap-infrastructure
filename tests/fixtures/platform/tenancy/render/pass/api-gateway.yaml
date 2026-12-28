@@ -542,6 +542,40 @@ objects:
     kind: ConfigMap
     metadata:
       name: kafka-ca
+      namespace: api-gateway
+    data:
+      ca.crt: |
+        -----BEGIN CERTIFICATE-----
+        MIIBezCCASCgAwIBAgIUUZ5vVc4kglxoKZ0W2qrZwTqBHLYwCgYIKoZIzj0EAwIw
+        GzEZMBcGA1UEAxMQdmlsbmFjcm0tcHJvZC1jYTAeFw0yNjEyMjcyMDQyNTNaFw0z
+        NjEyMjQyMDQyNTNaMBsxGTAXBgNVBAMTEHZpbG5hY3JtLXByb2QtY2EwWTATBgcq
+        hkjOPQIBBggqhkjOPQMBBwNCAAQyrgAHmN+rREYIC2UAgCVQDnnIjbkgtAIg+f5z
+        IkvmbXjm17UIxrHnHeYXsEgN58D4yJx4CKj8mpuqj9o0TkKEo0IwQDAOBgNVHQ8B
+        Af8EBAMCAqQwDwYDVR0TAQH/BAUwAwEB/zAdBgNVHQ4EFgQUXQ7A1aySN7ZYHAA2
+        8odjOYeuBVcwCgYIKoZIzj0EAwIDSQAwRgIhAPmXifCvEItK6YUTBrw7lp2e+dEu
+        P5xhrbt4ppWxyV5KAiEA5k2Z8nch6Ux9xi8ykVTB5pvA88LLHhRE0pa98DfCTcM=
+        -----END CERTIFICATE-----
+  - apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: valkey-ca
+      namespace: api-gateway
+    data:
+      ca.crt: |
+        -----BEGIN CERTIFICATE-----
+        MIIBezCCASCgAwIBAgIUUZ5vVc4kglxoKZ0W2qrZwTqBHLYwCgYIKoZIzj0EAwIw
+        GzEZMBcGA1UEAxMQdmlsbmFjcm0tcHJvZC1jYTAeFw0yNjEyMjcyMDQyNTNaFw0z
+        NjEyMjQyMDQyNTNaMBsxGTAXBgNVBAMTEHZpbG5hY3JtLXByb2QtY2EwWTATBgcq
+        hkjOPQIBBggqhkjOPQMBBwNCAAQyrgAHmN+rREYIC2UAgCVQDnnIjbkgtAIg+f5z
+        IkvmbXjm17UIxrHnHeYXsEgN58D4yJx4CKj8mpuqj9o0TkKEo0IwQDAOBgNVHQ8B
+        Af8EBAMCAqQwDwYDVR0TAQH/BAUwAwEB/zAdBgNVHQ4EFgQUXQ7A1aySN7ZYHAA2
+        8odjOYeuBVcwCgYIKoZIzj0EAwIDSQAwRgIhAPmXifCvEItK6YUTBrw7lp2e+dEu
+        P5xhrbt4ppWxyV5KAiEA5k2Z8nch6Ux9xi8ykVTB5pvA88LLHhRE0pa98DfCTcM=
+        -----END CERTIFICATE-----
+  - apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: kafka-ca
       namespace: api-gateway-test
     data:
       ca.crt: |

@@ -1,5 +1,4 @@
-# Off until the steps of docs/kafka.md, "Turn it on", are done.
-enabled: false
+enabled: true
 replicas: 3
 clusterId: DHyRIkc6RLKytLhW1gko7g
 # WireGuard address of each k3s server (advertise-address, pulumi/clusters/Pulumi.main.yaml).
@@ -10,4 +9,4 @@ tlsCopy:
   enabled: true
 # Named gap: the owner seals it (docs/kafka.md, "Owner steps").
 sealed:
-  admin: ""
+  admin: AgAxCIot6n1TcB2egfcvE15Ag5Lg2Uw088VcIvy3sSxa/k73av3uRa2w2PPhi7ARK8Y+uPlGNG02gzMw1Ty/CELu8N9QcWOUpaE4M1u2gXaUdbf3zAbZl5rUNjDsSOzKAbHqsDA5H34oUEbwX6oXqmrG6qShoV9QjPOYcpf1v0EGOaH+R4Tj7pIZHPREC48BcYGjHqQTCviVW3qOoyXhp8l7lqDI/1ePaEWjLIy3KE4YY2+Bq6nfjrjPTjQJcmqkK/DNVrSOcsaAWMekMftHU527TOvxC8PUgLt7vkrcYT8rXQ9QiXDMUC+NrO/QCNXsEn+0WAC4gQcORY2Am5dExZr9QB7cP8EEwgEhLBgqSrUyRaIgvuG7c42Nu41Zq1F04v+j8Be3D7jXluHAem/c/C1jAm+gtdRg8Mr2mGbpoxXqYCNovSGxKUdkI55yuWdHeOxjfIuWQsZoqTw1dCcTfZ+Lj+03YaZaVqEz8jlrjO/0cKXB+AwSNVQU5xpEShr/edfmqVsvzKk9R86MukZ5D3tPF6goabCYV0nGXG2LL5DDDq+M4vw88PNedNz0iPyycEagC4fHziEhmOezF+q1Rgcaj6P4h8wBESTkFXxTRI6qtzveZKSi1FWurY39bD55gNDk5jupY8XfsD3fVLmNJ/I8sAARIKoNo8gd/YcP636czaJ0qwq5buiKTtzgGTiXET15WoNxUdumZGYOWssjpe+QOU2Zl3ENqOIydZ2Aj0I5ihfJ8jnpL8WAFFVe9EYKSLM=
