@@ -140,7 +140,7 @@ State: **ready** = in this repository, off; **ready, off** = the same, and it ne
 | Routes in the gateway: the Job `route-register` (S7.7 of the plan) applies `deploy/routes/<service>.json` | Platform, in the library chart. The gateway admits its account with `serviceAccounts` | ready in the library chart, off ([Route registration](route-registration.md)). The client and the gateway that accepts the token are open. Until then the gateway has no route to a service. core-service only after its issues are closed |
 | Time of the arm64 build: emulated, with a limit of 60 minutes, never timed | Each service times it. Platform offers a native runner if it is too slow | open |
 | Tests against the deployed service and the status `deploy/verify` | Platform: [Test gates](test-gates.md). The service adds the caller and its suites | ready, off; not needed for the first deploy |
-| Somebody who gets the alerts. Today nobody does ([who sees an alert](observability.md#who-sees-an-alert)) | Owner | open |
+| Somebody who gets the alerts. Those of test go to Slack, for prod nobody gets them yet ([who sees an alert](observability.md#who-sees-an-alert)) | Owner | open |
 | The release check accepts the version commits of a Rust repository | Platform | ready: `Cargo.toml` and `Cargo.lock` |
 
 ### user-service
