@@ -303,10 +303,9 @@ Steps 1 and 2 stand alone. The release (step 5) waits for the open rows of the t
    status page. No pod of the gateway runs there, so none of it has an effect yet. **It restarts the monitoring and Traefik of test**, so no canary of the website, the CRM or user-service may
    run there at the merge and for 20 minutes after it. The Applications `api-gateway-test` and `api-gateway-service-test-kafka` appear
    only with the first release. Way back: `deploy.test: false` stops the updates and keeps what runs.
-   After the merge, **restart `valkey` and `valkey-history` in `valkey-test`, one after the other**: Valkey reads the new login only
-   when it starts ([Secrets](valkey.md#secrets)), and until then no pod of the gateway becomes ready. First wait until the Application
-   of Valkey is Synced and Healthy and the SealedSecret `valkey-acl` says Synced for its newest generation. Each has one pod, so
-   the services of test lose the store for a moment, and the cache starts empty.
+   Valkey does not restart: the CronJob `gateway-login` gives the running cache the new login of the gateway
+   ([how](valkey.md#the-login-of-the-gateway)). Before step 5, its newest Job in `valkey-test` must be complete and younger than the sync,
+   at most 20 minutes after the merge. Until then no pod of the gateway becomes ready.
 5. The first release.
 6. The first administrator, with the Job `iam-bootstrap`. Then the public name, after the
    [decisions](#owner-decisions) about the client address and about who may reach it.

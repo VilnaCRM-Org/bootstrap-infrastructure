@@ -43,6 +43,10 @@ exporter:
     repository: docker.io/oliver006/redis_exporter
     tag: v1.100.0
     digest: sha256:726d1dfe7f19aba7118541081a4991e367f6e6fda012756ab3cea3a3a9852ea9
+# A CronJob gives the running cache and its Sentinels the login of api-gateway-service from
+# `secrets.acl`, so a new one needs no restart (docs/valkey.md, "The login of the gateway").
+gatewayLogin:
+  enabled: false
 # What kubeseal prints for each key of `secrets.acl`: `platform` and every user of `users`.
 # It is not a secret. Empty: the add-on creates no Secret.
 sealed:
@@ -89,5 +93,8 @@ resources:
     requests: {cpu: 10m, memory: 16Mi}
     limits: {memory: 64Mi}
   exporterUser:
+    requests: {cpu: 10m, memory: 16Mi}
+    limits: {memory: 32Mi}
+  gatewayLogin:
     requests: {cpu: 10m, memory: 16Mi}
     limits: {memory: 32Mi}
