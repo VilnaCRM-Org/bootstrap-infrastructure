@@ -295,8 +295,10 @@ Steps 1 and 2 stand alone. The release (step 5) waits for the open rows of the t
 4. When all Applications are Healthy, one merge: Sealed Secrets for `api-gateway-secrets`, the [metrics](#switch-on-the-metrics) with
    `scrapePorts: [9092, 8081]`, the metrics of the log store, `syntheticLoad: {test: true, prod: false}`, `kafka: true` and `deploy.test: true` in its
    tenant. The dashboards of prod get a new file too, so the pod `perses` of prod restarts; no canary needs it. The edge gets the [host](#the-host-api) without the public name; the canary analysis needs it, because the load
-   enters there. The merge also creates the two empty namespaces of the gateway in prod, and the [status page](status-page.md)
-   lists `api-gateway-test`. **It restarts the monitoring and Traefik of test**, so no canary of the website, the CRM or user-service may
+   enters there. The merge also creates two empty namespaces in prod, `api-gateway-secrets` and `argo-rollouts-api-gateway`, and the [status page](status-page.md)
+   lists `api-gateway-test`. Tenants and projects are the same on both clusters. So prod gets the network rules of the tenant too, also the one that lets the
+   monitoring reach 8081, the two Kafka projects of the gateway, and more destinations in the projects of the monitoring, Sealed Secrets and the
+   status page. No pod of the gateway runs there, so none of it has an effect yet. **It restarts the monitoring and Traefik of test**, so no canary of the website, the CRM or user-service may
    run there at the merge and for 20 minutes after it. The Applications `api-gateway-test` and `api-gateway-service-test-kafka` appear
    only with the first release. Way back: `deploy.test: false` stops the updates and keeps what runs.
    After the merge, **restart `valkey` and `valkey-history` in `valkey-test`, one after the other**: Valkey reads the new login only
