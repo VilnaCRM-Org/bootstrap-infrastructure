@@ -51,6 +51,8 @@ LOAD = "load"
 LOAD_SERVICE = f"{TRAEFIK}-{LOAD}"
 LOAD_GATEWAY = f"{ADDON}-{LOAD}"
 LOAD_PODS = {"vilna.io/egress-synthetic-load": "true"}
+# The pod of the e2e that stands for them.
+LOAD_CLIENT = {"app": "e2e-load"}
 # The gateway believes this header (S16.5), so only the tunnel may bring it.
 ADDRESS_HEADER = "CF-Connecting-IP"
 DROP_ADDRESS = "drop-client-address"
@@ -1318,6 +1320,27 @@ def _check_header_names(session: Session, host: str) -> None:
         _note(f"header {name!r} is {'dropped' if ' 200 ' in first else 'refused'}")
 
 
+def _load_policy() -> dict[str, Any]:
+    """Let one pod beside the connector reach the entry point of the load.
+
+    In the namespace of a service only a Job with the fixed k6 script may have the label
+    of the load, and k6 is not what sends the forged headers.
+    """
+    space = {"matchLabels": {"kubernetes.io/metadata.name": CONNECTOR_NAMESPACE}}
+    source = {"namespaceSelector": space, "podSelector": {"matchLabels": LOAD_CLIENT}}
+    ports = [{"protocol": "TCP", "port": LOAD_PORT}]
+    return {
+        "apiVersion": "networking.k8s.io/v1",
+        "kind": "NetworkPolicy",
+        "metadata": {"name": "e2e-load", "namespace": ADDON},
+        "spec": {
+            "podSelector": {"matchLabels": {"app.kubernetes.io/name": TRAEFIK}},
+            "policyTypes": ["Ingress"],
+            "ingress": [{"from": [source], "ports": ports}],
+        },
+    }
+
+
 def _install_load(session: Session, host: str) -> None:
     """Turn on the host of the gateway and the load, with the values of test.
 
@@ -1346,9 +1369,9 @@ def _install_load(session: Session, host: str) -> None:
     route["metadata"]["name"] = f"{route['metadata']['name']}-{LOAD}"
     route["spec"]["parentRefs"] = [{"name": LOAD_GATEWAY, "namespace": ADDON}]
     route["spec"]["hostnames"] = [host]
-    space = route["metadata"]["namespace"]
-    _apply(session, [route, _pod(session, space, LOAD, LOAD_PODS)])
-    target = ("--namespace", space, f"pod/{LOAD}")
+    pod = _pod(session, CONNECTOR_NAMESPACE, LOAD, LOAD_CLIENT)
+    _apply(session, [route, _load_policy(), pod])
+    target = ("--namespace", CONNECTOR_NAMESPACE, f"pod/{LOAD}")
     end = session.deadline()
     session.kube.retry("wait", "--for=condition=Ready", *target, deadline=end)
 
@@ -1357,12 +1380,12 @@ def _check_load_address(session: Session, host: str) -> None:
     """A pod of the cluster cannot name a client address; the tunnel still can."""
     target = f"{LOAD_SERVICE}.{ADDON}.svc.cluster.local {LOAD_PORT}"
     script, end = _script(host, ECHO_PATH, target), session.deadline()
-    answer = _exec(session, LOAD, script, WEBSITES["test"])
+    answer = _exec(session, LOAD, script)
     while " 200 " not in answer.partition("\n")[0]:
         if session.kube.monotonic() >= end:
             raise pt.E2EError(f"no 200 for the load of {host}: {answer!r}")
         session.kube.sleep(POLL_SECONDS)
-        answer = _exec(session, LOAD, script, WEBSITES["test"])
+        answer = _exec(session, LOAD, script)
     if CLIENT_ADDRESS in answer or FORGED_ADDRESS in answer:
         raise pt.E2EError(f"the load names a client address: {answer!r}")
     _note(f"{ADDRESS_HEADER} of a pod in the cluster is dropped")
