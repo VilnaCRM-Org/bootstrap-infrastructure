@@ -77,8 +77,8 @@ securityContext:
 {{- end -}}
 {{- $migration := $v.migration -}}
 {{- if $migration.enabled -}}
-{{- if gt (len (printf "%s-migrate" $v.name)) 63 -}}
-{{- fail (printf "vilna-service: name %q is too long for the migration Job; use at most 55 characters" $v.name) -}}
+{{- if gt (len $v.name) 44 -}}
+{{- fail (printf "vilna-service: name %q is too long for the migration Job <name>-migrate-<10 characters>; use at most 44 characters" $v.name) -}}
 {{- end -}}
 {{- if and (eq $migration.phase "expand") $migration.removes -}}
 {{- fail (printf "vilna-service: migration.phase expand must not remove anything, and migration.removes names %s; remove it in a later release with the phase contract" (join ", " $migration.removes)) -}}

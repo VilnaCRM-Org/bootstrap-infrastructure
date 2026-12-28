@@ -39,6 +39,15 @@ spec:
       enableServiceLinks: false
       priorityClassName: vilna-platform
       terminationGracePeriodSeconds: 30
+      {{- if $sentinel }}
+      # Sentinel answers nothing while it looks up a name, so a lost DNS packet fails its probe.
+      # One query for a full name instead of five, and the next try after 0.5 seconds, not 2.5.
+      dnsConfig:
+        options:
+          - {name: ndots, value: "1"}
+          - {name: timeout, value: "2"}
+          - {name: attempts, value: "4"}
+      {{- end }}
       securityContext:
         runAsNonRoot: true
         runAsUser: 999
