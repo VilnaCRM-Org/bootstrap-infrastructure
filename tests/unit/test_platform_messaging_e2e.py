@@ -495,6 +495,15 @@ def test_the_drills_do_not_wait_for_a_pod_that_has_ended(
     assert made < cluster.calls.index(waits[0])
 
 
+def test_a_failed_job_of_the_exporter_user_names_the_cause(
+    cluster: Cluster, run: Any
+) -> None:
+    cluster.add(r"get job -n kafka kafka-exporter-user ", '{"status": {"failed": 1}}')
+    cluster.add(r"logs -n kafka job/kafka-exporter-user", "no broker answers")
+    with pytest.raises(pt.E2EError, match="was not made: no broker answers"):
+        me.make_exporter_user(run)
+
+
 def test_no_sealed_secret_of_prod_reaches_the_cluster(
     cluster: Cluster, run: Any
 ) -> None:

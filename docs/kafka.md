@@ -144,8 +144,8 @@ the egress class `kafka` then has the ConfigMap `kafka-ca` with the key `ca.crt`
 
 ### Renew them
 
-The brokers read `kafka-tls` and `kafka-admin` only when they start. Argo CD never deletes the SealedSecret of a
-password, also when its value is emptied by mistake.
+The brokers read `kafka-tls` and `kafka-admin` only when they start. Argo CD never deletes the SealedSecrets
+`kafka-admin` and `kafka-exporter`, also when a value is emptied by mistake.
 
 - **Certificate:** after every renewal, restart the brokers one at a time
   (`kubectl rollout restart -n kafka statefulset/kafka`, in test `-n kafka-test`). Without it they use the old
@@ -314,7 +314,7 @@ works while Kafka runs. Test first.
 2. One pull request: the output as `sealed.exporter` and `exporter.enabled: true` in the values of the environment, and the target
    of the metrics in [observability](observability.md#kafka-and-valkey) when the first topic exists.
 3. Every 10 minutes the CronJob `kafka-exporter-user` looks whether the user can log in and has its rights, and adds what is
-   missing. Its first log must end with `changes: 3`, the next one with `changes: 0`. Until then the exporter keeps restarting and
+   missing. The log of its last run must end with `changes: 0`, that of the first with `changes: 3`. Until then the exporter keeps restarting and
    the add-on is not Healthy; nothing else depends on it.
 
 **To take the access away**, for example after a leak: set `exporter.enabled: false` and wait for the sync, which removes the

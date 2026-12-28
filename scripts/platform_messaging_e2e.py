@@ -417,6 +417,19 @@ def unchanged(_declaration: dict[str, Any]) -> None:
     """Leave the declaration as it is."""
 
 
+def job_end(run: Run, job: str) -> tuple[bool, str]:
+    """Wait for the end of a Job of kafka; return whether it succeeded, with its log."""
+
+    def finished() -> bool:
+        status = run.kube.json("get", "job", "-n", KAFKA, job).get("status", {})
+        return bool(status.get("succeeded") or status.get("failed"))
+
+    wait_for(run, f"the end of {job}", finished, 300)
+    status = run.kube.json("get", "job", "-n", KAFKA, job)["status"]
+    log = run.kube.run("logs", "-n", KAFKA, f"job/{job}")
+    return bool(status.get("succeeded")), log
+
+
 def provision(
     run: Run,
     chart: Path,
@@ -431,15 +444,7 @@ def provision(
     # The same declaration gives the same name.
     run.kube.run("delete", "job", "-n", KAFKA, job, "--ignore-not-found")
     run.apply(config, item)
-
-    def finished() -> bool:
-        status = run.kube.json("get", "job", "-n", KAFKA, job).get("status", {})
-        return bool(status.get("succeeded") or status.get("failed"))
-
-    wait_for(run, f"the end of {job}", finished, 300)
-    status = run.kube.json("get", "job", "-n", KAFKA, job)["status"]
-    log = run.kube.run("logs", "-n", KAFKA, f"job/{job}")
-    return bool(status.get("succeeded")), log
+    return job_end(run, job)
 
 
 def changes(log: str) -> int:
@@ -1293,6 +1298,8 @@ def make_exporter_user(run: Run) -> None:
     run.kube.run("rollout", "status", "-n", KAFKA, BROKERS, limit)
     source = f"--from=cronjob/{EXPORTER_USER}"
     run.kube.run("create", "job", "-n", KAFKA, EXPORTER_USER, source)
+    done, log = job_end(run, EXPORTER_USER)
+    expect(done, f"the user of the exporter was not made: {log}")
 
 
 def run_drills(run: Run, only: Iterable[str] = ()) -> None:

@@ -37,8 +37,8 @@ SYSTEM_MEMORY = {"test": 2_350_000_000, "prod": 1_034_000_000}
 # Secrets (40). The plan does not know holding-page, status-page, uptime-page,
 # cluster-view, mail-test and the controllers argo-rollouts-crm and
 # argo-rollouts-user-service, which get what the first one has.
-# In prod three brokers request 3255 with the Job
-# that copies the certificate (plan 2400), the pods of Valkey 620 (600), and the
+# In prod three brokers request 3557 with the Job that copies the certificate and with
+# their metrics, which are off (plan 2400), the pods of Valkey 620 (600), and the
 # databases 2181 with the sidecars, and 604 more for the copy of a restore.
 SHARES = {
     "argocd": 450,
@@ -49,7 +49,7 @@ SHARES = {
     "cloudflared": 135,
     "databases": 2790,
     "edge": 210,
-    "kafka": 3260,
+    "kafka": 3560,
     "mail-test": 35,
     "observability": 800,
     "release-report": 55,
