@@ -92,7 +92,7 @@ Switch it on in this order:
 
    It prints 15 lines for test, and all of them belong together, because some passwords have two forms. **Never mix two runs.**
    Four go into `deploy/chart/values-test.yaml` of api-gateway-service. Eleven go into this repository: eight into
-   `api-gateway-secrets`, two into `databases` (the present value of `gateway` is replaced) and one into `valkey`, each in its
+   `api-gateway-secrets`, two into `databases` and one into `valkey` (the present values of the gateway there are replaced), each in its
    `values-test.yaml`. Merge the eleven together with the switch in test (step 4 of
    [the gateway in test](#the-gateway-in-test)): before it, Sealed Secrets may not open the eight. The same commit needs the new
    digests of these three charts in `platform/versions.yaml`:
