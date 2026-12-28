@@ -75,12 +75,12 @@ Switch it on in this order:
 
 1. One pull request makes the namespace: `api-gateway-secrets` with `enabled: true` in
    `platform/addons/namespaces/values-test.yaml`, and the Roles: `enabled: true` in
-   `platform/addons/api-gateway-secrets/values-test.yaml`. Done in test.
+   `platform/addons/api-gateway-secrets/values-test.yaml`. Done in both environments.
 2. One pull request, **after the namespace exists**, lets Sealed Secrets work there: `api-gateway-secrets` in `additionalNamespaces` of
    `platform/addons/sealed-secrets/values-test.yaml`, in `ADDON_EXTRA_NAMESPACES["sealed-secrets"]` of
    `scripts/platform_tree.py`, in the destinations of `platform/projects/addon-sealed-secrets.yaml` and in
    `platform/rbac/sealed-secrets.yaml`. Without the namespace the controller does not
-   start. A value that was sealed before is opened as soon as the controller has the rights. Done in test.
+   start. A value that was sealed before is opened as soon as the controller has the rights. Done in both environments.
 3. The owner seals each value and puts it into `secrets.<name>.encrypted` of
    `platform/addons/api-gateway-secrets/values-test.yaml`. `sealing-test.crt` is the public certificate of the controller
    ([how to get it](platform-tree.md#switch-on-order)). The command reads the value from the standard input. End with Ctrl-D
@@ -91,7 +91,7 @@ Switch it on in this order:
    ```
 
    The two passwords of the database have a [command of their own](databases.md#owner-steps), because each has two forms.
-4. In prod the same steps follow with `values-prod.yaml` and the certificate of prod.
+4. For prod the owner does step 3 with `values-prod.yaml` and the certificate of prod.
 
 ## Rights at the Kubernetes API
 
@@ -303,7 +303,7 @@ Only after the first release has worked in test. Each merge waits until every Ap
 | 1 | Nobody | The namespaces `api-gateway-secrets` and `argo-rollouts-api-gateway` came with the switch in test | Both exist in prod | |
 | 2 | Owner | The values of prod sealed with the certificate of prod | The offline checks pass | Revert |
 | 3 | Claude, owner merges | The platform parts in prod, one merge. **It restarts the monitoring and Traefik of prod**, so no canary may run there at the merge and for 20 minutes after it. PostgreSQL, Kafka and Valkey do not restart. The Pooler does, one pod after the other, so user-service may see refused connections for a few seconds ([the switch](databases.md#the-switch-in-prod)). It also creates the empty namespace `logs` | All Applications of prod are Healthy, and user-service answers | Revert, but never a namespace of `additionalNamespaces` that holds an opened value |
-| 3a | Owner, then Claude | The password of the proxy, sealed ([how](edge-and-logs.md#the-proxy-of-prod)). Then one merge: Sealed Secrets and the metrics for `logs`, and the log store with its proxy. It restarts the monitoring again | `iam-control` can read through the proxy | Switch the add-on off |
+| 3a | Owner, then Claude | The password of the proxy, sealed ([how](edge-and-logs.md#the-proxy-of-prod)). Then the [remaining steps of the log store](edge-and-logs.md#turn-on-the-log-store) for prod, each in a merge of its own. The one for the metrics restarts the monitoring again | `iam-control` can read through the proxy | Switch the add-on off |
 | 4 | Owner | Promote the release. The branch `deploy/prod` of api-gateway-service appears | `git ls-remote https://github.com/VilnaCRM-Org/api-gateway-service deploy/prod` shows one line | |
 | 5 | Claude, owner merges | `deploy.prod: true` in the tenant, alone. **Never before step 4:** without the branch the updates of every service stop, the website too ([why](platform-tenancy.md#switching-a-service-on-and-off)) | `api-gateway-prod` and `api-gateway-service-kafka` are Healthy, and the pods run the promoted digest | `deploy.prod: false` stops the updates and keeps what runs |
 | 6 | Claude, owner merges | The public host, first in test, then in prod ([the host api](#the-host-api)) | The probe from outside passes | Take away the route of the gateway: the host answers 404. The record of the host is protected, so it cannot simply leave the stack file ([the way back](cloudflare-access.md#the-host-api)) |
