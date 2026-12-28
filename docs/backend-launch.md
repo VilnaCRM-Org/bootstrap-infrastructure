@@ -38,8 +38,8 @@ them still needs and from whom, and the order in which they are switched on in t
 
 ## Decision: secrets of the gateway
 
-The gateway needs nine Secrets: eight with passwords for the database, Kafka and Valkey or the key of its access log, and one
-with the public keys of the tokens. Its namespace has a route, and Traefik v3.8.3 reads **every** Secret of a namespace with
+The gateway needs nine Secrets, and in prod a tenth with its login at the proxy of the log store. Of the nine, eight have passwords for the database, Kafka and Valkey or the key of its access log, and one
+has the public keys of the tokens. Its namespace has a route, and Traefik v3.8.3 reads **every** Secret of a namespace with
 routes. The owner accepted that only while no Secret is there ([ADR-52](edge.md#access-of-traefik)). Taking this right from
 Traefik does not work: without it, it loads no route at all.
 
@@ -303,7 +303,7 @@ Only after the first release has worked in test. Each merge waits until every Ap
 | 1 | Nobody | The namespaces `api-gateway-secrets` and `argo-rollouts-api-gateway` came with the switch in test | Both exist in prod | |
 | 2 | Owner | The values of prod sealed with the certificate of prod | The offline checks pass | Revert |
 | 3 | Claude, owner merges | The platform parts in prod, one merge. **It restarts the monitoring and Traefik of prod**, so no canary may run there at the merge and for 20 minutes after it. PostgreSQL, Kafka and Valkey do not restart. The Pooler does, one pod after the other, so user-service may see refused connections for a few seconds ([the switch](databases.md#the-switch-in-prod)). It also creates the empty namespace `logs` | All Applications of prod are Healthy, and user-service answers | Revert, but never a namespace of `additionalNamespaces` that holds an opened value |
-| 3a | Owner, then Claude | The password of the proxy, sealed ([how](edge-and-logs.md#the-proxy-of-prod)). Then the [remaining steps of the log store](edge-and-logs.md#turn-on-the-log-store) for prod, each in a merge of its own. The one for the metrics restarts the monitoring again | `iam-control` can read through the proxy | Switch the add-on off |
+| 3a | Owner, then Claude | The password of the proxy, sealed ([how](edge-and-logs.md#the-proxy-of-prod)). Then the [remaining steps of the log store](edge-and-logs.md#turn-on-the-log-store) for prod, each in a merge of its own. The one for the metrics restarts the monitoring again | `iam-control` can read through the proxy | [Remove the log store](edge-and-logs.md#remove-the-log-store) |
 | 4 | Owner | Promote the release. The branch `deploy/prod` of api-gateway-service appears | `git ls-remote https://github.com/VilnaCRM-Org/api-gateway-service deploy/prod` shows one line | |
 | 5 | Claude, owner merges | `deploy.prod: true` in the tenant, alone. **Never before step 4:** without the branch the updates of every service stop, the website too ([why](platform-tenancy.md#switching-a-service-on-and-off)) | `api-gateway-prod` and `api-gateway-service-kafka` are Healthy, and the pods run the promoted digest | `deploy.prod: false` stops the updates and keeps what runs |
 | 6 | Claude, owner merges | The public host, first in test, then in prod ([the host api](#the-host-api)) | The probe from outside passes | Take away the route of the gateway: the host answers 404. The record of the host is protected, so it cannot simply leave the stack file ([the way back](cloudflare-access.md#the-host-api)) |
