@@ -78,6 +78,22 @@ k3s v1.34.13+k3s1 writes `********` there for every secret that our bootstrap se
 snapshots. This is read from its source. On the test node the owner saw both S3 keys hidden on 2026-12-25. A member looks at every node first
 ([step 4](cloudflare-access.md#cluster-view)). A unit test fails when the k3s version or the secrets change.
 
+### Metrics in the view
+
+The charts of the view and the tools `query_prometheus` and `discover_metrics` of an agent read the metrics store of the same
+cluster. The view does not reach the store: that has no login, and on its one port anybody could also write and delete. Between them
+stands `metrics-view`, a small vmauth in the add-on `observability`. It passes on
+`/api/v1/query`, `query_range`, `series`, `labels`, `label/<name>/values`, `metadata` and `rules`, and refuses every other address.
+`make test-platform-metrics-view` proves both with the real programs, except for `rules`: that address belongs to vmalert, which
+the test does not start.
+
+- Only the pod of the view reaches the proxy, and only the proxy is new in the network of the view. A reader can make the view send a
+  GET to any Service that its network allows, so nothing else may be added there.
+- The view gets a fixed address, `10.43.0.90`, because it may not ask the DNS. A unit test compares both add-ons.
+- The labels hold names of pods, routes, databases and Applications, status codes and node names. No label holds a visitor's
+  address, a user id, a token or a raw path ([audit](../specs/prod-observability/plan.md#what-the-labels-hold)). A new metric must keep to that: every reader and every agent sees it.
+- Off again: `metrics.address: ''` in the add-on `cluster-view` and `view.enabled: false` in `observability`.
+
 **Close the view:** one switch, in one small pull request. All three files change together, or the checks of the pull request are red.
 
 | | Only the way to it (fastest cut) | The account, its rights and the tool |

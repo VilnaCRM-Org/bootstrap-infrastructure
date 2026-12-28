@@ -25,6 +25,10 @@ from typing import Any
 import platform_services as ps
 import platform_tree as pt
 
+# Services are scraped by the ServiceMonitor of their own chart, which no render here
+# shows. Only names of `docs/metrics.md` of the service may stand here.
+SERVICE_METRICS = frozenset({"user_service_rate_limit_store_failures_total"})
+
 # The monitoring itself is scraped without a keep list. Only names that its own binaries
 # export may stand here (docs/observability.md, "A new metric").
 OWN_METRICS = frozenset(
@@ -153,7 +157,7 @@ def lint(renders: Mapping[str, str]) -> list[str]:
             for name in sorted(bare_metrics(expression)):
                 problems[f"{env}: {where}: {name} needs a selector in braces"] = None
             names = metric_names(expression)
-            wanted = sorted(names - OWN_METRICS - recorded)
+            wanted = sorted(names - OWN_METRICS - SERVICE_METRICS - recorded)
             for name in itertools.filterfalse(kept.fullmatch, wanted):
                 problems[f"{env}: {where}: nothing collects {name}"] = None
     return list(problems)

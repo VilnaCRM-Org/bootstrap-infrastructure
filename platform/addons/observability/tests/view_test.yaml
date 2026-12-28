@@ -1,0 +1,86 @@
+suite: the way of the cluster view to the metrics
+release: {name: observability, namespace: observability}
+templates:
+  - templates/networkpolicy.yaml
+  - templates/nodes.yaml
+  - templates/view.yaml
+  - templates/workloads.yaml
+values: [../values.yaml, ../values-prod.yaml]
+tests:
+  - it: is off with the base values and in the local cluster
+    values: [../values-local.yaml]
+    set: {view.enabled: false}
+    asserts:
+      - {hasDocuments: {count: 0}, template: templates/view.yaml}
+      - {notMatchRegexRaw: {pattern: metrics-view}, template: templates/networkpolicy.yaml}
+  - it: admits the pod of the view alone and reaches only the DNS, the store and vmalert
+    template: templates/view.yaml
+    documentSelector: {path: kind, value: NetworkPolicy}
+    asserts:
+      - equal: {path: spec.podSelector.matchLabels, value: {app.kubernetes.io/name: metrics-view}}
+      - equal: {path: spec.policyTypes, value: [Ingress, Egress]}
+      - equal:
+          path: spec.ingress
+          value:
+            - from:
+                - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: cluster-view}}
+                  podSelector: {matchLabels: {app.kubernetes.io/name: cluster-view}}
+              ports: [{protocol: TCP, port: 8427}]
+      - lengthEqual: {path: spec.egress, count: 3}
+      - equal: {path: 'spec.egress[0].ports', value: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]}
+      - equal: {path: 'spec.egress[1].ports', value: [{protocol: TCP, port: 8428}]}
+      - equal: {path: 'spec.egress[2].ports', value: [{protocol: TCP, port: 8080}]}
+  - it: the store and vmalert admit the proxy
+    template: templates/networkpolicy.yaml
+    asserts:
+      - contains: &proxy
+          path: spec.ingress[0].from
+          content: {podSelector: {matchLabels: {app.kubernetes.io/name: metrics-view}}}
+        documentSelector: {path: metadata.name, value: metrics}
+      - contains: *proxy
+        documentSelector: {path: metadata.name, value: alert}
+  - it: the store never admits the view itself
+    template: templates/networkpolicy.yaml
+    asserts:
+      - notMatchRegexRaw: {pattern: 'name: cluster-view'}
+  - it: has a fixed address, for a view without DNS
+    template: templates/view.yaml
+    documentSelector: {path: kind, value: Service}
+    asserts:
+      - equal: {path: spec.clusterIP, value: 10.43.0.90}
+      - equal: {path: spec.ports, value: [{name: http, port: 8427, targetPort: http}]}
+  - it: refuses an address that Kubernetes may give to another Service
+    set: {view.address: 10.43.7.1}
+    template: templates/view.yaml
+    asserts:
+      - failedTemplate: {errorPattern: view.address must be a fixed Service address}
+  - it: hardens the pod, which gets no token and shows its own pages on another port
+    template: templates/view.yaml
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - equal: {path: spec.template.spec.automountServiceAccountToken, value: false}
+      - equal: {path: spec.template.spec.securityContext.runAsNonRoot, value: true}
+      - equal:
+          path: spec.template.spec.containers[0].securityContext
+          value: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+      - contains: {path: 'spec.template.spec.containers[0].args', content: -httpInternalListenAddr=:8081}
+      - exists: {path: 'spec.template.spec.containers[0].resources.limits.memory'}
+  - it: measures the flush of the disk without the right to list all pods
+    template: templates/nodes.yaml
+    asserts:
+      - contains: {path: 'spec.template.spec.containers[0].args', content: --collector.diskstats}
+        documentSelector: {path: kind, value: DaemonSet}
+      - matchRegex: {path: 'spec.endpoints[0].metricRelabelings[0].regex', pattern: node_disk_flush_requests_}
+        documentSelector: {path: kind, value: ServiceMonitor}
+  - it: only a namespace of user-service has the alert of its rate limiter
+    set: {workloads: [user-service, other]}
+    template: templates/workloads.yaml
+    asserts:
+      - lengthEqual: {path: 'spec.groups[0].rules', count: 3}
+      - equal: {path: 'spec.groups[0].rules[1].alert', value: RateLimitStoreFails}
+      - equal: {path: 'spec.groups[0].rules[2].labels.workload', value: other}
+  - it: without backend services there are no alerts for them
+    set: {workloads: []}
+    template: templates/workloads.yaml
+    asserts:
+      - hasDocuments: {count: 0}
