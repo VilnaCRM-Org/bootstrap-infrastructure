@@ -451,8 +451,8 @@ class Publisher:
         while True:
             try:
                 state = self._try_merge(repo, number, head)
-                if state == "open":
-                    self._require_current(repo, number, head)
+                if state == "open" and self._is_behind(repo, head):
+                    state = self._end_behind(repo, number)
                 failures = 0
             except HttpError as error:
                 state, failures = "open", failures + 1
@@ -492,17 +492,26 @@ class Publisher:
             raise refused
         return "open"
 
-    def _require_current(self, repo: str, number: int, head: str) -> None:
-        """Refuse a release that is behind ``main``.
+    def _is_behind(self, repo: str, head: str) -> bool:
+        """Return whether ``main`` has moved and its rulesets ask for its last commit.
 
-        The rules ask for an up-to-date branch, so waiting does not help. The run also
-        has to end soon: the plan for the next build waits for it and gets too old.
+        Then waiting does not help. The run also has to end soon: the plan for the next
+        build waits for it and gets too old.
         """
-        if not descends(self.github, repo, main_commit(self.github, repo), head):
-            raise RefusedError(
-                f"#{number} is behind main, which has moved. The next published commit"
-                " replaces it; or close it and start Release PR with `source-sha`"
-            )
+        return not descends(
+            self.github, repo, main_commit(self.github, repo), head
+        ) and requires_current(self._rules(repo, "main"))
+
+    def _end_behind(self, repo: str, number: int) -> str:
+        """Return the state of a pull request that a person has ended; else refuse."""
+        # Its own merge moves ``main`` too, so the state is read again.
+        pull = self.github.call("GET", f"repos/{repo}/pulls/{number}")
+        if pull["merged"] or pull["state"] != "open":
+            return "merged" if pull["merged"] else "closed"
+        raise RefusedError(
+            f"#{number} is behind main, which has moved. The next published commit"
+            " replaces it; or close it and start Release PR with `source-sha`"
+        )
 
     def _pulls(self, repo: str, query: str) -> list[dict[str, Any]]:
         """Return the App's own pull requests; those of anyone else do not count."""
@@ -619,6 +628,18 @@ def requires_check(rules: Sequence[Any]) -> bool:
         if item["type"] == "required_status_checks"
         for check in item["parameters"]["required_status_checks"]
     }
+
+
+def requires_current(rules: Sequence[Any]) -> bool:
+    """Return whether a merge needs a branch that holds the last commit of ``main``.
+
+    The App cannot read the classic protection, so only the rulesets count.
+    """
+    return any(
+        item["type"] == "required_status_checks"
+        and item["parameters"].get("strict_required_status_checks_policy") is True
+        for item in rules
+    )
 
 
 def requires_person(rules: Sequence[Any], flags: bool = False) -> bool:

@@ -562,6 +562,13 @@ def publish(github: FakeGitHub, plan: rp.Plan) -> str:
     return rp.Publisher(github, BOT).open(plan)  # type: ignore[arg-type]
 
 
+def strict(github: FakeGitHub, policy: bool | None) -> None:
+    """Let the ruleset of ``main`` ask for an up-to-date branch, or not."""
+    parameters = github.rules["main"][-1]["parameters"]
+    if policy is not None:
+        parameters["strict_required_status_checks_policy"] = policy
+
+
 class Waiting:
     """A publisher whose time passes only in its pauses."""
 
@@ -793,11 +800,46 @@ def test_a_branch_behind_main_does_not_hold_up_the_next_release() -> None:
     github = released()
     github.refusal = 405
     waiting = Waiting(github)
+    strict(github, True)
     waiting.during = lambda pause: setattr(github, "behind", pause == 2)
     with pytest.raises(rp.RefusedError, match="#1 is behind main"):
         waiting.open()
     assert waiting.pauses == 2
     assert github.pulls[0]["state"] == "open"
+
+
+@pytest.mark.parametrize("policy", [None, False])
+def test_a_branch_behind_main_is_merged_where_no_rule_forbids_it(
+    policy: bool | None,
+) -> None:
+    github = released()
+    github.refusal, github.behind = 405, True
+    strict(github, policy)
+    waiting = Waiting(github)
+    waiting.during = lambda pause: setattr(github, "refusal", 405 * (pause < 3))
+    assert waiting.open() == "release pull request #1 is merged"
+    assert waiting.pauses == 3
+
+
+@pytest.mark.parametrize(
+    ("change", "state"),
+    [({"merged": True, "state": "closed"}, "merged"), ({"state": "closed"}, "closed")],
+)
+def test_a_person_who_ends_it_between_two_reads_is_no_failure(
+    monkeypatch: pytest.MonkeyPatch, change: dict[str, Any], state: str
+) -> None:
+    github = released()
+    github.refusal, github.behind = 405, True
+    strict(github, True)
+    read = rp.main_commit
+
+    def merged_meanwhile(client: Any, repo: str) -> str:
+        if github.writes and github.writes[-1].endswith("/merge"):
+            github.pulls[0].update(change)
+        return read(client, repo)
+
+    monkeypatch.setattr(rp, "main_commit", merged_meanwhile)
+    assert Waiting(github).open() == f"release pull request #1 is {state}"
 
 
 def test_a_short_outage_does_not_end_the_wait() -> None:

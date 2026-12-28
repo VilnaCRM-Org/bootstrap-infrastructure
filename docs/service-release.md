@@ -181,6 +181,12 @@ input, variable or label changes the time. A read that fails is no answer: the l
 row fails the run. Right before the write the job `promote` asks again and refuses when the branch exists. From then on
 every promotion needs the 2 hours.
 
+**A version that somebody put on `deploy/prod` by hand is the first deployment.** The next promotion then needs the 2 hours.
+While that version has no verdict, a run for a newer release does not wait: it ends with "nothing to promote" and "has no
+verdict". The job `watch` finds the verdict once `deploy.prod` is `true`, and the promotion needs another run after that: the
+next scheduled one, the end of a `Release PR` run, or a start by hand.
+The time counts only while runs look at test, with at most 60 minutes between two looks.
+
 ### A service without a public page
 
 user-service has no public page of its own. Everything on this page is the same for it, except:

@@ -85,8 +85,9 @@ that brings a workflow with the same name starts nothing.
   one is in prod.
 - **One run of `promote.yml` looks for 3 hours and 30 minutes.** A release that comes late in the soak needs the next run.
   That run starts the 2 hours again when more than 60 minutes lie between the two.
-- **A release pull request can stay behind `main`.** The classic protection asks for an up-to-date branch. So when `main`
-  has moved meanwhile and GitHub refuses the merge, the run fails at once and does not hold up the next one. The next
+- **A release pull request can stay behind `main`.** Where a ruleset of `main` asks for an up-to-date branch, as in
+  `user-service`, a refused merge after a push to `main` ends the run at once, so it does not hold up the next one. Elsewhere
+  the run goes on trying for its 30 minutes, because the App cannot read the classic protection. The next
   published commit replaces the pull request; or close it and start **Release PR** with `service` and `source-sha`.
 - **A build that started before the last release was merged is not released** ([why](service-release.md#an-image-keeps-the-files-of-the-last-release)).
   With automatic merges this is more frequent. The change waits for the next push to `main`.
@@ -197,8 +198,8 @@ release ([image-signatures.md](image-signatures.md)).
 gh variable set RELEASE_AUTO_MERGE --body true -R VilnaCRM-Org/bootstrap-infrastructure
 ```
 
-The next release proves it: `vilna-release` has merged it, and the run of `release-pr.yml` is green. That GitHub lets the
-App merge without an approval is not tried yet. If it refuses, the run fails after 30 minutes, and a person merges. A
+The next release proves it: `vilna-release` has merged it, and the run of `release-pr.yml` is green. GitHub lets the
+App merge without an approval: it did for `website`, and on 2026-12-28 for `user-service` (pull request 648). If it refuses, the run fails after 30 minutes, and a person merges. A
 service without steps 1 and 2 makes its own runs red, and a person merges there.
 
 Way back, and the first thing to do when something is wrong:
