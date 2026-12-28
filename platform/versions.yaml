@@ -173,7 +173,7 @@ addons:
       path: platform/addons/argocd
       # renovate: datasource=helm registryUrl=https://argoproj.github.io/argo-helm depName=argo-cd addon=argocd
       version: 10.20.2
-      digest: sha256:c650e8509a4e7aaac427305da2bbc7b10a0ede58aced565b4a1998486f2aed4c
+      digest: sha256:c67cb36976bdd55a49f716daefc2899a9136b9bb2a0bcbfbd5444203edf61177
     released: 2026-11-30
     adopted: 2026-12-17
     images:
@@ -218,7 +218,7 @@ addons:
       path: platform/addons/cluster-view
       upstream: false
       version: 0.1.0
-      digest: sha256:69b2ca33765eab4df8cead54e0be0f4341219cafb58990f21c372fafd2c4b094
+      digest: sha256:4c0fe0b207f12a9d623686c268b1d3bb5c8c769429d4f2740ddc1703a4539712
     # Released is the date of the image. Never below 1.21.5: GHSA-h4q4-5hfg-qpqc and
     # GHSA-w7q8-74xp-j784 are critical.
     released: 2026-12-04
@@ -262,7 +262,7 @@ addons:
       path: platform/addons/sealed-secrets
       # renovate: datasource=helm registryUrl=https://bitnami.github.io/sealed-secrets depName=sealed-secrets addon=sealed-secrets
       version: 2.22.0
-      digest: sha256:bd929f81ad1c5f3e2d2e374bc1bfc79195d65da4ba6c9fa54b6f8aac265643d4
+      digest: sha256:b90ba342804ed782a5a20980d1068c9b6f7809db7a194e5542b186bd31144b1e
     released: 2026-10-26
     adopted: 2026-12-23
     images:
@@ -474,7 +474,7 @@ addons:
       path: platform/addons/observability
       # renovate: datasource=helm registryUrl=https://victoriametrics.github.io/helm-charts depName=victoria-metrics-operator addon=observability
       version: 0.69.0
-      digest: sha256:42ca67adb86c22a0b505e73f0729f3e8083c09cafbbcd07fdeba81d15b558116
+      digest: sha256:194b91445b26205a8c1b5b40d7b3b482f31abf9aa843e257d7f9d49dfe0ece6e
     released: 2026-11-27
     adopted: 2026-12-22
     images:
@@ -535,7 +535,7 @@ addons:
       path: platform/addons/logs
       upstream: false
       version: 0.1.0
-      digest: sha256:db611d744b05a6a494e261cf7f8ef4a11b1295da4c8665052064c3d05d29e9b6
+      digest: sha256:dd55e2d5084c1017e0a6e67b82e1c80a3a0730bddbcf5ff53e1f5bcdf02025df
     released: 2026-11-30
     adopted: 2026-12-27
     images:
@@ -642,7 +642,7 @@ addons:
       path: platform/addons/release-report
       upstream: false
       version: 0.1.0
-      digest: sha256:22afbcce5f9971ecc42120636704718ff6499762b23ad0f73250265deb8e4976
+      digest: sha256:070dae5e7286dd418007b4551a7ac006aed23965c1abc5cad29a20b21790921a
     released: 2026-11-15
     adopted: 2026-12-27
     images:

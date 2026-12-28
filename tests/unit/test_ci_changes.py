@@ -166,6 +166,8 @@ def test_platform_change_also_runs_python_contract_tests():
     assert _only(groups, "platform", "cluster", "python")
     groups = ci_changes.classify(["scripts/platform_tree.py"])
     assert groups["platform"] and groups["python"] and groups["bats"]
+    # platform_workloads.py reads its selectors with it.
+    assert ci_changes.classify(["scripts/service_render_rules.py"])["platform"]
 
 
 def test_python_sources_enable_python_only():

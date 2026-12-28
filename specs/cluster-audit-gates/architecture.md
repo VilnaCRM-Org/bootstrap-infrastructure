@@ -8,8 +8,16 @@ lacks. `scripts/platform_guardrails.py` compares that with `workloads` in
 
 - **A custom resource counts as its pods**, because the operator makes them later: `Cluster`,
   `Pooler`, `ObjectStore`, and the four kinds of VictoriaMetrics. What the operator always sets is
-  not asked for. This list is knowledge about a version, so an update of an operator must look at it.
-- **An unknown kind with a pod template is judged like a Deployment**, so a new kind cannot slip through.
+  not asked for, but only for its own containers: one that the manifest adds is judged in full.
+  This list is knowledge about a version, so an update of an operator must look at it.
+- **An unknown kind is not passed in silence.** With a pod template it is judged like a Deployment. Without
+  one it is a finding (`unknown-kind`) when it belongs to the API group of one of these three operators. A kind of
+  **another** group without a pod template is taken for one without pods, so a new operator needs its group here.
+- **An empty render is a finding.** Each add-on must render a workload in test and in prod, or be in
+  `NO_WORKLOADS`. Else a condition that hides all pods would pass every rule. One workload less is seen in the
+  rendered diff of the pull request, not by this rule.
+- **`env: test` limits a reason to one environment.** A reason that only test needs must say so, or it would
+  hide the same gap in prod.
 - **A token is judged as Kubernetes does it:** the pod, then the account, then yes. A mount by hand at
   the same path in every container counts as no automatic mount.
 
@@ -42,15 +50,29 @@ for a day. Way back for one container: raise or remove its limit and write the r
 | Argo CD ApplicationSet controller | Leader election, which the chart turns on with the second pod |
 | cert-manager cainjector, VictoriaMetrics operator | Leader election |
 | vmalert | Both run each rule; Alertmanager and the store drop the copy |
-| Proxy of the log store, flags (both still off) | No state |
+| vmagent | Both read each target, and the store keeps one sample for each 30 seconds (`dedup.minScrapeInterval`), so nothing is stored twice. The cost is 113 MB and 43m CPU more, and each target is asked twice |
+| Release report | Each pod writes its own report. For up to 30 seconds after a change the two can differ ([why that is safe](../../docs/release-report.md#two-pods-in-prod)) |
+| Proxy of the log store, flags (flags are still off) | No state |
 
-Why the others stay at one is in `platform/guardrails/reasons.yaml`. Three of them are a matter of memory:
+Why the others stay at one is in `platform/guardrails/reasons.yaml`, and [exceptions.md](exceptions.md) names each.
 
-| Add-on | Two pods request | Share | |
-| --- | --- | --- | --- |
-| Cluster view | 201 MB | 105 MB | Each pod also has its own history and sessions |
-| Release report | 101 MB | 55 MB | |
-| Argo CD, with requests that equal its use | about 960 MB | 450 MB | Two pods run now, but they request less than they use |
+## Memory
+
+The first version left the shares as they were and gave them as a reason. That is no reason, so three shares grew:
+
+| Add-on | Share before | Share now | Requests in prod | Requests in test |
+| --- | --- | --- | --- | --- |
+| Argo CD, with requests that equal its use | 450 MB | 950 MB | 940 MB | 688 MB |
+| Observability, two vmagents and two vmalerts | 800 MB | 950 MB | 923 MB (940 on three nodes) | 604 MB |
+| Release report, two pods | 55 MB | 105 MB | 101 MB | 50 MB |
+
+| | Requests | Of the nodes | The limit of 60 percent | Left |
+| --- | --- | --- | --- | --- |
+| Test, one node | 9,375 MB | 39 percent | 14,400 MB | 5,025 MB |
+| Prod, two of three nodes | 16,555 MB | 34 percent | 28,800 MB | 12,245 MB |
+
+Before this change `main` had 9,188 MB in test and 15,780 MB in prod. The [plan of the backend](../../docs/backend-launch.md)
+adds about 0.8 GB in test for services that do not run yet, so about 4.2 GB stay free there.
 
 ## The second part: the stores
 

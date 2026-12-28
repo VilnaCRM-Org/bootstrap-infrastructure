@@ -1,9 +1,9 @@
 # Argo CD in core mode (strategy 3.3): no API server, no UI, no Dex.
 # ApplicationSet and Notifications controllers on. Prod runs two of what can run twice.
 #
-# Resources: measured on 2026-12-28 in test and prod, at rest: controller 302 MiB,
-# repo-server 181, ApplicationSet 44, notifications 31, Redis 20. The requests are lower,
-# because their sum must stay below the share of the memory plan (scripts/platform_budget.py).
+# Resources: measured on 2026-12-29 in test and prod, at rest: controller 306 MiB,
+# repo-server 179, ApplicationSet 44, notifications 31, Redis 20. The requests are a little
+# more, and scripts/platform_budget.py counts them.
 # Image tags carry the digests pinned in platform/versions.yaml.
 argo-cd:
   # Read by extraObjects below. PT017 refuses it in prod.
@@ -147,7 +147,7 @@ argo-cd:
     resources:
       requests:
         cpu: 10m
-        memory: 16Mi
+        memory: 24Mi
       limits:
         cpu: "1"
         memory: 256Mi
@@ -178,7 +178,7 @@ argo-cd:
     resources:
       requests:
         cpu: 100m
-        memory: 160Mi
+        memory: 352Mi
       limits:
         cpu: "4"
         memory: 1Gi
@@ -225,10 +225,19 @@ argo-cd:
     resources:
       requests:
         cpu: 50m
-        memory: 72Mi
+        memory: 192Mi
       limits:
         cpu: "2"
         memory: 1Gi
+    # The liveness address asks for a whole gRPC answer. With a cold cache and the CPU limit
+    # that takes longer than the second of the chart, and three of them killed a healthy
+    # pod. Now only a process that has not answered for five minutes is started again.
+    livenessProbe:
+      periodSeconds: 30
+      timeoutSeconds: 10
+      failureThreshold: 10
+    readinessProbe:
+      timeoutSeconds: 5
     env:
       - name: GOMEMLIMIT
         # Helm and Git run beside it and need the rest.
@@ -238,7 +247,7 @@ argo-cd:
     resources:
       requests:
         cpu: 20m
-        memory: 32Mi
+        memory: 48Mi
       limits:
         cpu: "1"
         memory: 256Mi
@@ -260,7 +269,7 @@ argo-cd:
     resources:
       requests:
         cpu: 10m
-        memory: 24Mi
+        memory: 40Mi
       limits:
         cpu: 500m
         memory: 256Mi

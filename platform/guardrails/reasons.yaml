@@ -1,7 +1,10 @@
-# The reviewed reasons of the guardrail gates GR001, GR002 and GR004
+# The reviewed reasons of the guardrail gates GR001, GR002, GR004, GR006 and GR007
 # (docs/platform-guardrails.md, scripts/platform_guardrails.py). An add-on object that
 # needs an entry fails CI without one, and an entry that nothing needs fails it too
 # (GR005). A change here is a security decision: a maintainer reviews it.
+#
+# `env: test` or `env: prod` limits an entry to one environment. What only test needs must
+# say so, or it would hide the same gap in prod.
 #
 # platform/rbac/ pins the exact rules of most add-ons (PT015). This file says why.
 
@@ -97,6 +100,7 @@ rbac:
       (docs/release-report.md). It reads no Secret and writes nothing.
   - addon: argocd
     object: RoleBinding/status-page-reader
+    env: test
     allow:
       - binds:Role/status-page-reader:ServiceAccount/status-page/status-page
     reason: The status page reads the state of the Applications (docs/status-page.md).
@@ -180,6 +184,7 @@ rbac:
       Secret.
   - addon: edge
     object: ClusterRole/edge-traefik-test
+    env: test
     allow: [cluster-wide, secret-read]
     reason: &traefik >-
       Applies only in a namespace whose owner binds it (docs/edge.md). Traefik loads no
@@ -252,6 +257,7 @@ rbac:
     reason: *unseal
   - addon: sealed-secrets
     object: Role/core-service-test/sealed-secrets-unseal
+    env: test
     allow: [secret-read]
     reason: *unseal
   - addon: sealed-secrets
@@ -260,6 +266,7 @@ rbac:
     reason: *unseal
   - addon: sealed-secrets
     object: Role/notification-service-test/sealed-secrets-unseal
+    env: test
     allow: [secret-read]
     reason: *unseal
   - addon: sealed-secrets
@@ -268,14 +275,21 @@ rbac:
     reason: *unseal
   - addon: sealed-secrets
     object: Role/user-service-test/sealed-secrets-unseal
+    env: test
     allow: [secret-read]
     reason: *unseal
   - addon: sealed-secrets
     object: Role/kafka-test/sealed-secrets-unseal
+    env: test
+    allow: [secret-read]
+    reason: *unseal
+  - addon: sealed-secrets
+    object: Role/logs/sealed-secrets-unseal
     allow: [secret-read]
     reason: *unseal
   - addon: sealed-secrets
     object: Role/valkey-test/sealed-secrets-unseal
+    env: test
     allow: [secret-read]
     reason: *unseal
   - addon: sealed-secrets
@@ -342,6 +356,9 @@ scan:
 
 # What a workload lacks (GR006, GR007), by object. A name may end in `*`. Read "Workloads"
 # in docs/platform-guardrails.md first: a fix comes before a reason.
+# allow, GR006: <what>:<container> with cpu-request, cpu-limit, memory-request, memory-limit,
+# liveness, readiness or root; token, host-path:<path>, no-containers, unknown-kind.
+# GR007: single-replica, no-budget, no-spread, bad-budget.
 workloads:
   # Probes
   - addon:
@@ -421,14 +438,8 @@ workloads:
     object: Deployment/cluster-view
     allow: [single-replica]
     reason: >-
-      A second pod needs 201 MB and the memory plan has 105. Each pod also keeps its own
-      history in memory, so the answers would change from one request to the next.
-  - addon: release-report
-    object: Deployment/release-report
-    allow: [single-replica]
-    reason: >-
-      A second pod needs 101 MB and the memory plan has 55. Without the page a release waits
-      and is not wrong; an owner decision.
+      Each pod keeps its own history and sessions in memory, so with two the answers would
+      change from one request to the next. Only the owner and the agents read it.
   - addon: sealed-secrets
     object: Deployment/sealed-secrets-controller
     allow: [single-replica]
@@ -448,12 +459,6 @@ workloads:
       The store of one node keeps its data on one local volume. Two copies need VMCluster, or
       a second store with twice the 268 MB and the 10 GB, and an agent that writes to both.
   - addon: observability
-    object: VMAgent/metrics
-    allow: [single-replica]
-    reason: >-
-      A second agent reads every target again, and it needs 101 MB that the memory plan does
-      not have. While it is away, samples are missing and MetricsSourceMissing fires.
-  - addon: observability
     object: VMAlertmanager/metrics
     allow: [single-replica]
     reason: >-
@@ -470,7 +475,7 @@ workloads:
     allow: [single-replica]
     reason: >-
       Nobody reaches the dashboards but a person with a port-forward, which goes to one pod.
-      A second one would only wait and take 84 MB.
+      A second one would only wait and take 67 MB.
   - addon: [mail-test, status-page, uptime-page]
     object: Deployment/*
     allow: [single-replica]

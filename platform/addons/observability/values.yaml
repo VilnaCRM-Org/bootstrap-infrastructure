@@ -48,6 +48,9 @@ metrics:
       memory: 384Mi
 
 agent:
+  # Two in prod, so that the loss of a node leaves no gap in the measurements.
+  replicas: 1
+  # With two pods the same as alert.evaluationInterval; the render fails otherwise.
   scrapeInterval: 30s
   image:
     repository: docker.io/victoriametrics/vmagent
@@ -55,7 +58,8 @@ agent:
   resources:
     requests:
       cpu: 20m
-      memory: 64Mi
+      # Used in prod on 2026-12-29 with the sidecar: 98 MiB.
+      memory: 96Mi
     limits:
       cpu: "1"
       memory: 192Mi

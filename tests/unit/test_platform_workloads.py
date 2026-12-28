@@ -17,8 +17,15 @@ import platform_workloads as pw  # noqa: E402
 LABELS = {"app": "demo"}
 PROBE = {"httpGet": {"path": "/health", "port": 8080}}
 FULL = {"cpu": "1", "memory": "64Mi"}
-SPREAD = [{"topologyKey": pw.HOSTNAME, "maxSkew": 1}]
+CNPG = "postgresql.cnpg.io/v1"
 VM = "operator.victoriametrics.com/v1beta1"
+
+
+def spread(labels: dict[str, str], key: str = pw.HOSTNAME) -> list[dict[str, Any]]:
+    return [{"topologyKey": key, "labelSelector": {"matchLabels": labels}}]
+
+
+SPREAD = spread(LABELS)
 
 
 def container(name: str = "app", **more: Any) -> dict[str, Any]:
@@ -84,6 +91,16 @@ def test_a_complete_workload_has_no_finding() -> None:
         ({"resources": {"requests": FULL}}, {"cpu-limit", "memory-limit"}),
         # Kubernetes takes the limit for the request.
         ({"resources": {"limits": FULL}}, set()),
+        # Zero is no limit and no request.
+        (
+            {"resources": {"requests": FULL, "limits": {"cpu": "0", "memory": 0}}},
+            {"cpu-limit", "memory-limit"},
+        ),
+        (
+            {"resources": {"requests": {"cpu": "0m", "memory": "0.0Gi"}}},
+            {"cpu-request", "cpu-limit", "memory-request", "memory-limit"},
+        ),
+        ({"resources": {"limits": {"cpu": "0.5", "memory": "100Mi"}}}, set()),
         ({"livenessProbe": None}, {"liveness"}),
         ({"readinessProbe": {}}, {"readiness"}),
         ({"securityContext": None}, {"root"}),
@@ -200,9 +217,19 @@ def test_a_budget_of_another_namespace_does_not_count() -> None:
     assert risks(deployment(pod()), far) == set()
 
 
-def test_a_spread_over_zones_is_no_spread_over_nodes() -> None:
-    zones = [{"topologyKey": "topology.kubernetes.io/zone"}]
-    spec = pod(topologySpreadConstraints=zones)
+@pytest.mark.parametrize(
+    "constraints",
+    [
+        spread(LABELS, "topology.kubernetes.io/zone"),
+        spread({"app": "other"}),
+        # Without a selector Kubernetes counts no pod at all.
+        [{"topologyKey": pw.HOSTNAME}],
+    ],
+)
+def test_a_spread_counts_only_over_nodes_and_for_its_own_pods(
+    constraints: list[dict[str, Any]],
+) -> None:
+    spec = pod(topologySpreadConstraints=constraints)
     assert risks(deployment(spec), budget()) == {"no-spread"}
 
 
@@ -244,10 +271,14 @@ def test_each_kind_is_judged_by_what_it_can_have(doc: Any, found: set[str]) -> N
 
 
 def test_the_pods_of_a_postgres_cluster() -> None:
-    api = "postgresql.cnpg.io/v1"
+    api = CNPG
     spec = {"instances": 3, "resources": {"limits": FULL}}
-    spec["topologySpreadConstraints"] = SPREAD
+    labels = {"cnpg.io/cluster": "demo", "cnpg.io/podRole": "instance"}
+    spec["topologySpreadConstraints"] = spread(labels)
     assert risks(obj("Cluster", spec, api)) == set()
+    # The operator makes a budget, and with a second one no pod can be evicted.
+    second = budget(selector={"matchLabels": labels})
+    assert risks(obj("Cluster", spec, api), second) == {"bad-budget"}
     assert risks(obj("Cluster", {**spec, "enablePDB": False}, api)) == {"no-budget"}
     del spec["resources"]
     assert "cpu-limit:postgres" in risks(obj("Cluster", spec, api))
@@ -256,14 +287,24 @@ def test_the_pods_of_a_postgres_cluster() -> None:
 
 
 def test_the_pods_of_a_pooler() -> None:
-    api = "postgresql.cnpg.io/v1"
-    pods = pod(containers=[container("pgbouncer", readinessProbe=None)])
+    api = CNPG
+    pods = pod(
+        containers=[container("pgbouncer", readinessProbe=None)],
+        topologySpreadConstraints=spread({"cnpg.io/poolerName": "demo"}),
+    )
     spec = {"instances": 2, "template": {"spec": pods}}
     chosen = {"matchLabels": {"cnpg.io/poolerName": "demo"}}
     good = budget(selector=chosen)
     assert risks(obj("Pooler", spec, api), good) == set()
-    # Without a template the operator writes its own container.
-    assert "cpu-limit:pgbouncer" in risks(obj("Pooler", {"instances": 2}, api), good)
+    # Without the container in the template the operator writes its own.
+    for template in (None, {}, {"spec": {}}, {"spec": {"containers": []}}):
+        bare = {"instances": 2, "template": template}
+        found = risks(obj("Pooler", bare, api), good)
+        assert {"cpu-limit:pgbouncer", "liveness:pgbouncer"} <= found
+        assert "readiness:pgbouncer" not in found
+    # What the operator sets, it sets for its own container only.
+    pods["containers"].append(container("extra", readinessProbe=None))
+    assert risks(obj("Pooler", spec, api), good) == {"readiness:extra"}
 
 
 def test_the_sidecar_of_the_backup_needs_resources() -> None:
@@ -278,17 +319,17 @@ def test_the_sidecar_of_the_backup_needs_resources() -> None:
 
 def test_the_pods_of_the_victoriametrics_operator() -> None:
     resources = {"limits": FULL}
-    spec = {
-        "replicaCount": 2,
-        "disableAutomountServiceAccountToken": True,
-        "topologySpreadConstraints": SPREAD,
-        "resources": resources,
-        "configReloaderResources": resources,
-    }
     labels = {
         "app.kubernetes.io/name": "vmalert",
         "app.kubernetes.io/instance": "demo",
         "managed-by": "vm-operator",
+    }
+    spec = {
+        "replicaCount": 2,
+        "disableAutomountServiceAccountToken": True,
+        "topologySpreadConstraints": spread(labels),
+        "resources": resources,
+        "configReloaderResources": resources,
     }
     good = budget(selector={"matchLabels": labels})
     assert risks(obj("VMAlert", spec, VM), good) == set()
@@ -302,3 +343,49 @@ def test_the_pods_of_the_victoriametrics_operator() -> None:
     del store["configReloaderResources"]
     assert risks(obj("VMSingle", store, VM)) == {"liveness:vmsingle", "single-replica"}
     assert risks(obj("VMRule", {"groups": []}, VM)) == set()
+
+
+def test_a_container_that_is_added_to_the_pods_of_an_operator() -> None:
+    resources = {"limits": FULL}
+    spec = {
+        "replicaCount": 1,
+        "disableAutomountServiceAccountToken": True,
+        "resources": resources,
+        "configReloaderResources": resources,
+    }
+    extra = {"name": "extra", "securityContext": {"runAsNonRoot": True}}
+    patch = {"name": "vmagent", "resources": {"requests": FULL}}
+    doc = obj("VMAgent", spec | {"containers": [extra]}, VM)
+    bare = {"cpu-request", "cpu-limit", "memory-request", "memory-limit"}
+    bare |= {"liveness", "readiness"}
+    assert risks(doc, many=False) == {f"{name}:extra" for name in bare}
+    # The same name changes the container of the operator.
+    doc = obj("VMAgent", spec | {"containers": [patch]}, VM)
+    assert risks(doc, many=False) == {"cpu-limit:vmagent", "memory-limit:vmagent"}
+
+
+@pytest.mark.parametrize(
+    ("api", "kind"),
+    [
+        (VM, "VMAuth"),
+        (VM, "VLSingle"),
+        (CNPG, "Unheard"),
+        ("barmancloud.cnpg.io/v1", "Unheard"),
+    ],
+)
+def test_an_unknown_kind_of_an_operator_is_a_finding(api: str, kind: str) -> None:
+    assert risks(obj(kind, {"replicaCount": 2}, api)) == {"unknown-kind"}
+    # Of another group it is only a kind without pods.
+    assert risks(obj(kind, {"replicaCount": 2}, "example.com/v1")) == set()
+
+
+@pytest.mark.parametrize("pods", [{"containers": []}, {"containers": None}, {}, None])
+def test_a_workload_without_a_container_is_a_finding(pods: Any) -> None:
+    doc = obj("Deployment", {"replicas": 1, "template": {"spec": pods}})
+    assert "no-containers" in risks(doc, many=False)
+    assert "no-containers" in risks(obj("Pod", pods, "v1"), many=False)
+
+
+def test_an_empty_list_of_containers_is_a_finding_for_any_kind() -> None:
+    spec = {"template": {"spec": {"containers": []}}}
+    assert "no-containers" in risks(obj("Unheard", spec, "example.com/v1"))

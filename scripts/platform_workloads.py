@@ -7,6 +7,7 @@ creates the pods is read as such a pod; what the operator always sets is not ask
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from math import ceil
@@ -19,6 +20,8 @@ TOKEN_PATH = "/var/run/secrets/kubernetes.io/serviceaccount"  # nosec B105
 HOSTNAME = "kubernetes.io/hostname"
 PROBES = frozenset({"liveness", "readiness"})
 ALL = PROBES | {"root", "token"}
+# A quantity such as `0`, `0m` or `0.0Gi`: for Kubernetes the same as none.
+NOTHING = re.compile(r"0+(\.0*)?[A-Za-z]*")
 # Pods that end by themselves: no probes and no second copy.
 ONE_OFF = frozenset({"Job", "CronJob", "Pod"})
 # What GR007 asks for; every other risk is one of GR006.
@@ -31,6 +34,48 @@ VICTORIA = {
     "VMAlertmanager": PROBES | {"root"},
     "VMSingle": frozenset({"readiness", "root"}),
 }
+# The other kinds of these operators that make no pod. A kind in neither list is a
+# finding until somebody has looked at what its operator makes of it.
+NO_PODS = {
+    "operator.victoriametrics.com": frozenset(
+        {
+            "VMAlertmanagerConfig",
+            "VMNodeScrape",
+            "VMPodScrape",
+            "VMProbe",
+            "VMRule",
+            "VMScrapeConfig",
+            "VMServiceScrape",
+            "VMStaticScrape",
+            "VMUser",
+        }
+    ),
+    "postgresql.cnpg.io": frozenset(
+        {
+            "ClusterImageCatalog",
+            "Database",
+            "DatabaseRole",
+            "ImageCatalog",
+            "Publication",
+            "ScheduledBackup",
+            "Subscription",
+        }
+    ),
+    "barmancloud.cnpg.io": frozenset(),
+}
+# A pod of these always exists, also when the manifest names no container.
+BUILT_IN = frozenset(
+    {
+        ("apps/v1", "DaemonSet"),
+        ("apps/v1", "Deployment"),
+        ("apps/v1", "ReplicaSet"),
+        ("apps/v1", "StatefulSet"),
+        ("batch/v1", "CronJob"),
+        ("batch/v1", "Job"),
+        ("v1", "Pod"),
+        ("v1", "ReplicationController"),
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -45,6 +90,8 @@ class Workload:
     settled: frozenset[str] = frozenset()
     # The operator makes the PodDisruptionBudget.
     own_budget: bool = False
+    # The containers that `settled` is about. None: all of them.
+    made: frozenset[str] | None = None
 
 
 def _dig(item: Any, *keys: str) -> Any:
@@ -61,13 +108,24 @@ def _count(value: Any) -> int:
     return 1 if value is None else int(value)
 
 
+def _with_own(made: Sequence[Object], own: Any) -> list[Object]:
+    """Add the containers of the manifest to those that the operator makes.
+
+    One with the name of a made container changes that one, as the operators do it.
+    """
+    patches = {item.get("name"): item for item in _list(own)}
+    names = {item["name"] for item in made}
+    changed = [{**item, **patches.get(item["name"], {})} for item in made]
+    return changed + [item for name, item in patches.items() if name not in names]
+
+
 def _victoria(doc: Object) -> Workload:
-    kind, spec = str(doc["kind"]), doc["spec"]
-    main = {"name": kind.lower(), **spec}
-    containers = [main]
+    kind, spec = str(doc["kind"]), doc.get("spec") or {}
+    made: list[Object] = [{**spec, "name": kind.lower()}]
     if kind != "VMSingle":
         sidecar = {"name": "config-reloader"}
-        containers.append(sidecar | {"resources": spec.get("configReloaderResources")})
+        made.append(sidecar | {"resources": spec.get("configReloaderResources")})
+    containers = _with_own(made, spec.get("containers"))
     automount = not spec.get("disableAutomountServiceAccountToken")
     return Workload(
         {**spec, "containers": containers, "automountServiceAccountToken": automount},
@@ -78,6 +136,7 @@ def _victoria(doc: Object) -> Workload:
         },
         _count(spec.get("replicaCount")),
         VICTORIA[kind],
+        made=frozenset(str(item["name"]) for item in made),
     )
 
 
@@ -90,14 +149,24 @@ def _operated(doc: Object) -> Workload | None:
         return _victoria(doc)
     if (group, kind) == ("postgresql.cnpg.io", "Cluster"):
         pod = {**spec, "containers": [{**spec, "name": "postgres"}]}
+        labels = {
+            "cnpg.io/cluster": _dig(doc, "metadata", "name"),
+            "cnpg.io/podRole": "instance",
+        }
         budget = spec.get("enablePDB") is not False
-        return Workload(pod, {}, _count(spec.get("instances")), ALL, budget)
+        return Workload(pod, labels, _count(spec.get("instances")), ALL, budget)
     if (group, kind) == ("postgresql.cnpg.io", "Pooler"):
         labels = {"cnpg.io/poolerName": _dig(doc, "metadata", "name")}
-        pod = _dig(spec, "template", "spec") or {"containers": [{"name": "pgbouncer"}]}
+        pod = _dig(spec, "template", "spec") or {}
+        made = [{"name": "pgbouncer"}]
         # The pods have no token, and the operator sets the readiness probe.
-        settled = frozenset({"readiness", "token"})
-        return Workload(pod, labels, _count(spec.get("instances")), settled)
+        return Workload(
+            {**pod, "containers": _with_own(made, pod.get("containers"))},
+            labels,
+            _count(spec.get("instances")),
+            frozenset({"readiness", "token"}),
+            made=frozenset({"pgbouncer"}),
+        )
     if (group, kind) == ("barmancloud.cnpg.io", "ObjectStore"):
         sidecar = {
             "name": "barman-cloud",
@@ -107,28 +176,43 @@ def _operated(doc: Object) -> Workload | None:
     return None
 
 
-def _workload(doc: Object) -> Workload | None:
+def is_unknown(doc: Object) -> bool:
+    """Whether an operator may make pods of the object that nobody has looked at."""
+    known = NO_PODS.get(str(doc.get("apiVersion")).rpartition("/")[0])
+    return known is not None and doc.get("kind") not in known and not _operated(doc)
+
+
+def _template(doc: Object) -> Any:
+    """Return the pod template of a kind that Kubernetes or an operator runs."""
+    spec = doc.get("spec") or {}
+    if doc.get("kind") == "CronJob":
+        return _dig(spec, "jobTemplate", "spec", "template")
+    return {"spec": spec} if doc.get("kind") == "Pod" else spec.get("template")
+
+
+def read(doc: Object) -> Workload | None:
     """Read a kind with a pod template. An unknown one is judged like a Deployment."""
-    kind, spec = doc.get("kind"), doc.get("spec") or {}
     operated = _operated(doc)
     if operated:
         return operated
-    if kind == "Pod":
-        return Workload(spec, settled=PROBES)
-    template = spec.get("template")
-    if kind == "CronJob":
-        template = _dig(spec, "jobTemplate", "spec", "template")
+    kind, template = doc.get("kind"), _template(doc)
     pod = _dig(template, "spec")
-    if not _dig(pod, "containers"):
+    if (doc.get("apiVersion"), kind) in BUILT_IN:
+        pod = pod or {}
+    elif not isinstance(pod, Mapping) or "containers" not in pod:
         return None
     if kind in ONE_OFF:
         return Workload(pod, settled=PROBES)
     labels = _dig(template, "metadata", "labels") or {}
-    replicas = None if kind == "DaemonSet" else _count(spec.get("replicas"))
+    replicas = None if kind == "DaemonSet" else _count(_dig(doc, "spec", "replicas"))
     return Workload(pod, labels, replicas)
 
 
 # ------------------------------------------------------------------------- GR006
+
+
+def _is_set(value: Any) -> bool:
+    return value is not None and not NOTHING.fullmatch(str(value))
 
 
 def _resource_risks(container: Object) -> Iterator[str]:
@@ -136,9 +220,9 @@ def _resource_risks(container: Object) -> Iterator[str]:
     # Kubernetes takes the limit for a request that is missing.
     wanted = {**limits, **(_dig(container, "resources", "requests") or {})}
     for name in ("cpu", "memory"):
-        if not wanted.get(name):
+        if not _is_set(wanted.get(name)):
             yield f"{name}-request"
-        if not limits.get(name):
+        if not _is_set(limits.get(name)):
             yield f"{name}-limit"
 
 
@@ -179,23 +263,33 @@ def _container_risks(pod: Object, container: Object, *, ends: bool) -> set[str]:
     return found
 
 
+def _containers(pod: Object) -> Iterator[tuple[Object, bool]]:
+    """Yield each container, and whether it ends before the pod is ready."""
+    for item in _list(pod.get("initContainers")):
+        # An init container that restarts always is a sidecar.
+        yield item, item.get("restartPolicy") != "Always"
+    for item in _list(pod.get("containers")):
+        yield item, False
+
+
+def _host_paths(pod: Object) -> set[str]:
+    volumes = [item for item in _list(pod.get("volumes")) if "hostPath" in item]
+    return {f"host-path:{_dig(item, 'hostPath', 'path')}" for item in volumes}
+
+
 def _pod_risks(workload: Workload, accounts: Mapping[str, Any]) -> set[str]:
-    pod, settled = workload.pod, workload.settled
-    # An init container that restarts always is a sidecar.
-    containers = [
-        (item, item.get("restartPolicy") != "Always")
-        for item in _list(pod.get("initContainers"))
-    ]
-    containers += [(item, False) for item in _list(pod.get("containers"))]
-    risks = {
-        f"{name}:{item.get('name')}"
-        for item, ends in containers
-        for name in _container_risks(pod, item, ends=ends) - settled
-    }
+    pod, settled, made = workload.pod, workload.settled, workload.made
+    risks = _host_paths(pod)
+    if not _list(pod.get("containers")):
+        risks.add("no-containers")
+    for item, ends in _containers(pod):
+        name = item.get("name")
+        by_operator = settled if made is None or name in made else frozenset()
+        found = _container_risks(pod, item, ends=ends) - by_operator
+        risks |= {f"{risk}:{name}" for risk in found}
     if "token" not in settled and _has_token(pod, accounts):
         risks.add("token")
-    volumes = [item for item in _list(pod.get("volumes")) if "hostPath" in item]
-    return risks | {f"host-path:{_dig(item, 'hostPath', 'path')}" for item in volumes}
+    return risks
 
 
 # ------------------------------------------------------------------------- GR007
@@ -216,8 +310,9 @@ def _allowed(budget: Object, replicas: int) -> int:
     return replicas - number(spec.get("minAvailable") or 0)
 
 
-def _selects(budget: Object, labels: Object) -> bool:
-    selector = _dig(budget, "spec", "selector") or {}
+def _selects(selector: Any, labels: Object) -> bool:
+    """Whether a selector finds the pod. One that names nothing does not count."""
+    selector = selector or {}
     wanted = selector.get("matchLabels") or {}
     expressions = _list(selector.get("matchExpressions"))
     return (
@@ -227,15 +322,19 @@ def _selects(budget: Object, labels: Object) -> bool:
     )
 
 
-def _spreads(pod: Object) -> bool:
-    items = _list(pod.get("topologySpreadConstraints"))
-    return any(item.get("topologyKey") == HOSTNAME for item in items)
+def _spreads(workload: Workload) -> bool:
+    """Whether a constraint spreads just these pods over the nodes."""
+    return any(
+        item.get("topologyKey") == HOSTNAME
+        and _selects(item.get("labelSelector"), workload.labels)
+        for item in _list(workload.pod.get("topologySpreadConstraints"))
+    )
 
 
-def _bad_budget(own: Sequence[Object], replicas: int) -> bool:
+def _bad_budget(workload: Workload, own: Sequence[Object], replicas: int) -> bool:
     """Whether a drain waits for ever, or a budget protects a single pod."""
     # The eviction of a pod with two budgets always fails.
-    if len(own) > 1:
+    if len(own) + workload.own_budget > 1:
         return True
     return any(replicas < 2 or _allowed(item, replicas) < 1 for item in own)
 
@@ -244,7 +343,7 @@ def _copy_risks(workload: Workload, own: Sequence[Object], replicas: int) -> set
     if replicas < 2:
         return {"single-replica"}
     risks = set() if own or workload.own_budget else {"no-budget"}
-    return risks if _spreads(workload.pod) else risks | {"no-spread"}
+    return risks if _spreads(workload) else risks | {"no-spread"}
 
 
 def _disruption_risks(
@@ -257,9 +356,30 @@ def _disruption_risks(
     replicas = workload.replicas
     if replicas is None:
         return set()
-    own = [item for item in budgets if _selects(item, workload.labels)]
+    own = [
+        item
+        for item in budgets
+        if _selects(_dig(item, "spec", "selector"), workload.labels)
+    ]
     risks = _copy_risks(workload, own, replicas) if many else set()
-    return risks | {"bad-budget"} if _bad_budget(own, replicas) else risks
+    return risks | {"bad-budget"} if _bad_budget(workload, own, replicas) else risks
+
+
+def _place(doc: Object, namespace: str) -> Any:
+    return _dig(doc, "metadata", "namespace") or namespace
+
+
+def _risks(workload: Workload, near: Sequence[Object], *, many: bool) -> set[str]:
+    """Judge one workload by itself and by the objects of its namespace."""
+    accounts = {
+        str(_dig(item, "metadata", "name")): item.get("automountServiceAccountToken")
+        for item in near
+        if item.get("kind") == "ServiceAccount"
+    }
+    budgets = [item for item in near if item.get("kind") == "PodDisruptionBudget"]
+    return _pod_risks(workload, accounts) | _disruption_risks(
+        workload, budgets, many=many
+    )
 
 
 def workload_risks(
@@ -269,24 +389,12 @@ def workload_risks(
 
     ``namespace`` is the one of an object that names none.
     """
-
-    def place(doc: Object) -> Any:
-        return _dig(doc, "metadata", "namespace") or namespace
-
     for doc in docs:
-        workload = _workload(doc)
-        if workload is None:
-            continue
-        near = [item for item in docs if place(item) == place(doc)]
-        accounts = {
-            str(_dig(item, "metadata", "name")): item.get(
-                "automountServiceAccountToken"
-            )
-            for item in near
-            if item.get("kind") == "ServiceAccount"
-        }
-        budgets = [item for item in near if item.get("kind") == "PodDisruptionBudget"]
-        risks = _pod_risks(workload, accounts)
-        risks |= _disruption_risks(workload, budgets, many=many)
+        workload = read(doc)
+        risks = {"unknown-kind"} if is_unknown(doc) else set()
+        if workload:
+            where = _place(doc, namespace)
+            near = [item for item in docs if _place(item, namespace) == where]
+            risks |= _risks(workload, near, many=many)
         if risks:
             yield doc, risks

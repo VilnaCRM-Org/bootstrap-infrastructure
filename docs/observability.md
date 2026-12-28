@@ -473,28 +473,28 @@ allowed host, so a visitor could read every path of the store and also delete it
 | --- | --- | --- | --- | --- |
 | Operator, two pods in prod | 64 MiB | 256 MiB | 128 MiB | 512 MiB |
 | VictoriaMetrics | 192 MiB | 384 MiB | 256 MiB | 512 MiB |
-| vmagent and its sidecar | 80 MiB | 256 MiB | 80 MiB | 256 MiB |
+| vmagent and its sidecar, two pods in prod | 112 MiB | 256 MiB | 224 MiB | 512 MiB |
 | vmalert and its sidecar, two pods in prod | 48 MiB | 192 MiB | 96 MiB | 384 MiB |
 | Alertmanager and its sidecar | 48 MiB | 160 MiB | 48 MiB | 160 MiB |
 | kube-state-metrics | 32 MiB | 96 MiB | 32 MiB | 96 MiB |
 | node-exporter, each node | 16 MiB | 64 MiB | 16 MiB | 64 MiB |
 | Perses | 64 MiB | 256 MiB | 64 MiB | 256 MiB |
 | blackbox exporter, off | (16 MiB) | (64 MiB) | (16 MiB) | (64 MiB) |
-| Total, three nodes in prod | 544 MiB | 1664 MiB | 752 MiB | 2368 MiB |
+| Total, three nodes in prod | 576 MiB | 1664 MiB | 896 MiB | 2624 MiB |
 
 `scripts/platform_budget.py check`, a part of `make test-platform-tenancy`, adds up what all
 add-ons and the quotas of the tenants request (S4.9). It fails, and names the add-on, when one
 requests more than its share of the plan, when an add-on brings pods of a kind that it cannot
 count, such as a CronJob, or when the sum is above 60 percent of the memory or 70
-percent of the CPUs of the nodes that are left with one node down. On 2026-12-28:
+percent of the CPUs of the nodes that are left with one node down. On 2026-12-29:
 
 | Cluster | Judged with | Memory requests | Memory if every limit is reached | CPU requests |
 | --- | --- | --- | --- | --- |
-| Test | its one node, 24 GB | 9.1 GB (38 percent) | 20.6 GB | 3.3 (42 percent) |
-| Prod | 2 of 3 nodes, 48 GB | 14.5 GB (30 percent) | 33.7 GB | 5.5 (34 percent) |
+| Test | its one node, 24 GB | 9.4 GB (39 percent) | 20.6 GB | 3.3 (42 percent) |
+| Prod | 2 of 3 nodes, 48 GB | 16.6 GB (34 percent) | 37.2 GB | 6.6 (41 percent) |
 
-These are the values in Git, not a measurement. Argo CD requests what its 0.45 GB of the plan allow, but
-used about 0.58 GB in prod on 2026-12-28. Its limits stop it from taking a whole node. k3s and the system count
+These are the values in Git, not a measurement. Argo CD requests what it was measured to use on 2026-12-29:
+0.94 GB in prod with two pods of two of its parts, 0.69 GB in test. k3s and the system count
 with estimates of their memory only: 2.35 GB for test and 1.03 GB for each node of prod. A few add-ons request more
 than the plan gave them, first of all Argo Rollouts with 268 MB instead of 70 MB. The check allows
 what is set now, and the comment at `SHARES` in the script names each of them.
