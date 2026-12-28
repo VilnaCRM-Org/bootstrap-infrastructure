@@ -32,6 +32,7 @@ import urllib.parse
 import urllib.request
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from functools import partial
 from http.client import HTTPException
 from pathlib import Path
 
@@ -44,7 +45,8 @@ TIMEOUT = 15
 ATTEMPTS = 3
 PAUSE = 20
 # Seconds for all hosts together. The job in contabo-site-probe.yml ends after 20
-# minutes, and it must still write its issue when no host answers.
+# minutes, and it must still write its issue when no host answers. Each stack file has
+# an equal share, and the next one gets what is left: an outage of test hides no prod.
 BUDGET = 840
 # The other public hosts (shadow-api, flags) have no page to ask for.
 PAGE_KEYS = frozenset({"apex", "www", "app"})
@@ -186,6 +188,11 @@ def probe(
     return found
 
 
+def _after(end: float) -> bool:
+    """Return whether this moment has passed."""
+    return time.monotonic() > end
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Probe the hosts of the given stack files and print one line per host."""
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
@@ -194,14 +201,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     opener, failed = default_opener(), False
     configs = {path: guard.load_stack_config(path) for path in args.files}
     teams = access_teams(list(configs.values()))
-    end = time.monotonic() + BUDGET
-    for path, config in configs.items():
+    start = time.monotonic()
+    for number, (path, config) in enumerate(configs.items(), start=1):
+        end = start + BUDGET * number / len(configs)
         found = targets(config, teams)
         if not found:
             failed = True
             print(f"- {path.name}: no published host found")
         for target in found:
-            result = probe(opener, target, time.sleep, lambda: time.monotonic() > end)
+            late = partial(_after, end)
+            result = probe(opener, target, time.sleep, late)
             failed = failed or result is not None
             print(f"- {target.host}{target.path.rstrip('/')}: {result or 'ok'}")
     return 1 if failed else 0

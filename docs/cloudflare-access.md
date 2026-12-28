@@ -582,7 +582,7 @@ What a host answers after the apply, while it has no backend:
 | `flags`, any other path | 404 without a text, from the connector |
 
 The site probe (`contabo-site-probe.yml`) asks the uptime page, the hosts with a page (apex, `www`, `app`) and `api`, which must
-answer like the [API gateway](#api-gateway). So list `api` only when the gateway answers. The story that opens another
+answer like the [API gateway](#api-gateway) in prod and ask for the login in test. So list `api` only when the gateway answers. The story that opens another
 host also adds its check.
 
 Rollback: set `serve: false`, preview, approved `up`. The ingress tunnel then
@@ -639,8 +639,8 @@ The record of the host waits for the application. The tunnel rule carries the lo
 application, so the connector refuses a request without a login even if the application disappears.
 
 **Test, two pull requests, each applied before the next one.** The guard refuses a route in the same apply that creates its application, because the
-audience is not known yet. Apply while the pull request is open, because `/pulumi` refuses a closed one, and merge on the
-same day, or the nightly drift check fails:
+audience is not known yet. Apply while the pull request is open, because `/pulumi` refuses a closed one, and merge before the
+next drift check, which runs at 01:43 UTC. Else it opens an issue, and `/pulumi prod up` is refused until a good run has closed it:
 
 1. `apiLogin.enabled: true`. The preview shows one create, `zt-app-api`. Approved `up`.
 2. The listener and the route of the gateway work inside ([edge](edge.md#the-host-api)). Then add `api` to `hosts`, and change the
@@ -806,14 +806,15 @@ By hand: `uv run python scripts/contabo_site_probe.py pulumi/clusters/Pulumi.*.y
 
 ### API gateway
 
-These checks start by themselves with the first stack file that has `api` in `publicHosts.hosts`. They only
-read, and send no password. Every answer must have the header `X-IAM-Policy-Version`, which the gateway adds, and must
+For prod these checks start by themselves when its stack file has `api` in `publicHosts.hosts`. For test the site probe asks
+only for the login; run the checks by hand as shown below. They only read, and send no password. Every answer must have the header `X-IAM-Policy-Version`, which the gateway adds, and must
 come through Cloudflare and not from a cache.
 
 | Request | Good answer |
 | --- | --- |
 | A path that does not exist | 404 of the gateway |
 | `GET /api/health`, a route of user-service without a login | 204 |
+| `GET /version.json`, the same | 200 |
 | `GET /api/users` without a login | 401 |
 | The same with a forged `X-Forwarded-For`, `X-Real-IP`, `True-Client-IP` and `Forwarded` | 401 |
 | The same with a forged `CF-Connecting-IP` | 401, or 403 of Cloudflare itself |

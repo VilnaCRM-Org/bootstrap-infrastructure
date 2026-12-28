@@ -18,7 +18,12 @@ import _gateway_probe as gateway  # noqa: E402
 import gateway_smoke as smoke  # noqa: E402
 
 HOST = "api.a.test"
-GOOD = {gateway.UNKNOWN: 404, gateway.HEALTH: 204, gateway.PRIVATE: 401}
+GOOD = {
+    gateway.UNKNOWN: 404,
+    gateway.HEALTH: 204,
+    gateway.VERSION: 200,
+    gateway.PRIVATE: 401,
+}
 OWN = {gateway.MARKER: "7", "CF-Ray": "1", "CF-Cache-Status": "DYNAMIC"}
 REFUSED = "forged CF-Connecting-IP"
 
@@ -100,6 +105,8 @@ def test_the_forged_address_is_in_every_header_that_could_name_a_visitor() -> No
         ("health without a login", 500, OWN, "status 500, expected 204"),
         ("health without a login", 200, OWN, "status 200, expected 204"),
         ("health without a login", 204, {}, "status 204, but not from the gateway"),
+        ("version without a login", 401, OWN, "status 401, expected 200"),
+        ("version without a login", 404, OWN, "status 404, expected 200"),
         ("no login, no data", 200, OWN, "status 200, expected 401"),
         ("no login, no data", 403, {"CF-Ray": "1"}, "status 403, expected 401"),
         ("forged proxy headers", 200, OWN, "status 200, expected 401"),

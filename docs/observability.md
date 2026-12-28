@@ -385,7 +385,8 @@ values file or into `configRawYaml`: Git is public.
 #### Slack
 
 The messages go to `#platform-events`, for test and prod alike. The add-on `alert-receiver` carries the sealed address, one
-for each cluster. Steps 1 to 3 are done for both, step 5 for test. Prod follows when the test alert has arrived.
+for each cluster. Steps 1 and 2 are done for both, steps 3 and 5 for test. When the test alert has arrived, prod follows: step 3 needs
+only `enabled: true` and the new digest there, then step 5.
 
 1. **Owner:** open <https://api.slack.com/apps> and create one app for each cluster, named `VilnaCRM test` and
    `VilnaCRM prod`. Turn on "Incoming Webhooks" and add one webhook for `#platform-events`. The name of the app is the only

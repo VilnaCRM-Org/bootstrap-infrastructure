@@ -1,6 +1,6 @@
 apiVersion: v2
 name: alert-receiver
-description: The sealed address of the Slack channel for the alerts (S36.17, docs/observability.md). Local chart without an upstream; disabled in every environment and waits for a value that only the owner can seal.
+description: The sealed address of the Slack channel for the alerts (S36.17, docs/observability.md). Local chart without an upstream; on in test, off in prod until it has worked there. Only the owner can seal a new value.
 type: application
 version: 0.1.0
 appVersion: 0.1.0
