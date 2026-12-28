@@ -29,7 +29,8 @@ every topic needs a `retention.ms` or `retention.bytes` that fits.
 
 `platform/addons/kafka/files/grants.yaml` says who owns which names. It is the only place
 that opens a topic to another service. The `kafka-provision` Job refuses everything that is
-not in it, before it changes anything.
+not in it, before it changes anything. A pull request of a service learns it earlier, from the job
+[`Kafka grants`](service-release.md#kafka-grants).
 
 | Name | Rule | Example |
 | --- | --- | --- |
@@ -72,6 +73,9 @@ except the write of the unread counts of notification-service (story record, fol
   the timeout is longer than the change of the leader. A write that still fails has an unknown
   result: Kafka may have stored it. So the producer sends the same event with the same `id` again,
   and the outbox keeps it until Kafka has acknowledged it.
+- A producer also closes and flushes with a time limit. An idempotent producer needs an ID, which the
+  brokers give out only while most controllers live. Without them the console producer of Kafka 4.3.2
+  asked for it again and again, past its delivery timeout, and never ended.
 - Only additive changes are allowed. `make test-platform-versions` compares the schema with
   the base branch and fails on anything else. A breaking change is a new file
   `v2.schema.json` and new topics `….v2`; the producer writes both until no consumer reads

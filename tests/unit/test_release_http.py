@@ -105,6 +105,8 @@ def test_file_returns_text_and_blob_or_none() -> None:
         [{"name": "a", "type": "file"}],
         {"type": "submodule", "sha": "blob"},
         {"content": None, "sha": "blob"},
+        # A file over 1 MB.
+        {"content": "", "encoding": "none", "sha": "blob"},
         {"content": base64.b64encode(b"\xff").decode(), "sha": "blob"},
     ],
 )

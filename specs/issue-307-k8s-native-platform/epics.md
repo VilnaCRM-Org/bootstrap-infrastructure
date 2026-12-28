@@ -1268,6 +1268,7 @@ As a platform maintainer, I want the chosen edge behind the cloudflared tunnel (
 - **Given** the cluster, **When** the edge is synced, **Then** each public hostname reaches a test backend through Cloudflare and the tunnel, and a direct request to a node address on 80 or 443 gets no answer
 - **Given** the edge pod without a PodDisruptionBudget or two prod replicas on different nodes, **When** CI renders, **Then** it fails
 - **Given** the edge install, **When** platform values are rendered, **Then** cloudflared runs in its own `cloudflared` namespace (not in `edge`), NetworkPolicies admit ingress to the edge only from that namespace, and the edge always overwrites the client-address header from `CF-Connecting-IP`; no pod CIDR is published (k3s with flannel has one cluster pod CIDR and unstable pod IPs)
+- Amended (#375), 2026-12-23: the edge overwrites no client-address header, because Traefik cannot. The owner accepted that a backend reads `CF-Connecting-IP` itself, with the four conditions of `docs/edge.md`, "Client address" (ADR-52, open point 1)
 
 **Verification:** kind and k3d conformance suite; external probe
 
@@ -1572,6 +1573,8 @@ As an SRE, I want system-upgrade-controller Plans (rehearsal cluster first, main
 - **Given** a Plan merged for the rehearsal cluster, **When** the main cluster is queued, **Then** the main-cluster Plan waits two weeks and records the snapshot id
 - **Given** the pinned minor older than 90 days, **When** CI runs, **Then** it fails
 
+- Amended, 2026-12-27 (S4.5, #423): no upgrade controller. The runbook and the record of `scripts/k3s_upgrades.py` keep the order, the two weeks and the snapshot.
+
 **Verification:** Plan render tests; age check unit tests
 
 **Depends on:** S4.2
@@ -1588,6 +1591,8 @@ As a release manager, I want the root Applications of test to track `main` and o
 
 - **Given** a merged bump, **When** test syncs, **Then** the revision appears in test and prod stays on `deploy/prod`
 - **Given** a bump without a soak record, **When** the prod ref move is requested, **Then** the template check fails
+
+- Amended, 2026-12-27 (S4.6, #424): prod stays on `main` for now. The owner looks again before the first service with data runs in prod.
 
 **Verification:** Root Application render test; template lint
 
@@ -2160,6 +2165,7 @@ As a platform maintainer, I want switches for storage class, exposure mode, DNS,
 - **Given** a switch that enables cloud credentials in a default install, **When** rendered, **Then** the fixture fails
 - Amended (#453), 2026-12-23: `charts/vilna-platform/switches.yaml` has every switch, and CI renders each choice and installs three of them. The HTTP-01 issuer and TLS at the edge need more rights than the pinned RBAC gives and are not offered yet. Backup S3 (S2.5), messaging (S7.6) and the flags retriever (S9.6) have no component yet and are marked `pending`; this story is finished when they have one
 - Amended (#453), 2026-12-25: the flags retriever came with S9.6 and has its choices. Backup S3, messaging, HTTP-01 and TLS at the edge are open
+- Amended (#453), 2026-12-27: `messaging` offers `kafka`. Backup S3 waits for the databases, and HTTP-01 and TLS at the edge for more rights in the cluster; the owner decides on all three
 
 **Verification:** Matrix test in CI
 
@@ -2286,6 +2292,7 @@ As a security reviewer, I want a required workflow that checks the author is the
 - **Given** a service chart that renders 2 or more replicas without a PodDisruptionBudget, **When** `service-ci.yml` renders it, **Then** the render-time PDB check fails (FR-37)
 
 - Amended, 2026-12-22 (S8.3, #459): for M-WEB `service-ci.yml` holds only the release-PR shape check. The App is `vilna-release`, not the org App. The kill shape comes with the flags (S19), and the PodDisruptionBudget check with the first service that needs it: the library chart renders the budget itself. The placeholder of a new service may be added by a person. The rulesets are proposed in `docs/service-release.md` and set by the owner.
+- Amended, 2026-12-27 (S8.3, #459): the check of a kill judges its content, not who made the commits, because it can only switch flags off.
 
 **Verification:** Workflow tests on fixture PRs (including a kill PR of the allowed shape that passes, and kill PRs that enable a flag, set another variant or touch another file that fail, and a fixture with a human commit pushed onto an App PR branch that fails); ruleset export
 
@@ -3950,6 +3957,7 @@ As a service developer, I want the edge to always overwrite the client-address h
 - **Given** a request through the tunnel with `CF-Connecting-IP`, **When** it arrives, **Then** the logged client address is the header's (and with the PROXY v2 switch on, the PROXY header's)
 - **Given** a connection from outside the cluster pod CIDR, **When** it carries a forwarded-address header, **Then** the header is ignored and the connection address is logged
 - **Given** a request to the edge, **When** it carries a forged client-address header, **Then** the edge overwrites it from `CF-Connecting-IP` (or strips it when that is absent) before the gateway sees it
+- Amended (#375), 2026-12-23: the edge does not overwrite the header. The gateway reads only `CF-Connecting-IP`, never `X-Real-IP` or `X-Forwarded-For`, and trusts it only with the four conditions of `docs/edge.md`, "Client address". This replaces the overwriting in the story and in the criterion above (ADR-52, open point 1)
 - **Given** a pod outside the `edge` namespace, **When** it connects to the gateway, **Then** the NetworkPolicy drops the connection
 - **Given** a header or PROXY v2 header from an address outside `GATEWAY_PROXY_TRUSTED_CIDRS`, **When** it arrives, **Then** the header is not trusted and the client address is not spoofed
 
@@ -5326,6 +5334,7 @@ As a platform maintainer, I want tests in the same workflow that a denied connec
 - **Given** the provision Job changing state on the second run, **When** the test runs, **Then** it fails
 - Amended (#607), 2026-12-23: only the denial test is there. `kafka-provision` and the flag relay wait for S27.4 and S9.6, so this story stays open
 - Amended (#607), 2026-12-25: the flag relay came with S9.6, and `platform-ci.yml` now asks it for a flag. Only `kafka-provision` is open
+- Amended (#607), 2026-12-27: `platform-ci.yml` installs Kafka with the example values, runs `kafka-provision` twice and fails when the second run changes something. All three tests are there
 
 **Verification:** CI
 
@@ -5362,6 +5371,7 @@ As a tech writer, I want a values guide with the on-prem checklist, SeaweedFS as
 - **Given** a clean cluster, **When** the guide is followed, **Then** the platform installs
 - **Given** a switch missing from the guide, **When** the doc check runs, **Then** it fails
 - Amended (#609), 2026-12-23: `docs/client-install.md`. CI installs with the example values of the guide. SeaweedFS is named as the default backup store; its values come with S2.5
+- Amended (#609), 2026-12-27: the guide covers Kafka. Values for a backup store are still open, because the bundle has no databases
 
 **Verification:** Doc lint; guided install on k3d
 
@@ -6811,7 +6821,7 @@ As an SRE, I want load tests and a Citus run for the new tables, so that the fea
 - **Decision:** P-D2 (decided 2026-12-07): D3 becomes (b): frontend pull-request previews in the test cluster, at most 3 at once, 72 hour TTL (ADR-28).
 - **Decision:** P-D3 to P-D6, P-D8 to P-D10 (decided 2026-12-07): log archive, Slack, Perses, three CD test-gate layers, immutable backup copy, stateful prune safety and the account baseline (ADR-29 to ADR-36).
 - **Open item:** P-D7 is settled in favour of HA (ADR-45); the single EU site and the shared cluster stay with the owner. S36.44 records RTO and RPO per service and the owner signs before any flag goes above 5 percent.
-- **Open item:** S36.41 (a reviewer on prod promotion) conflicts with automatic promotion; the default is user-service and api-gateway-service only and the owner decides the final set.
+- **Decided, 2026-12-27:** S36.41 (a reviewer on prod promotion) is dropped by the owner, because it conflicts with automatic promotion. S36.33 is dropped too.
 
 ### S36.1 Publish precondition: the declared quality target on the exact commit
 
@@ -7606,6 +7616,8 @@ As a service developer, I want the chart, hook Jobs and policies installed in an
 
 ### S36.33 Pulumi runner image moves to GHCR
 
+- Dropped by the owner, 2026-12-27 (`release-charts-status.md`). The text below is history; nothing of it is scheduled.
+
 **Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 1 day · **Human-only:** no
 
 As a platform maintainer, I want the controller runner image built and pulled from GHCR, so that ECR can be removed.
@@ -7788,6 +7800,8 @@ As a product owner, I want a monthly cost delta on every Pulumi pull request and
 **Traces:** FR-89
 
 ### S36.41 Reviewer gate on prod promotion
+
+- Dropped by the owner, 2026-12-27 (`release-charts-status.md`). The text below is history; nothing of it is scheduled.
 
 **Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 1 day · **Human-only:** no
 
@@ -9179,6 +9193,7 @@ S5.4, S22.1, S29.2, S29.4, S39.9, S39.11, S38.10, S0.9.
 ### P2 Pilot to prod (3 weeks)
 
 Stories: 126; planned engineer-days: 335; critical path: 28 engineer-days.
+These numbers and the table are the original plan. S36.33 and S36.41 were dropped on 2026-12-27.
 
 | Wave | `bootstrap-infrastructure`                                                                                                                                                                                    | `api-gateway-service`      | `notification-service` | `rust-service-template`            | `website` |
 | ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------- | ---------------------- | ---------------------------------- | --------- |

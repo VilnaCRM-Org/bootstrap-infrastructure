@@ -4,7 +4,7 @@
 
 | Component | Version | Licence | In the client bundle |
 | --- | --- | --- | --- |
-| `docker.io/apache/kafka` | 4.3.2 | Apache-2.0 | no: Event bus of our own backend services |
+| `docker.io/apache/kafka` | 4.3.2 | Apache-2.0 | yes |
 | `docker.io/axllent/mailpit` | v1.34.1 | MIT | no: Mail catcher of our own test cluster |
 | `docker.io/bitnami/sealed-secrets-controller` | 0.41.2 | Apache-2.0 | yes |
 | `docker.io/cloudflare/cloudflared` | 2026.12.0 | Apache-2.0 | yes |
