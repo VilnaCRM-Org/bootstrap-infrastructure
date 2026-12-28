@@ -47,7 +47,9 @@ The exception in `scripts/platform_tree.py` widens a check. The owner approved i
 The route list of user-service for prod needs `GET /api/health` (anonymous) and `GET /api/users` (with a login). The list in
 api-gateway-service had only the first one on 2026-12-27. Since commit `316d5a6` it has both, and an anonymous `GET /version.json`.
 
-## Only the owner can do
+## Only the owner could do
+
+Both are done since 2026-12-28.
 
 1. Make two Slack apps, `VilnaCRM test` and `VilnaCRM prod`, each with a webhook for `#platform-events`, and seal both.
 2. Say yes to the exception in `scripts/platform_tree.py`.
