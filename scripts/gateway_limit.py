@@ -29,6 +29,8 @@ URL = "https://api.vilnacrmtest.com"
 LIMIT = 2000
 # What may pass in a second, for the clocks and the way through the tunnel.
 LOWEST, HIGHEST = LIMIT * 0.9, LIMIT * 1.1
+# With fewer requests than HIGHEST: more 429 than a burst of a stalled sender explains.
+MANY = 0.1
 CONTAINER = "vilna-gateway-limit"
 # 40 seconds of load, one request before it and the last answers after it.
 LONGEST = 70
@@ -114,8 +116,7 @@ def verdict(found: dict[str, Any]) -> tuple[int, str]:
     early = stopped(found)
     if early:
         return early
-    reached, admitted, _ = rates(found)
-    # Fewer requests say nothing about the limit, even when some got a 429 in a burst.
+    reached, admitted, share = rates(found)
     if reached > HIGHEST:
         if LOWEST <= admitted <= HIGHEST:
             return PROVEN, f"the gateway limits this address at {admitted:,.0f}/s"
@@ -123,6 +124,11 @@ def verdict(found: dict[str, Any]) -> tuple[int, str]:
         if admitted > HIGHEST:
             text += ". Each pod counts alone: was there more than one?"
         return WRONG, text
+    if found["limited"]:
+        text = f"{reached:,.0f}/s arrived, and {share:.1%} got the 429 of the gateway"
+        if admitted < LOWEST and share >= MANY:
+            return WRONG, f"the gateway limits too early: only {text}"
+        return OTHER_LIMIT, f"not decided: only {text}. Too few to judge the limit"
     text = f"the gateway was not the limit: only {reached:,.0f}/s arrived"
     if found["p95"] > 2 * found["startP95"]:
         slow = (

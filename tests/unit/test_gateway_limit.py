@@ -47,8 +47,10 @@ def numbers(
         (numbers(20_000, 0, 900), 3, "The answers became slow under load"),
         (numbers(0, 0), 3, "only 0/s arrived"),
         # A sender that stalls and then sends a burst.
-        (numbers(30_000, 500, 900), 3, "not the limit: only 1,525/s arrived"),
-        (numbers(37_000, 1_000), 3, "only 1,900/s arrived"),
+        (numbers(30_000, 500, 900), 3, "not decided: only 1,525/s arrived, and 1.6%"),
+        (numbers(40_000, 3_500), 3, "not decided: only 2,175/s arrived, and 8.0%"),
+        (numbers(10_000, 33_000), 1, "limits too early: only 2,150/s arrived"),
+        (numbers(10_000, 28_000), 1, "limits too early: only 1,900/s arrived"),
         (numbers(cloudflare_limit=1), 3, "Cloudflare was the limit, not the gateway"),
         (numbers(refused=1, no_answer=9), 3, "The gateway was not the limit"),
         (numbers(0, 0, login=1, no_answer=9), 1, "stopped: Cloudflare Access asked"),

@@ -126,8 +126,8 @@ It prints the reached rate, the admitted rate, the share of 429 of the gateway, 
 | Exit code | Meaning |
 | --- | --- |
 | 0 | The gateway limits this address at 1,800 to 2,200 requests in a second |
-| 1 | More than 2,200 requests in a second arrived, and the gateway limited them at another rate or not at all; or an error stopped the run |
-| 3 | Something else was the limit: Cloudflare (it answered 429 or 403 itself), the sender, or a slow way to the gateway |
+| 1 | The gateway limits at another rate or not at all, or an error stopped the run |
+| 3 | Something else was the limit: Cloudflare (it answered 429 or 403 itself), the sender, or a slow way to the gateway. Or too few requests arrived to judge the limit |
 
 A sender with a slow line cannot reach 2,000 in a second; then use a computer with a better one. The Cloudflare rule `rateLimit` of
 [Edge and logs](edge-and-logs.md#turn-on-the-cloudflare-rules) is not declared. Once it is on, it answers first, and this test can no

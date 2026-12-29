@@ -49,7 +49,12 @@ export const options = {
   userAgent: 'VilnaCRM-Gateway-Limit/1.0',
 };
 
-// The gateway refuses with a problem document; Cloudflare, Access and the edge do not.
+// The gateway refuses with a problem document. Cloudflare can send one too, and names itself in it.
+function byGateway(answer) {
+  const problem = String(answer.headers['Content-Type']).startsWith('application/problem+json');
+  return problem && !/cloudflare/i.test(String(answer.body));
+}
+
 function kindOf(answer) {
   const status = answer.status;
   if (status === 0) {
@@ -58,7 +63,7 @@ function kindOf(answer) {
   if (!answer.headers['Cf-Ray']) {
     return 'foreign';
   }
-  if (String(answer.headers['Content-Type']).startsWith('application/problem+json')) {
+  if (byGateway(answer)) {
     if (status === 429 && String(answer.body).includes('/problems/rate_limited')) {
       return 'limited';
     }
