@@ -99,4 +99,5 @@ What has been proven, with the times, and what changed after the drill, is in th
 - **The services still use `pg`:** they and the Pooler name it. Moving them to another cluster is a
   change of the add-on that nobody has prepared.
 
-The same check can run every week by itself: [weekly drill](postgres-restore-drill.md), off today.
+The same check can run every week by itself: [weekly drill](postgres-restore-drill.md), on in test and off in
+prod. It uses other names than this one.

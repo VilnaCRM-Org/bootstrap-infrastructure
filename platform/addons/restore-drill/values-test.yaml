@@ -1,6 +1,7 @@
-# Off until the owner starts it (docs/runbooks/postgres-restore-drill.md). In test each
-# drill compares the copy with `pg`, which it only reads.
-enabled: false
+# In test each drill compares the copy with `pg`, which it only reads. Every hour until the
+# first ones have passed, so that nobody needs a login to start one; then once a week, as in
+# prod (docs/runbooks/postgres-restore-drill.md).
+enabled: true
 restoreDrill:
   drills:
-    latest: {schedule: "17 2 * * 0", compare: true}
+    latest: {schedule: "17 * * * *", compare: true}

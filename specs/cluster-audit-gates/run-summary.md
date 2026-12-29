@@ -44,7 +44,7 @@
 3. **The projects first.** Commit `1dd0d4be7` alone, as an earlier pull request: `addon-databases`, `addon-logs`,
    `addon-observability`, `addon-release-report` and `addon-flags` may hold a PodDisruptionBudget. It restarts nothing. Wait until the root
    Application is Synced in test and prod.
-4. Merge the first pull request. In prod `databases`, `logs`, `observability` and `release-report` get their first budget; flags is off.
+4. Merge the first pull request, and not while the hourly restore drill of test runs: its pods and its admission policy get CPU limits here. In prod `databases`, `logs`, `observability` and `release-report` get their first budget; flags is off.
 5. Do the checks below, then set all five back to `true`.
 
 ## After the merge
