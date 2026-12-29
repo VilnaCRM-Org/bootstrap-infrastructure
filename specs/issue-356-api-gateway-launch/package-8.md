@@ -1,7 +1,7 @@
 # Package 8: the alert receiver and the checks from outside
 
 Hand-over to packages 4 and 6. In the code the sealed Slack address and the login of `api` are on for test; for prod the
-address is off. The receiver is on for test and off for prod. Nothing was tried on a live cluster or against a live host.
+address is off, and the receiver is off in both. Nothing was tried on a live cluster or against a live host.
 
 ## What is there
 
@@ -29,7 +29,7 @@ alertmanager:
 ```
 
 **`docs/backend-launch.md`**, "The host api", a last step: "Run the [checks of the gateway](../../docs/cloudflare-access.md#api-gateway). They
-need `/api/health` and `/version.json` as anonymous routes and `/api/users` as a route with a login."
+need `/api/health` as an anonymous route and `/api/users` as a route with a login."
 
 The exception in `scripts/platform_tree.py` widens a check. The owner approved it on 2026-12-28.
 

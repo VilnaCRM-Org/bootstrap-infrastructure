@@ -136,7 +136,7 @@ Repair the file, or [turn the relay off](#turn-off) for all services. Read the l
 container `relay`: it names the file and the error. A restart of the container resets the age once,
 so the alert may come up to 5 minutes later.
 
-Like all alerts, these go to Slack in test, and in prod reach nobody until its Alertmanager has a receiver
+Like all alerts, these reach nobody until Alertmanager has a receiver
 ([observability](observability.md), "Who sees an alert").
 
 ## Evaluation events
