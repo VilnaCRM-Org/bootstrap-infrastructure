@@ -422,18 +422,31 @@ CF_ACCESS_TOKEN="$(cloudflared access token -app=https://api.vilnacrmtest.com)" 
 ```
 
 Each request has an id of its own, which begins with `address-probe`. Run it in a private folder outside the repository: only you
-can read the record. Search the namespace of the gateway in the [log store](edge-and-logs.md) for `address-probe` and save the lines, one JSON object
-per line, into a file. Then:
+can read the record. Wait a minute, open the [log store](edge-and-logs.md#turn-on-the-log-store) from an admin machine and save the lines of
+the gateway. Its namespace is `api-gateway`, in test `api-gateway-test`:
+
+```bash
+kubectl -n logs port-forward service/victoria-logs 9428
+```
+
+```bash
+curl -fsS http://127.0.0.1:9428/select/logsql/query --data-urlencode 'query=_time:1h namespace:="api-gateway" "address-probe"' -o gateway-lines.json
+```
+
+If more than an hour has passed, write a longer time. Then:
 
 ```bash
 uv run python scripts/api_address_probe.py check --record api-address.json --log gateway-lines.json
 ```
 
-- **Only the second command is a proof.** It passes when each request that reached the gateway has a line with the real
+- **Only `check` is a proof.** It passes when each request that reached the gateway has an access record with the real
   address in `client_address`, in full or in the short form of the collector, and no line has the forged one. Cloudflare may refuse a forged
   request with 403; that is good too.
-- The gateway must repeat the id of the request in `X-Request-Id` and write it with the client address into one line. The
-  first command stops when it does not repeat it.
+- The short form keeps two numbers of an address of IPv4. So it shows that the gateway sees neither the forged address nor one of
+  the cluster, but not which computer of that network asked.
+- "No line" or "no access record" says nothing about the address. Search again with a longer time before you take a route away.
+- The gateway must repeat the id of the request in `X-Request-Id` and write it with the client address into one line.
+  `ask` stops when it does not repeat it.
 - The record holds your own public address. Do not commit it, and delete both files after the check.
 
 ### The host api

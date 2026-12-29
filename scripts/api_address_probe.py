@@ -9,8 +9,10 @@ Two steps, both read-only:
   writes a record with the ids and the address that Cloudflare saw
   (``/cdn-cgi/trace``).
 * ``check`` reads that record and the lines of the gateway for those ids, as the log
-  store returns them. Every request that reached the gateway must have its line, with
-  the real address in the field ``client_address``, and nowhere the forged one.
+  store returns them. Every request that reached the gateway must have its access
+  record, with the real address in the field ``client_address``, and no line of it may
+  hold the forged one. The other lines of a request, like its metric event, have no
+  address and prove nothing.
 
 The host of test is behind Cloudflare Access. There ``ask`` needs the token of your own
 login in ``CF_ACCESS_TOKEN``, like ``gateway_smoke.py``. It goes only to that host and
@@ -62,6 +64,12 @@ HEADERS = (
     "Forwarded",
 )
 PLAIN = "none"
+# The rules of the collector for an address of IPv6, one after the other, as in
+# platform/addons/logs/files/collect.yaml.
+SHORTEN = (
+    r"(?i)\b(?P<net>[0-9a-f]{3,4}:):[0-9a-f:]+",
+    r"(?i)\b(?P<net>[0-9a-f]{1,4}:[0-9a-f]{1,4}:)(?:[0-9a-f]{0,4}:){1,5}[0-9a-f]{0,4}",
+)
 
 
 class ProbeError(Exception):
@@ -126,9 +134,10 @@ def ask(opener: Opener, host: str, login: str = "") -> dict[str, Any]:
 def spellings(address: str) -> tuple[str, ...]:
     """Return the full address and the short forms that the collector writes."""
     if ":" in address:
-        # The collector keeps the two first groups in both of its forms.
-        first = ":".join(address.split(":")[:2])
-        return (address, f"{first}:x", f"{first}::/32")
+        first, short = ":".join(address.split(":")[:2]), address
+        for rule in SHORTEN:
+            short = re.sub(rule, r"\g<net>x", short)
+        return (address, short, f"{first}::/32")
     first = ".".join(address.split(".")[:2])
     return (address, f"{first}.x.x", f"{first}.0.0/16")
 
@@ -178,12 +187,20 @@ def _holds(line: Any, parts: Sequence[str]) -> bool:
     return any(part in text for text in _texts(line) for part in parts)
 
 
-def _address_problems(lines: list[Any], real: Sequence[str]) -> list[str]:
+def _is_record(line: Any, name: str) -> bool:
+    """Return whether this is the access record of the request, not another line."""
+    return "record" in _values(line, "kind") and _values(line, "request_id") == {name}
+
+
+def _address_problems(name: str, lines: list[Any], real: Sequence[str]) -> list[str]:
     """Return what is wrong with the addresses in the lines of one request."""
     found = []
+    records = [line for line in lines if _is_record(line, name)]
+    if not records:
+        found.append(f"no access record of the gateway with request id {name}")
     if any(_holds(line, spellings(FORGED)) for line in lines):
         found.append("the line has the forged address")
-    values = [_values(line, FIELD) for line in lines]
+    values = [_values(line, FIELD) for line in records]
     if not all(value and value <= set(real) for value in values):
         found.append(f"the field {FIELD} is not the real address")
     return found
@@ -197,7 +214,7 @@ def _request_problems(
         return ["refused outside, but the gateway has a line"] if own else []
     if not own:
         return [f"no line of the gateway with request id {item['id']}"]
-    return _address_problems(own, real)
+    return _address_problems(item["id"], own, real)
 
 
 def problems(record: Mapping[str, Any], log: str) -> list[str]:
@@ -234,8 +251,13 @@ def _cmd_ask(args: argparse.Namespace, opener: Opener) -> int:
 
 
 def _cmd_check(args: argparse.Namespace, _opener: Opener) -> int:
-    record = json.loads(args.record.read_text(encoding="utf-8"))
-    found = problems(record, args.log.read_text(encoding="utf-8"))
+    try:
+        record = json.loads(args.record.read_text(encoding="utf-8"))
+        found = problems(record, args.log.read_text(encoding="utf-8"))
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise ProbeError(
+            f"cannot read {args.record} and {args.log}: {type(error).__name__}"
+        ) from None
     for line in found:
         print(f"- {line}")
     if not found:

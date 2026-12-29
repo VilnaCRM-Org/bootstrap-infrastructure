@@ -92,13 +92,29 @@ def _line(name: str, address: str) -> str:
     return json.dumps(line)
 
 
+def _event(name: str) -> str:
+    """Return the metric event of the same request: builder.rs, telemetry.rs."""
+    span = {"request_id": name, "decision": "deny", "name": "gateway.request"}
+    line = {
+        "level": "INFO",
+        "metric": "gateway_decisions_total",
+        "reason": "credential_missing",
+        "value": 1,
+        "target": "metrics",
+        "span": span,
+        "spans": [span],
+    }
+    return json.dumps({"_msg": json.dumps(line), "kind": "app"})
+
+
 def _log(record: dict[str, Any], address: str = "203.0.x.x") -> str:
     """Return the lines of the store, one of them without a relation to the probe."""
     lines = [{"_msg": "other", "list": [1, {"a": probe.FORGED}]}]
     for item in record["requests"]:
         if item["reached"]:
             more = {"tags": [{"status": 401}], "note": "{no json"}
-            flat = {"log.client_address": address, "more": more}
+            flat = {"log.client_address": address, "more": more, "kind": "app"}
+            lines.append(json.loads(_event(item["id"])))
             lines.append({"_msg": _line(item["id"], address), **flat})
     return "\n\n".join(json.dumps(line) for line in lines)
 
@@ -192,11 +208,33 @@ def test_a_failed_trace_and_a_network_error_are_problems() -> None:
         ("2001:db8:1::7", "2001:db8:1::7"),
         ("2001:db8:1::7", "2001:db8:x"),
         ("2001:db8:1::7", "2001:db8::/32"),
+        ("2001:db8:1234:5678::1", "2001:db8:xx"),
+        ("2001:db8:1:2:3:4:5:6", "2001:db8:x"),
+        ("2001::5", "2001:x"),
     ],
 )
 def test_every_form_of_the_collector_is_a_proof(own: str, logged: str) -> None:
     record = probe.ask(Site(trace=f"ip={own}".encode()), HOST)
     assert probe.problems(record, _log(record, logged)) == []
+
+
+def test_the_short_form_follows_the_rules_of_the_collector() -> None:
+    rules = (ROOT / "platform/addons/logs/files/collect.yaml").read_text("utf-8")
+    places = [rules.index(f"r'{rule}', \"${{net}}x\"") for rule in probe.SHORTEN]
+    assert places == sorted(places)
+
+
+def test_only_the_access_record_proves_the_address() -> None:
+    record = probe.ask(Site(), HOST)
+    events = "\n".join(_event(item["id"]) for item in record["requests"])
+    found = probe.problems(record, events)
+    assert len(found) == len(record["requests"])
+    assert all("no access record of the gateway" in text for text in found)
+    # Another line of the request with the forged address is still a defect.
+    line = json.dumps({"_msg": f"{record['requests'][0]['id']} {probe.FORGED}"})
+    assert probe.problems(record, f"{_log(record)}\n{line}") == [
+        "none: the line has the forged address"
+    ]
 
 
 def test_each_defect_of_the_log_is_reported() -> None:
@@ -245,6 +283,9 @@ def test_main_runs_both_steps_and_never_prints_an_address(
     assert probe.main(checking) == 1
     log.write_text("{", encoding="utf-8")
     assert probe.main(checking) == 1
+    log.unlink()
+    assert probe.main(checking) == 1
+    assert "log.json: FileNotFoundError" in capsys.readouterr().out
     assert probe.main(asking, Site()) == 1
     assert "exists: delete it" in capsys.readouterr().out
     record.unlink()
