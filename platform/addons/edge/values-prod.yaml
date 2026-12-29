@@ -9,31 +9,18 @@ gateway:
     apex: {hostname: vilnacrm.com, namespaces: [holding-page, release-report, website]}
     www: {hostname: www.vilnacrm.com, namespaces: [holding-page, website]}
     app: {hostname: app.vilnacrm.com, namespaces: [crm, holding-page]}
-    # Without a public name until `api` is in the hosts of the tunnel (docs/edge.md).
-    api: {hostname: api.vilnacrm.com, namespaces: [api-gateway]}
-  loadNamespaces: [website, crm, api-gateway]
+  loadNamespaces: [website, crm]
 traefik:
   # Entry point of the synthetic load. Both values are equal (ED010).
   ports:
     load:
       enabled: true
-      http:
-        middlewares: [drop-forwarded@file, drop-client-address@file]
   service:
     additionalServices:
       load: {enabled: true}
   providers:
     kubernetesGateway:
-      namespaces: [api-gateway, crm, edge, holding-page, release-report, website]
-    file:
-      content:
-        http:
-          middlewares:
-            # The gateway believes this header, and the load does not come from the tunnel.
-            drop-client-address:
-              headers:
-                customRequestHeaders:
-                  CF-Connecting-IP: ""
+      namespaces: [crm, edge, holding-page, release-report, website]
   deployment:
     replicas: 2
   podDisruptionBudget:

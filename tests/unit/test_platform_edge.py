@@ -1339,15 +1339,16 @@ def test_check_renders_both_environments_enabled(cluster: Cluster) -> None:
     assert plain == values * 2
     guard = cluster.switches[2]["providers"]["kubernetesCRD"]
     assert guard["namespaces"] == [pe.WEBSITES["test"]]
-    # Both environments have the host of the gateway, and prod is checked once more
-    # with its file.
+    # Test has the host of the gateway. Prod has it closed, and is checked once more
+    # with the file that opens it.
     edges = [item for item in cluster.switches if item]
     prepared = [
         edges[at]["providers"]["kubernetesGateway"]["namespaces"] for at in (4, 9, 10)
     ]
     assert "api-gateway-test" in prepared[0]
-    for prod in prepared[1:]:
-        assert "api-gateway" in prod and pe.REPORT in prod
+    closed, opened = prepared[1:]
+    assert "api-gateway" not in closed and pe.REPORT in closed
+    assert "api-gateway" in opened and pe.REPORT in opened
     https = cluster.switches[3]
     assert https["ports"]["load"] == {"enabled": False}
     assert https["ports"]["websecure"]["enabled"] is True

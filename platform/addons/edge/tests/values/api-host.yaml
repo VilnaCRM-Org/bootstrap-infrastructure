@@ -1,5 +1,5 @@
-# The lines that admit the gateway as the owner of the public host `api` of prod. They also stand
-# in values-prod.yaml (docs/edge.md, "The host api").
+# The lines that admit the gateway as the owner of the public host `api` of prod. values-prod.yaml
+# is without them while the host is closed (docs/edge.md, "The host api").
 # scripts/platform_edge.py checks the edge with this file.
 gateway:
   listeners:
