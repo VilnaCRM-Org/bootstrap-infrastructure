@@ -663,7 +663,7 @@ first, and [what must be seen before the apply](backend-launch.md#the-host-api).
    every limit per address could then be passed by.
 5. Run the [checks of the gateway](#api-gateway), and merge the same day, before the drift check at 01:43 UTC. **Merge also after a failed proof**, once
    the host is closed: the record exists, and without the merge the drift check fails and the next preview of prod too.
-6. Start the promotions again.
+6. Start the promotions of the gateway again, **not those of user-service** ([why](service-release.md#before-the-api-is-public)).
 
 Way back, in both: `api` cannot simply leave `hosts`, since its record is protected. **[Close the host](edge.md#close-the-host-api)
 at the edge:** it answers 404. That restarts Traefik once, for all hosts. In test only a request with a login sees that 404. Without one the login page still comes, and so the site probe reports nothing. To remove the name, use the steps for a record above.

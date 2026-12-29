@@ -456,7 +456,9 @@ passes nothing on, so no data can come in. **The gateway does not limit these re
 
 **A release of user-service registers the routes by itself, as the last step of its rollout, and with them the sign-up without a
 login.** Nothing asks again at that moment. The only switch in Git is `routeRegister.enabled` in `deploy/chart/values-prod.yaml` of user-service. **It was
-`true` on 2026-12-29.** So it must be `false` in a release before the name opens, and stays so until all of this is there:
+`true` on 2026-12-29.** So while the name is open, no release of user-service may reach prod: its variable
+`USER_SERVICE_PROMOTION_AUTOMATION_ENABLED` is `false`, and an issue `hold-prod` is open in its repository. Before that is lifted, a release with
+`routeRegister.enabled: false` for prod comes first. Both stay until all of this is there:
 
 - somebody gets the [alerts of prod](observability.md#slack);
 - the locked copy of the databases and a tried restore, package 7 of the [plan](../specs/issue-356-api-gateway-launch/plan.md);
