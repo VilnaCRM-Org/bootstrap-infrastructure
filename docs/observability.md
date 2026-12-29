@@ -374,9 +374,9 @@ but fixed GET requests. The port also has `/flags`, `/metrics` and `/-/reload`, 
 the same rule files again; vmalert has no route that changes a rule and no secret in its flags.
 Somebody has to open the page.
 
-**In test also a message in Slack** ([below](#slack)).
+**In test and prod also a message in Slack** ([below](#slack)).
 
-**In prod nobody gets a message yet.** Alertmanager has the receiver `none` there, which has no target. This does not
+Where Alertmanager has the receiver `none` (the local cluster), which has no target, nobody gets a message. This does not
 affect the analysis of a canary, which reads the store. While it is so, the alert
 `AlertsReachNobody` fires all the time. Setting `alertmanager.receiver` to nothing or
 to another name fails the render.
@@ -386,7 +386,7 @@ release workflow sees a waiting canary from outside. Only nobody gets a message.
 
 ### Turn on a receiver
 
-Slack is on in test, everything else is prepared and off. Three are possible, together or alone:
+Slack is on in test and prod, everything else is prepared and off. Three are possible, together or alone:
 
 - **GitHub issues** (`alertmanager.issues.enabled: true`): see [Alert bridge](alert-bridge.md).
 - **Slack** (`alertmanager.receiver: slack` and `alertmanager.slack.channel`): one message for
@@ -402,8 +402,7 @@ values file or into `configRawYaml`: Git is public.
 #### Slack
 
 The messages go to `#platform-events`, for test and prod alike. The add-on `alert-receiver` carries the sealed address, one
-for each cluster. Steps 1 to 3 are done for both, step 5 for test. Before step 5 in prod, step 4 must have passed there and
-the message of test must have arrived.
+for each cluster. Steps 1 to 3 and 5 are done for both. Step 6 is open: `testAlert` goes out again in a later change.
 
 **What restarts:** only the pod of Alertmanager, once, at step 5. Rules are read again without a restart, so step 6 restarts
 nothing. While the pod starts, no message goes out, not even about a canary that waits. So start step 5 when no canary runs.

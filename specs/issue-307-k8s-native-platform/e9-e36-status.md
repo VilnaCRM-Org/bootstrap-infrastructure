@@ -48,7 +48,7 @@ is a proposal, and the owner decides ([list](#proposed-drops)).
 | S36.14 (#696) Second copy of the backups | Waits | The databases. The etcd copy is checked by `R2 Backup Inventory` |
 | S36.15 (#697) Log archive | Built, off | Waits for a look at the healthy store of prod, and for a token right ([Edge and logs](edge-logs-status.md)) |
 | S36.16 (#698) API server audit log | Waits | S9.3. It needs new node configuration, so a reinstall |
-| S36.17 (#699) Slack messages | On in test, prod is next | The sealed addresses are in `alert-receiver`, on in both, and the checks allow them. The receiver is on in test with a test alert. Next: the same in prod ([steps](../../docs/observability.md#turn-on-a-receiver)). Deploy messages follow later |
+| S36.17 (#699) Slack messages | On in test and prod | The sealed addresses are in `alert-receiver`, on in both, and the checks allow them. The receiver is on in both with a test alert. Next: take the test alert out ([steps](../../docs/observability.md#turn-on-a-receiver)). Deploy messages follow later |
 | S36.18 (#700) Platform dashboards | Done for what exists | This pull request: platform and edge, on in test and prod. Databases, Kafka and cost follow with their exporters |
 | S36.19 (#701) Dashboard per service | Partly done | This pull request: the dashboard of the website, and one for the CRM, rendered by the add-on for each entry of `services` and not by the library chart (amendment of ADR-31, accepted on 2026-12-24). A check fails for a deployed service without a dashboard. The duration of a deploy is the time of the sync of Argo CD, without the canary after it. Open: a look at the panel with real data |
 | S36.20 (#702) Previews | Waits | The frontends |
@@ -99,8 +99,8 @@ Only the owner decides; S36.33 is decided. Each one made sense only with AWS, or
 
 ## Decisions for the owner
 
-1. **Alert receiver:** the Slack channel is `#platform-events`, on in test; in prod nobody gets a message yet. Open: which monitor
-   outside for the heartbeat and a check of the website each minute.
+1. **Alert receiver:** Slack is decided (`#platform-events`). Open: which monitor outside for the
+   heartbeat and a check of the website each minute.
 2. **Rate limit:** the recommendation is a rate limiting rule at Cloudflare in `pulumi/clusters`,
    in a pull request of its own. It stops a flood before the server. The Free plan has one such rule with
    a short window, so the numbers of S36.8 would change; check the terms of the plan first. Prod already uses that one rule

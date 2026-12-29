@@ -53,12 +53,11 @@ The first three must be seen before the public name, the last one directly after
 The [gateway check](../../docs/gateway-check.md#the-conditions-before-the-public-name) proves condition 2 and one part of
 condition 3 once it has run in test, and names what proves the rest.
 
-**Proposed on 2026-12-29, waits for the owner.** In the conditions 3 and 4 the way back is to
+**Accepted by the owner on 2026-12-30, as the main session reports.** In the conditions 3 and 4 the way back is to
 [close the host at the edge](../../docs/edge.md#close-the-host-api). The route cannot be taken away: the chart of the gateway always renders
-it, and Argo CD puts a deleted one back. Until the owner answers, the accepted text above stands. The launch steps and runbooks already say "close
-the host", because the accepted way has no working steps.
+it, and Argo CD puts a deleted one back. This replaces the text above.
 
-**Open, waits for the owner too:** a request to a path without a route has no limit in the gateway, because its limits start after a route
+**Open, waits for the owner:** a request to a path without a route has no limit in the gateway, because its limits start after a route
 matched. The limit of the gateway itself, 2,000 requests a second for each address, is not shown by the conditions; a
 [test by hand](../../docs/gateway-check.md#the-limit-of-the-gateway-itself) exists.
 

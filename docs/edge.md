@@ -462,16 +462,19 @@ user-service must be there. Use networks with different public addresses, for ex
 
 ```bash
 HOST=api.vilnacrmtest.com
+# Only the host of test gets the token.
+token=""
+[ "$HOST" = api.vilnacrmtest.com ] && token="cf-access-token: ${CF_ACCESS_TOKEN}"
 reset() {
   curl -4 -s -o /dev/null -w '%{http_code}\n' "https://${HOST}/api/reset-password" -H 'Content-Type: application/json' "$@" \
-    -H @<(printf '%s\n' "${CF_ACCESS_TOKEN:+cf-access-token: ${CF_ACCESS_TOKEN}}") -d "{\"email\":\"probe-$(openssl rand -hex 8)@example.com\"}"
+    -H @<(printf '%s\n' "$token") -d "{\"email\":\"probe-$(openssl rand -hex 8)@example.com\"}"
 }
 for i in 1 2 3 4 5 6; do reset; done
 for name in CF-Connecting-IP CF_Connecting_IP True-Client-IP X-Forwarded-For X-Real-IP X_Real_IP; do reset -H "$name: 198.51.100.66"; done
 reset -H 'Forwarded: for=198.51.100.66'
 ```
 
-Then at once on the other networks, with the same `HOST` and `reset() {…}`:
+Then at once on the other networks, with the same `HOST`, `token` and `reset() {…}`:
 
 - Test: one `reset` on the second network.
 - Prod: the loop of six on the second network, then one `reset` on the third. Prod has two Traefik pods and two `cloudflared` pods. If the gateway
@@ -507,7 +510,7 @@ Between this and the first route of the gateway, the host answers 404. Nothing o
 
 ### Close the host api
 
-This is the way back after the name is public. It is [proposed](../specs/issue-356-api-gateway-launch/coraza.md#conditions) and waits for the owner,
+This is the way back after the name is public. The owner [accepted it](../specs/issue-356-api-gateway-launch/coraza.md#conditions) on 2026-12-30,
 in place of taking away the route. The host answers 404, the gateway keeps running, and the record stays. The route itself cannot go: the
 chart of the gateway always renders it, and Argo CD puts a deleted one back. So the edge stops admitting it, with one pull request:
 

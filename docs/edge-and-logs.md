@@ -363,8 +363,8 @@ the same port. `iam-control` of the API gateway has a rule of its own, in test o
 
 Alerts: a collector or the store does not answer for 10 minutes, lines are dropped, the audit
 log of a node grows by more than 40 MB in an hour, lines wait for the bucket and none leaves
-for an hour. In test they go to Slack and to the status page. **For prod nobody gets a message**,
-because its Alertmanager has no receiver yet ([Observability](observability.md#who-sees-an-alert)).
+for an hour. In test and prod they go to Slack, and in test the status page shows them too
+([Observability](observability.md#who-sees-an-alert)).
 
 When the collector is down, programs go on, and it reads the rest later, also from a rotated
 file. Lines are lost when the node has compressed or deleted their file in the meantime, or
