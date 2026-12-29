@@ -1,6 +1,7 @@
-# Off until the drill of test has passed. In prod it only restores and reads the copy: without
-# `compare` no step connects to `pg`, and no rule lets the drill reach it.
-enabled: false
+# In prod the drill only restores and reads the copy: without `compare` no step connects to
+# `pg`, and no rule lets the drill reach it. Every day until the first ones have passed, then
+# once a week (docs/runbooks/postgres-restore-drill.md).
+enabled: true
 restoreDrill:
   drills:
-    latest: {schedule: "17 2 * * 0"}
+    latest: {schedule: "17 17 * * *"}

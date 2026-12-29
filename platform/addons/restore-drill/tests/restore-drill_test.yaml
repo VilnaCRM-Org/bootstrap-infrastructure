@@ -122,16 +122,23 @@ tests:
       - matchRegex: {path: data.users, pattern: count.*pg_tables}
       - matchRegex: {path: data.gateway, pattern: count.*pg_tables}
       - notExists: {path: data.core}
-  - it: runs every hour in test and compares
+  - it: runs every week in test and compares
     values: [../values-test.yaml]
     documentSelector: {path: metadata.name, value: restore-drill-latest}
     asserts:
-      - equal: {path: spec.schedule, value: "17 * * * *"}
+      - equal: {path: spec.schedule, value: "17 2 * * 0"}
       - lengthEqual: {path: spec.jobTemplate.spec.template.spec.initContainers, count: 4}
-  - it: is off in prod until test has passed
+  - it: runs in prod every day for now, and never reaches pg
+    values: [../values-prod.yaml]
+    documentSelector: {path: metadata.name, value: restore-drill-latest}
+    asserts:
+      - equal: {path: spec.schedule, value: "17 17 * * *"}
+      - lengthEqual: {path: spec.jobTemplate.spec.template.spec.initContainers, count: 2}
+      - contains: {path: "spec.jobTemplate.spec.template.spec.containers[0].command", content: --alone}
+  - it: has no way to pg in prod
     values: [../values-prod.yaml]
     asserts:
-      - hasDocuments: {count: 0}
+      - notEqual: {path: metadata.name, value: restore-drill-source}
   - it: writes only into the namespace of the databases
     values: [restore-drill_on.yaml]
     asserts:

@@ -109,6 +109,8 @@ def compare_tables(
         found = restored.tables.get(name)
         if found is None and name in after.tables:
             problems.append(f"{name} is missing")
+        elif lost_rows(name, before, restored, after):
+            problems.append(f"{name} lost more rows than were written meanwhile")
         elif after.tables.get(name) != wanted:
             continue  # it changed during the drill, so there is no fixed value
         elif found == wanted:
@@ -121,6 +123,14 @@ def compare_tables(
                 f"the source has {wanted[0]}"
             )
     return problems, equal
+
+
+def lost_rows(name: str, before: State, restored: State, after: State) -> bool:
+    """Return whether a table in use lost rows that no write can explain."""
+    nothing = (0, 0)
+    kept = min(before.tables[name][0], after.tables.get(name, nothing)[0])
+    writes = after.writes.get(name, 0) - before.writes[name]
+    return 0 < writes < kept - restored.tables.get(name, nothing)[0]
 
 
 def compare(before: State, restored: State, after: State) -> tuple[list[str], int]:
