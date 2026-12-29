@@ -3,6 +3,12 @@ values: [../values.yaml, ../values-prod.yaml, values/no-load.yaml]
 set: {enabled: true}
 release: {name: edge, namespace: edge}
 tests:
+  - it: has no web application firewall with the committed values
+    values: [../values.yaml, ../values-prod.yaml]
+    template: templates/waf.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+
   - it: renders nothing with the committed values
     set: {enabled: false}
     asserts:

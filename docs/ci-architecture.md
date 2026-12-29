@@ -78,7 +78,7 @@ also after an earlier check failed, so one run shows every failure.
 | `Security scans` | `make test-secrets` (always), `make test-deps-security`, `make test-bandit` |
 | `Workflow and file lint` | `make test-actionlint`, `make test-yaml`, `make test-dockerfile` |
 | `Platform checks` (not required) | `make test-platform-tree`, `make test-platform-tenancy`, `make test-platform-versions`, `make test-platform-guardrails`, `make test-platform-upkeep` |
-| `Lint and test library chart` (not required) | `make test-library-chart`; for a change of `components/`, on the host: `make test-github-verify`, `make test-ab-analysis` |
+| `Lint and test library chart` (not required) | `make test-library-chart`; for a change of `components/`, on the host: `make test-github-verify`, `make test-edge-waf`, `make test-ab-analysis`, `make test-alert-bridge` |
 
 `Cost delta and controls` (not required) runs beside them without Docker: the [cost delta and the
 registers](platform-guardrails.md#cost-delta) need only the standard library.

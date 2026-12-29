@@ -12,6 +12,7 @@ with the proxy, of prod. No values file of the edge turns on an access log, and 
 | Cache rules of the frontends | `contabo-clusters:edgeCdn` | Cloudflare | `enabled: false` |
 | Audit log of the API server | `contabo-clusters:apiAudit` | node, at its next reinstall | remove the key, reinstall |
 | Access log of the edge | `traefik.accessLog` of the edge add-on | Traefik | remove the values |
+| Coraza behind Traefik | `waf.enabled` of the edge add-on | cluster | [Way back](edge-waf.md#way-back) |
 | Log store and collector | `platform/addons/logs` | cluster | [Remove the log store](#remove-the-log-store), after [the gateway](#let-the-api-gateway-read) |
 | Reading the blocked requests from Cloudflare | `blocks.enabled` of that chart | cluster, one pod | `false` |
 | Way for `iam-control` of the API gateway to the log store, test only | `gateway.enabled` of that chart | network policy | `false`, see [below](#let-the-api-gateway-read) |

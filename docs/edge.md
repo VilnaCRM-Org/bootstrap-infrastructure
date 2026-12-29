@@ -87,6 +87,11 @@ read Middlewares in the namespaces of `shadow.namespaces`. It is off in all envi
 [Shadow canary](shadow-canary.md) describes it. ED011 checks that the guard and the reading of Middlewares are on
 together, that only Traefik reaches the guard, that it reaches nothing, and that each token has a date for its alert.
 
+## Web application firewall
+
+Coraza with the OWASP Core Rule Set is prepared in detection mode and off. [Web application firewall of the edge](edge-waf.md) has the
+design, the switch-on, what must be seen before it blocks, and the way back.
+
 ## Client address
 
 On 2026-12-23 the owner [accepted](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/375#issuecomment-8010038738)

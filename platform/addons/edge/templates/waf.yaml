@@ -1,0 +1,120 @@
+{{- if and .Values.enabled .Values.waf.enabled }}
+{{- $labels := dict "app.kubernetes.io/name" "edge-waf" "app.kubernetes.io/instance" .Release.Name }}
+{{- $replicas := int .Values.waf.replicas }}
+# The web application firewall (S36.7, docs/edge-waf.md). It gets a copy of every request
+# from Traefik and answers 200 or, in the mode block, 403. It may reach nothing, and its log
+# has no path, address, body or value of a request.
+apiVersion: v1
+kind: Service
+metadata:
+  name: edge-waf
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- toYaml $labels | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- toYaml $labels | nindent 4 }}
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: edge-waf
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- toYaml $labels | nindent 4 }}
+spec:
+  replicas: {{ $replicas }}
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      {{- toYaml $labels | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- toYaml $labels | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      {{- if gt $replicas 1 }}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              {{- toYaml $labels | nindent 14 }}
+      {{- end }}
+      containers:
+        - name: waf
+          image: {{ .Values.waf.image }}
+          imagePullPolicy: IfNotPresent
+          args:
+            - --listen=:8080
+            - --mode={{ .Values.waf.mode }}
+            # The same as maxBodySize of the middleware.
+            - --max-body=65536
+            # Only these names may get into the log.
+            - --hosts={{ include "edge.wafHosts" . }}
+          env:
+            # Together they keep a flood of large bodies from taking the node (docs/edge-waf.md).
+            - name: GOMAXPROCS
+              value: "1"
+            - name: GOMEMLIMIT
+              value: 70MiB
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+          resources:
+            {{- toYaml .Values.waf.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: edge-waf
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    {{- toYaml .Values.syncAnnotations.access | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- toYaml $labels | nindent 6 }}
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "edge.traefikSelector" . | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: 8080
+  egress: []
+{{- end }}

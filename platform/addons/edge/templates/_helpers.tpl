@@ -178,6 +178,110 @@ the Traefik chart has no value for it.
 {{- end -}}
 {{- end -}}
 
+{{/*
+What Traefik needs for the firewall (S36.7, docs/edge-waf.md). ForwardAuth refuses a request
+when its server fails, so it asks Traefik itself on a loopback entry point. The router
+there asks the firewall and turns every answer but 403 into 200. So a firewall that is
+down or slow lets requests pass.
+*/}}
+{{- define "edge.wafArguments" -}}
+{{- $arguments := list "--entryPoints.waf.address=127.0.0.1:8002/tcp" "--entryPoints.waf.forwardedHeaders.trustedIPs=127.0.0.1/32" "--entryPoints.waf.observability.accessLogs=false" "--entryPoints.waf.transport.lifeCycle.requestAcceptGraceTimeout=10s" -}}
+{{- ternary $arguments list .Values.waf.enabled | toJson -}}
+{{- end -}}
+
+{{- define "edge.wafHosts" -}}
+{{- $hosts := list -}}
+{{- range $listener := .Values.gateway.listeners -}}
+{{- $hosts = append $hosts $listener.hostname -}}
+{{- end -}}
+{{- $hosts | compact | uniq | sortAlpha | join "," -}}
+{{- end -}}
+
+{{- define "edge.wafContent" -}}
+middlewares:
+  # Traefik holds the body of each request in memory for the firewall, so the requests in
+  # flight need a limit: for one address, and for all. For all works because drop-forwarded
+  # deletes this header first, so every request has the same key. Traefik counts for each
+  # router alone (docs/edge-waf.md).
+  waf-share:
+    inFlightReq:
+      amount: 50
+      sourceCriterion: {requestHeaderName: CF-Connecting-IP}
+  waf-room:
+    inFlightReq:
+      amount: 100
+      sourceCriterion: {requestHeaderName: Forwarded}
+  waf:
+    forwardAuth:
+      address: http://127.0.0.1:8002/inspect
+      trustForwardHeader: false
+      forwardBody: true
+      maxBodySize: 65536
+      maxResponseBodySize: 1024
+  # Everything but a clear 403 becomes the 200 of Traefik's own ping.
+  waf-open:
+    errors:
+      status: ["201-402", "404-599"]
+      statusRewrites: {"201-599": 200}
+      service: ping@internal
+routers:
+  waf: {entryPoints: [waf], rule: Path(`/inspect`), middlewares: [waf-open], service: edge-waf}
+services:
+  edge-waf:
+    loadBalancer:
+      passHostHeader: false
+      serversTransport: waf
+      servers: [{url: "http://edge-waf.edge.svc.cluster.local:8080"}]
+serversTransports:
+  waf:
+    forwardingTimeouts: {dialTimeout: 250ms, responseHeaderTimeout: 1s}
+{{- end -}}
+
+{{- define "edge.validateWaf" -}}
+{{- $waf := .Values.waf -}}
+{{- $t := .Values.traefik -}}
+{{- $http := $t.providers.file.content.http -}}
+{{- $got := dict "middlewares" (pick $http.middlewares "waf" "waf-room" "waf-share" "waf-open") -}}
+{{- range $part := list "routers" "services" "serversTransports" -}}
+{{- $_ := set $got $part (index $http $part | default dict) -}}
+{{- end -}}
+{{- $want := dict "middlewares" dict "routers" dict "services" dict "serversTransports" dict -}}
+{{- if $waf.enabled -}}
+{{- $want = include "edge.wafContent" . | fromYaml -}}
+{{- end -}}
+{{/* Through YAML, so that a number has the same type on both sides. */}}
+{{- if ne (toYaml $got | fromYaml | toJson) (toJson $want) -}}
+{{- fail (ternary "waf.enabled needs the file provider values of tests/values/waf.yaml, unchanged" "traefik.providers.file.content.http has parts of the firewall, and waf.enabled is false" $waf.enabled) -}}
+{{- end -}}
+{{- range $name := list "web" "websecure" -}}
+{{- $port := index $t.ports $name -}}
+{{- $chain := ($port.http).middlewares | default list -}}
+{{- $asked := hasPrefix "drop-forwarded@file,waf-share@file,waf-room@file,waf@file" (join "," $chain) -}}
+{{- if and (ne $port.enabled false) (or (ne $asked $waf.enabled) (ne (contains "waf" (join "," $chain)) $waf.enabled)) -}}
+{{- fail (printf "traefik.ports.%s must start with the middlewares drop-forwarded@file, waf-share@file, waf-room@file and waf@file while waf.enabled is true, and have none of the firewall while it is false" $name) -}}
+{{- end -}}
+{{- end -}}
+{{- if $waf.enabled -}}
+{{- if not (has $waf.mode (list "detect" "block")) -}}
+{{- fail "waf.mode must be detect or block" -}}
+{{- end -}}
+{{- if not (regexMatch "^[a-z0-9.-]+/[a-z0-9./_-]+:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}$" (toString $waf.image)) -}}
+{{- fail "waf.image must be registry/name:tag@sha256:<digest> of components/edge-waf" -}}
+{{- end -}}
+{{- $limit := (($t.resources).limits).memory | default "" | toString -}}
+{{- if or (not (regexMatch "^[0-9]+Mi$" $limit)) (lt (trimSuffix "Mi" $limit | int) 512) -}}
+{{- fail "traefik.resources.limits.memory must be at least 512Mi, written in Mi, while waf.enabled is true: Traefik holds the bodies" -}}
+{{- end -}}
+{{- if lt (int $waf.replicas) 1 -}}
+{{- fail "waf.replicas must be at least 1: without a pod every request passes uninspected" -}}
+{{- end -}}
+{{- $memory := ((($waf.resources).limits).memory) | default "" | toString -}}
+{{- if or (not (regexMatch "^[0-9]+Mi$" $memory)) (lt (trimSuffix "Mi" $memory | int) 96) -}}
+{{- fail "waf.resources.limits.memory must be at least 96Mi, written in Mi" -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
 {{/* CEL test for the reviewed hostPort exemptions; `false` when there is none. */}}
 {{- define "edge.hostPortExemptions" -}}
 false
@@ -215,8 +319,9 @@ variables.hostPorts.all(ports, ports.all(p, p.hostPort in {{ toJson $ports }} &&
 {{- end -}}
 {{/* The Traefik chart itself adds the key `default` to this map while it renders. */}}
 {{- $services := omit ($t.service.additionalServices | default dict) "default" "load" -}}
-{{- if ne (toJson ($t.additionalArguments | default list)) (include "edge.shadowArguments" .) -}}
-{{- fail (printf "traefik.additionalArguments must be %s" (include "edge.shadowArguments" .)) -}}
+{{- $arguments := concat (include "edge.shadowArguments" . | fromJsonArray) (include "edge.wafArguments" . | fromJsonArray) | default list | toJson -}}
+{{- if ne (toJson ($t.additionalArguments | default list)) $arguments -}}
+{{- fail (printf "traefik.additionalArguments must be %s" $arguments) -}}
 {{- end -}}
 {{- if or $t.hostNetwork $services $t.extraObjects -}}
 {{- fail "traefik.hostNetwork, extraObjects and service.additionalServices other than load are not allowed" -}}
@@ -240,6 +345,7 @@ variables.hostPorts.all(ports, ports.all(p, p.hostPort in {{ toJson $ports }} &&
 {{- include "edge.validateTls" . -}}
 {{- include "edge.validateAccessLog" . -}}
 {{- include "edge.validateShadow" . -}}
+{{- include "edge.validateWaf" . -}}
 {{- if or ($web.forwardedHeaders).insecure ($web.forwardedHeaders).trustedIPs -}}
 {{- fail "traefik.ports.web.forwardedHeaders must trust nobody" -}}
 {{- end -}}

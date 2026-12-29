@@ -1,0 +1,66 @@
+# Turns on the web application firewall in detection mode (docs/edge-waf.md), on top of an
+# environment's values with the entry point of the load. The digest is a placeholder: no
+# image is published yet. scripts/platform_edge.py and tests/docker/edge-waf check this file.
+waf:
+  enabled: true
+  image: ghcr.io/vilnacrm-org/edge-waf:v0.1.0@sha256:0000000000000000000000000000000000000000000000000000000000000001
+traefik:
+  additionalArguments:
+    - --entryPoints.waf.address=127.0.0.1:8002/tcp
+    - --entryPoints.waf.forwardedHeaders.trustedIPs=127.0.0.1/32
+    # Else an access log would have two lines for each request.
+    - --entryPoints.waf.observability.accessLogs=false
+    # Longer than that of `web`, whose last requests still need it when a pod stops.
+    - --entryPoints.waf.transport.lifeCycle.requestAcceptGraceTimeout=10s
+  # It holds the bodies (docs/edge-waf.md). The request for memory stays.
+  resources:
+    limits:
+      memory: 512Mi
+  ports:
+    web:
+      http:
+        middlewares: [drop-forwarded@file, waf-share@file, waf-room@file, waf@file]
+    load:
+      http:
+        middlewares: [drop-forwarded@file, waf-share@file, waf-room@file, waf@file, drop-client-address@file]
+  providers:
+    file:
+      content:
+        http:
+          middlewares:
+            # Traefik holds the body of each request in memory for the firewall, so the requests in
+            # flight need a limit: for one address, and for all. For all works because drop-forwarded
+            # deletes this header first, so every request has the same key. Traefik counts for each
+            # router alone (docs/edge-waf.md).
+            waf-share:
+              inFlightReq:
+                amount: 50
+                sourceCriterion: {requestHeaderName: CF-Connecting-IP}
+            waf-room:
+              inFlightReq:
+                amount: 100
+                sourceCriterion: {requestHeaderName: Forwarded}
+            waf:
+              forwardAuth:
+                address: http://127.0.0.1:8002/inspect
+                trustForwardHeader: false
+                forwardBody: true
+                maxBodySize: 65536
+                maxResponseBodySize: 1024
+            # Everything but a clear 403 becomes the 200 of Traefik's own ping.
+            waf-open:
+              errors:
+                status: ["201-402", "404-599"]
+                statusRewrites: {"201-599": 200}
+                service: ping@internal
+          routers:
+            waf: {entryPoints: [waf], rule: Path(`/inspect`), middlewares: [waf-open], service: edge-waf}
+          services:
+            edge-waf:
+              loadBalancer:
+                passHostHeader: false
+                serversTransport: waf
+                servers: [{url: "http://edge-waf.edge.svc.cluster.local:8080"}]
+          serversTransports:
+            waf:
+              forwardingTimeouts: {dialTimeout: 250ms, responseHeaderTimeout: 1s}

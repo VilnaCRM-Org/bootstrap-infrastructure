@@ -30,7 +30,7 @@ code of the gateway, and its log lines.
 | B. Coraza in blocking mode first | Meets ADR-27 | Traefik has no built-in WAF. It needs a third-party plugin or a proxy of our own, both untested here (ADR-52, open point 3). S36.7 asks for 5 days of work and 7 days in detection mode. It then sits in front of the website and the CRM too, and an error there stops all hosts |
 | C. Coraza in detection mode first | Shows false alarms early | Blocks nothing, so the name is not safer, and it costs the same work |
 
-About 77 MiB of memory for each edge pod is an earlier estimate and was not measured. Prod has two edge pods.
+About 77 MiB of memory for each edge pod is an earlier estimate and was not measured. (Measured on 2026-12-29: 41 to 70 MiB, `docs/edge-waf.md`.) Prod has two edge pods.
 
 ## Conditions
 

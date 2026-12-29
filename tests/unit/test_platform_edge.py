@@ -273,6 +273,91 @@ def test_each_defect_of_the_guard_is_reported(name: str) -> None:
     assert rule in rules_of(docs)
 
 
+def waf_documents(env: str = "prod") -> list[dict[str, Any]]:
+    """The render with the entry point of the load and the firewall."""
+    docs = load_documents(env)
+    pod(docs)["containers"][0]["args"] += [
+        "--entryPoints.waf.address=127.0.0.1:8002/tcp",
+        "--entryPoints.web.http.middlewares=drop-forwarded@file,"
+        + ",".join(pe.WAF_CHAIN),
+        "--entryPoints.load.http.middlewares=drop-forwarded@file,"
+        + ",".join(pe.WAF_CHAIN),
+    ]
+    name = "edge-waf"
+    way = {"podSelector": {"matchLabels": {"app.kubernetes.io/name": name}}}
+    spec(docs, "NetworkPolicy")["egress"].append({"to": [way], "ports": [tcp(8080)]})
+    traefik = {"podSelector": {"matchLabels": dict(LABELS)}}
+    policy = {"ingress": [{"from": [traefik], "ports": [tcp(8080)]}], "egress": []}
+    return [
+        *docs,
+        obj("v1", "Service", name, spec={"type": "ClusterIP"}),
+        obj("apps/v1", "Deployment", name, spec={}),
+        obj("networking.k8s.io/v1", "NetworkPolicy", name, spec=policy),
+    ]
+
+
+def waf_spec(docs: Any, kind: str) -> Any:
+    return pe._find(docs, kind, "edge-waf")["spec"]
+
+
+def argument(docs: Any, old: str, new: str) -> None:
+    args = pod(docs)["containers"][0]["args"]
+    args[:] = [item.replace(old, new) for item in args]
+
+
+@pytest.mark.parametrize("env", ["test", "prod"])
+def test_the_firewall_sees_every_request_and_only_traefik_reaches_it(env: str) -> None:
+    assert rules_of(waf_documents(env), env, load=True) == set()
+
+
+WAF_CHANGES: dict[str, tuple[str, Callable[[Any], None]]] = {
+    "the load is not inspected": (
+        "ED013",
+        lambda d: argument(d, "load.http.middlewares=drop-forwarded@file", ""),
+    ),
+    "the bodies have no limit": (
+        "ED013",
+        lambda d: argument(d, "waf-room@file,", ""),
+    ),
+    "an address may take all places": (
+        "ED013",
+        lambda d: argument(d, "waf-share@file,", ""),
+    ),
+    "asked but gone": (
+        "ED013",
+        lambda d: d.remove(pe._find(d, "Deployment", "edge-waf")),
+    ),
+    "entry point for other pods": (
+        "ED013",
+        lambda d: argument(d, "127.0.0.1:8002", ":8002"),
+    ),
+    "public firewall": (
+        "ED013",
+        lambda d: waf_spec(d, "Service").update(type="NodePort"),
+    ),
+    "firewall for everybody": (
+        "ED013",
+        lambda d: waf_spec(d, "NetworkPolicy")["ingress"][0].pop("from"),
+    ),
+    "firewall that calls out": (
+        "ED013",
+        lambda d: waf_spec(d, "NetworkPolicy").pop("egress"),
+    ),
+    "no way to the firewall": (
+        "ED004",
+        lambda d: spec(d, "NetworkPolicy")["egress"].pop(),
+    ),
+}
+
+
+@pytest.mark.parametrize("name", WAF_CHANGES)
+def test_each_defect_of_the_firewall_is_reported(name: str) -> None:
+    rule, change = WAF_CHANGES[name]
+    docs = waf_documents()
+    change(docs)
+    assert rule in rules_of(docs, load=True)
+
+
 def test_the_project_allows_the_tokens_only_while_a_guard_is_on() -> None:
     kind = {"group": "bitnami.com", "kind": "SealedSecret"}
     listed = PROJECT["spec"]["namespaceResourceWhitelist"]
@@ -1319,10 +1404,10 @@ def test_check_renders_both_environments_enabled(cluster: Cluster) -> None:
     assert pe.main(argv, pe.Deps(cluster)) == 0
     files = [(c[2], Path(c[-3]).name) for c in cluster.calls]
     assert files == [
-        *[("edge", "values-test.yaml")] * 5,
+        *[("edge", "values-test.yaml")] * 6,
         ("holding-page", "values-test.yaml"),
         ("release-report", "values-test.yaml"),
-        *[("edge", "values-prod.yaml")] * 6,
+        *[("edge", "values-prod.yaml")] * 7,
         ("holding-page", "values-prod.yaml"),
         ("release-report", "values-prod.yaml"),
     ]
@@ -1339,18 +1424,58 @@ def test_check_renders_both_environments_enabled(cluster: Cluster) -> None:
     assert plain == values * 2
     guard = cluster.switches[2]["providers"]["kubernetesCRD"]
     assert guard["namespaces"] == [pe.WEBSITES["test"]]
+    assert (
+        "waf" in cluster.switches[3]["providers"]["file"]["content"]["http"]["routers"]
+    )
     # Both environments have the host of the gateway, and prod is checked once more
     # with its file.
     edges = [item for item in cluster.switches if item]
     prepared = [
-        edges[at]["providers"]["kubernetesGateway"]["namespaces"] for at in (4, 9, 10)
+        edges[at]["providers"]["kubernetesGateway"]["namespaces"] for at in (5, 11, 12)
     ]
     assert "api-gateway-test" in prepared[0]
     for prod in prepared[1:]:
         assert "api-gateway" in prod and pe.REPORT in prod
-    https = cluster.switches[3]
+    https = cluster.switches[4]
     assert https["ports"]["load"] == {"enabled": False}
     assert https["ports"]["websecure"]["enabled"] is True
+
+
+def test_every_part_is_also_checked_beside_the_firewall(tmp_path: Path) -> None:
+    waf = pt._load_yaml_file(ROOT / pe.WAF_VALUES)
+    target = tmp_path / pe.WAF_VALUES
+    target.parent.mkdir(parents=True)
+    target.write_text(yaml.safe_dump(waf), encoding="utf-8")
+    set_values(tmp_path, "edge", "values", {"waf": {"enabled": False}})
+    set_values(tmp_path, "edge", "values-prod", {})
+    set_values(tmp_path, "edge", "values-test", {"waf": {"enabled": True}})
+    part = {
+        "traefik": {
+            "additionalArguments": ["--first"],
+            "ports": {
+                "load": {"enabled": False},
+                "web": {"http": {"middlewares": ["drop@file", "waf@file"]}},
+                "websecure": {"http": {"middlewares": ["drop@file", "last@file"]}},
+            },
+        }
+    }
+    before = copy.deepcopy(part)
+    assert pe._beside_waf(tmp_path, "prod", part) == before
+    got = pe._beside_waf(tmp_path, "test", part)["traefik"]
+    assert part == before
+    more = waf["traefik"]["additionalArguments"]
+    assert got["additionalArguments"] == ["--first", *more]
+    assert got["ports"] == {
+        "load": {"enabled": False},
+        "web": {"http": {"middlewares": ["drop@file", "waf@file"]}},
+        "websecure": {
+            "http": {"middlewares": ["drop@file", *pe.WAF_CHAIN, "last@file"]}
+        },
+    }
+    # The values of the firewall itself stay as they are.
+    assert pe._beside_waf(tmp_path, "test", waf) == waf
+    plain = {"traefik": {"ports": {}}}
+    assert pe._beside_waf(tmp_path, "test", plain) == plain
 
 
 def test_a_secret_in_the_holding_page_render_is_reported(
