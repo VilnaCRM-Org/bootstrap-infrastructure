@@ -390,6 +390,9 @@ without repeats: 5 of 48,846 writes failed at a change of the leader, and writes
 0.25 s ([run 52388224682](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/runs/52388224682)). The CPU limit was not the cause: 4.5 CPUs are more than the 4 of that
 runner, so it could not slow a broker down there. For the same reason the drill does not prove the limit for prod.
 
+The evidence also names each change of a leader or of the active controller up to 10 seconds before and after the longest pause
+(`leaders_around_it`, in seconds after its start), read from the metadata log when the writes are over. So the next long pause can be explained.
+
 user-service (pull request 627) sets `acks=all` and idempotence, and its outbox sends an event
 again when a write fails. Its delivery timeout is 5 s, so a crash can still fail a write there.
 

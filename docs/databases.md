@@ -234,6 +234,12 @@ The old primary sends the rest of its log (WAL) to R2 before it stops, and nobod
 The operator allows an hour for that. The chart allows a minute (`switchoverDelay: 60`); then the old primary
 is stopped at once. The same limit counts at a failover.
 
+**The minute is no hard cap.** When the standby that takes over lacks WAL, it waits until that arrives from the archive, or until an admin
+decides. With an R2 that does not answer this can take longer.
+
+**Keep both settings when you go back to an older version of the chart.** Without `switchover` the primary restarts in place under
+`stopDelay` (default 1,800 s), and with a silent R2 nobody could write for up to 30 minutes.
+
 Measured on 2026-12-29 ([run 52413626355](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/runs/52413626355)) with an archiver that is held still while the primary
 hands over: nobody could write for **71.4 s**, 442 rows were confirmed on `pg-rw` and 450 on `pg-pooler`, and none was lost.
 All instances were new after 117 s, and no segment waited any more on the old primary. The drill has no R2: it shows the

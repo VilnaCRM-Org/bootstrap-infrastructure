@@ -2,7 +2,7 @@
 #
 # Limits, requests, probes and tokens are here first and not in prod: when Argo CD does not
 # start, Git cannot repair it. When test has run with them, `configs` and all below `redis`
-# move to values.yaml, in the first pull request after this one
+# move to values.yaml, in a pull request of its own
 # (specs/cluster-audit-gates/architecture.md, "Argo CD: test first").
 #
 # Measured on 2026-12-29 in test and prod, at rest: controller 306 MiB, repo-server 179,

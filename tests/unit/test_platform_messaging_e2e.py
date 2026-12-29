@@ -78,6 +78,28 @@ def rendered_policies(_command: str) -> str:
     return "\n---\n".join(json.dumps(item) for item in items)
 
 
+def metadata(time: int, kind: str, **data: Any) -> str:
+    """Return a record as kafka-dump-log.sh prints it."""
+    record = f"payload: {json.dumps({'type': kind, 'version': 0, 'data': data})}"
+    if kind == "LeaderChange":
+        record = f"LeaderChange: {json.dumps(data)}"
+    head = f"| offset: 7 CreateTime: {time} keySize: -1 valueSize: 47 sequence: -1"
+    return f"{head} headerKeys: [] {record}\n"
+
+
+CHANGE = "PARTITION_CHANGE_RECORD"
+# The pause starts at 5000 and takes 2.4 seconds.
+LEADERS = (
+    metadata(100, "TOPIC_RECORD", name=me.STREAM, topicId="a")
+    + metadata(100, "TOPIC_RECORD", name="other", topicId="b")
+    + metadata(4500, CHANGE, partitionId=0, topicId="a", leader=-1)
+    + metadata(6000, "LeaderChange", version=0, leaderId=2)
+    + metadata(7100, CHANGE, partitionId=0, topicId="b", leader=2)
+    + metadata(7200, CHANGE, partitionId=0, topicId="a", leader=2)
+    + metadata(90000, CHANGE, partitionId=0, topicId="a", leader=0)
+)
+
+
 class Cluster:
     """Answers commands and keeps the clock."""
 
@@ -112,8 +134,9 @@ class Cluster:
             (r"memory.current", str(300 * 1024**2)),
             (r"no-label .*nc -z|9095", 1),
             (r"counts", "counts 6000 0 1 0"),
-            (r"grep producer_send_success", "lines 6000 pause 2400\n"),
-            (r"rollout\.done\); awk", "tried 9\nlines 7 pause 3\nkept 5 2\n"),
+            (r"kafka-dump-log", LEADERS),
+            (r"grep producer_send_success", "lines 6000 pause 2400 at 5000\n"),
+            (r"rollout\.done\); awk", "tried 9\nlines 7 pause 3 at 5000\nkept 5 2\n"),
             (r"wc -l", lambda _c: next(self.outbox)),
             (r"grep '\^event-'", "\n".join(f"event-{n}" for n in range(10))),
             (r"must-fail", "org.apache.kafka.common.errors.TimeoutException: x"),
@@ -507,16 +530,20 @@ FAILURES = [
     ("broker", r"counts", "", "no counts"),
     ("kafka-rollout", r"rollout\.pid\)", 1, "the producer ended too early"),
     ("kafka-rollout", r"grep producer_send_success", "", "no pause"),
+    ("kafka-rollout", r"kafka-dump-log", 1, "cannot read the changes of the leaders"),
     ("kafka-rollout", r"counts", "counts 9 0 0 1", "messages failed during the"),
     ("valkey-rollout", r"nohup|while ", 1, "the writer of the cache did not start"),
     ("valkey-rollout", r"\); awk", "", "the writer of the cache has no result"),
     (
         *("valkey-rollout", r"-client .*\); awk"),
-        *("tried 9\nlines 0 pause 0\nkept 0", "the cache took no key"),
+        *("tried 9\nlines 0 pause 0 at 5000\nkept 0", "the cache took no key"),
     ),
     (
         *("valkey-rollout", r"notification-service valkey-client .*\); awk"),
-        *("tried 9\nlines 9 pause 0\nkept 8", "the history lost keys in the rollout"),
+        *(
+            "tried 9\nlines 9 pause 0 at 5000\nkept 8",
+            "the history lost keys in the rollout",
+        ),
     ),
     ("broker", r"counts", "counts 0 0 0 0", "nothing was written"),
     ("quorum", r"must-fail", "", "with one broker succeeded"),
@@ -685,6 +712,9 @@ def test_a_rollout_goes_from_no_limit_to_the_limits_of_the_chart(
     )
     assert waits[0] < start < waits[1] < stop
     assert run.evidence[0]["longest_pause"] == pytest.approx(2.4)
+    # Not the other topic, and not what happened long before or after the pause.
+    leaders = ["-0.5 partition 0: -1", "1.0 controller: 2", "2.2 partition 0: 2"]
+    assert run.evidence[0]["leaders_around_it"] == leaders
     # A service repeats its writes, and the drill allows no failed one.
     assert "retries=2147483647" in cluster.calls[start]
 

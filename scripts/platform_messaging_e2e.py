@@ -800,9 +800,19 @@ def admin(tool: str, arguments: str) -> str:
 
 # Finds the longest time between two lines that begin with a time, in their order.
 PAUSE = (
-    "awk 'NR > 1 && $1 - p > g { g = $1 - p } { p = $1 }"
-    ' END { print "lines", NR, "pause", g + 0 }\''
+    "awk 'NR > 1 && $1 - p > g { g = $1 - p; a = p } { p = $1 }"
+    ' END { print "lines", NR, "pause", g + 0, "at", a == "" ? 0 : a }\''
 )
+# Every change of a leader, from the log in which the controllers write it down. It is
+# read after the rollout, so it costs the brokers nothing while a service writes.
+LEADERS = (
+    "KAFKA_HEAP_OPTS=-Xmx128m"
+    f" {BIN}/kafka-dump-log.sh --cluster-metadata-decoder --files"
+    ' "$(ls /data/kafka/__cluster_metadata-0/*.log | paste -sd , -)"'
+    " | grep 'LeaderChange\\|TOPIC_RECORD\\|\"leader\":'"
+)
+# How long before and after a pause a change of a leader is worth a look.
+AROUND = 10.0
 
 
 # The verifiable producer never repeats a write unless its settings say so. These are
@@ -837,17 +847,39 @@ def stop_producer(run: Run, name: str) -> None:
     expect(done, f"the producer ended too early: {text}")
 
 
-def longest_pause(run: Run, name: str) -> float:
-    """Return the longest time in seconds between two acknowledged messages."""
+def longest_pause(run: Run, name: str) -> tuple[float, int]:
+    """Return the longest time in seconds between two messages, and when it began."""
     script = (
         f"grep producer_send_success /tmp/{name}.log"
         " | sed 's/.*\"timestamp\":\\([0-9]*\\).*/\\1/' | sort -n"
         f" | {PAUSE}"
     )
     text = run.shell("user-service", KAFKA_CLIENT, script)[1]
-    found = re.search(r"pause (\d+)", text)
-    expect(found is not None, f"no pause: {text[-1500:]}")
-    return int(found.group(1)) / 1000 if found else 0.0
+    found = re.search(r"pause (\d+) at (\d+)", text)
+    if not found:
+        raise pt.E2EError(f"no pause: {text[-1500:]}")
+    return int(found[1]) / 1000, int(found[2])
+
+
+def leader_changes(run: Run, start: int, pause: float) -> list[str]:
+    """Return who became a leader around a pause, in seconds after its start."""
+    done, text = run.shell(KAFKA, "kafka-0", LEADERS)
+    expect(done, f"cannot read the changes of the leaders: {text[-1500:]}")
+    topics, found = {}, []
+    lines = re.findall(r"CreateTime: (\d+) .*? (LeaderChange|payload): (\{.*\})", text)
+    for time, kind, content in lines:
+        seconds = round((int(time) - start) / 1000, 3)
+        record = json.loads(content)
+        data = record.get("data", record)
+        if "name" in data:
+            topics[data["topicId"]] = data["name"]
+        elif not -AROUND <= seconds <= pause + AROUND:
+            continue
+        elif kind == "LeaderChange":
+            found.append(f"{seconds} controller: {data['leaderId']}")
+        elif topics.get(data["topicId"]) == STREAM:
+            found.append(f"{seconds} partition {data['partitionId']}: {data['leader']}")
+    return found
 
 
 def value_prefix(name: str) -> int:
@@ -945,8 +977,10 @@ def kafka_rollout_drill(run: Run) -> None:
     wait_for(run, "the replicas in sync", lambda: replicated(run), 300)
     stop_producer(run, "rollout")
     counts = acknowledged(run, "rollout")
-    pause = longest_pause(run, "rollout")
-    run.record("kafka rollout", **counts, seconds=seconds, longest_pause=pause)
+    pause, start = longest_pause(run, "rollout")
+    leaders = leader_changes(run, start, pause)
+    facts = {"longest_pause": pause, "leaders_around_it": leaders}
+    run.record("kafka rollout", **counts, seconds=seconds, **facts)
     expect(counts["failed"] == 0, f"messages failed during the rollout: {counts}")
 
 
@@ -1337,7 +1371,9 @@ def written_keys(run: Run, store: str) -> dict[str, Any]:
         f" | xargs -n 500 sh -c '{exists}' x)"
     )
     text = run.shell(user, VALKEY_CLIENT, script)[1]
-    found = re.search(r"tried (\d+)\s+lines (\d+) pause (\d+)\s+kept ([\d ]+)", text)
+    found = re.search(
+        r"tried (\d+)\s+lines (\d+) pause (\d+) at \d+\s+kept ([\d ]+)", text
+    )
     if not found:
         raise pt.E2EError(f"the writer of the {store} has no result: {text[-1500:]}")
     tried, wrote, pause = map(int, found.groups()[:3])

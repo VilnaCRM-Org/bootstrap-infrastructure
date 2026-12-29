@@ -7,7 +7,7 @@ reasons in full are in `platform/guardrails/reasons.yaml`. The names are those o
 | --- | --- | --- |
 | Findings | 119 | 117 |
 | Fixed by the first pull request | 69 | 54 |
-| Fixed by the three pull requests after it: the stores, and Argo CD in prod (32) | 6 | 42 |
+| Fixed by the four pull requests after it: the three stores, and Argo CD in prod (32) | 6 | 42 |
 | **Stay with a reason (this list)** | **40** | **17** |
 | Belong to user-service (below) | 4 | 4 |
 
