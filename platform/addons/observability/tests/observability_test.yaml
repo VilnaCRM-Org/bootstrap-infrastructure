@@ -309,6 +309,15 @@ tests:
     asserts:
       - failedTemplate:
           errorMessage: alertmanager.receiver must be set to none or slack
+  - it: prod sends to Slack with a test alert
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {enabled: true}
+    template: templates/alerting.yaml
+    documentIndex: 1
+    asserts:
+      - equal: {path: spec.secrets, value: [alertmanager-slack]}
+      - matchRegex: {path: spec.configRawYaml, pattern: '(?m)^\s+receiver: slack$'}
+      - matchRegex: {path: spec.configRawYaml, pattern: '(?m)^\s+channel: "#platform-events"$'}
   - it: the Alertmanager configuration has no target and no secret
     values: [../values.yaml, ../values-prod.yaml]
     set: {enabled: true, alertmanager.receiver: none, alertmanager.heartbeat.enabled: false}
@@ -374,7 +383,7 @@ tests:
         documentIndex: 12
   - it: kube-state-metrics reaches the API server also when only workloads are set
     values: [../values.yaml, ../values-prod.yaml]
-    set: {enabled: true, messaging: [], services: null, workloads: [user-service]}
+    set: {enabled: true, messaging: [], services: null, workloads: [user-service], alertmanager.testAlert: false}
     template: templates/networkpolicy.yaml
     documentSelector: {path: metadata.name, value: kube-state-metrics}
     asserts:
