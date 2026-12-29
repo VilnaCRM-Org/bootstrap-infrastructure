@@ -474,7 +474,7 @@ addons:
       path: platform/addons/observability
       # renovate: datasource=helm registryUrl=https://victoriametrics.github.io/helm-charts depName=victoria-metrics-operator addon=observability
       version: 0.69.0
-      digest: sha256:c42c8dbd409f12856d9feee1d69ab04eca992e1d66646efb9db33a953ffe997b
+      digest: sha256:e2de798bd1b8db9b2b6ad3d97fab1b5a276facd8f2ea359dfdae72d27d36e7f2
     released: 2026-11-27
     adopted: 2026-12-22
     images:
@@ -666,7 +666,7 @@ addons:
       path: platform/addons/alert-receiver
       upstream: false
       version: 0.1.0
-      digest: sha256:3244c3555e6cf4dde4509e4247355fc0587c5213a4cb46ab58ceddda5de4b8cd
+      digest: sha256:8d204b9747a4590948e40086d935611455e5d9b7fae1cc7a9a74d779678e2c8e
     # Own chart without images; released is the date of the pinned Kubernetes
     # 1.34.13, the only upstream it depends on.
     released: 2026-10-28
