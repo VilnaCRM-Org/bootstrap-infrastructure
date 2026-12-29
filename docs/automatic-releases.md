@@ -41,7 +41,7 @@ missing there. Do the settings below for it after step 9 of the [CRM launch](crm
 | Verify, open the pull request, wait for `release / Release shape`, merge | `release-pr.yml`, one run | A few minutes. The check takes about 90 seconds |
 | Canary in test | The cluster | About 10 minutes |
 | Start of `promote.yml` | The end of that run of `release-pr.yml` | Seconds, or after the run of `promote.yml` that still works |
-| Soak, then the write to `deploy/prod` | `promote.yml`, one run | 2 hours |
+| Soak, then the write to `deploy/prod` | `promote.yml`, one run | 2 hours; 30 minutes [behind the closed API](service-release.md#before-the-api-is-public) |
 | Canary in prod and the verdict | The cluster, `promote.yml` | About 25 minutes |
 
 **So a change needs about 3 hours when a run is looking.** GitHub drops most of the scheduled runs

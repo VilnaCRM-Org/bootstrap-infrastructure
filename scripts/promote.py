@@ -15,7 +15,8 @@ The gates: no ``hold-prod`` issue that the owner has not lifted; the commit is o
 prod has a verdict; the test site serves the commit now and has done so for the whole
 soak, after another commit; its canary analysis is on in test and prod; every commit up
 to it was merged by a trusted person; its artifacts carry the signatures of the trusted
-build. Only the soak of the very first promotion is shorter.
+build. Only the soak of the very first promotion is shorter, and that of the services
+behind the API until ``api`` is a public name of prod.
 
 A service without a public page is judged by the digest of its running image
 (``_release_report.py``) and by the smoke test of its deployment. Its chart must run the
@@ -40,6 +41,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+import yaml
 from _canary_gate import CHART_FILES, analysis_gap
 from _dark_gate import GAPS, RECORD_PATH, record_gap
 from _deploy_switch import is_deployed
@@ -75,6 +77,12 @@ STARTS = frozenset({"schedule", "workflow_dispatch", "workflow_run"})
 SOAK = 2 * 60 * 60
 # Nobody visits prod before the first promotion, so the owner accepted a shorter soak.
 FIRST_SOAK = 30 * 60
+# Their only way from outside is the public name `api` of prod. Until this file opens
+# it, nobody visits them, so the owner accepted the shorter soak (2026-12-29).
+BEHIND_API = frozenset({"api-gateway-service", "user-service"})
+PROD_HOSTS = "pulumi/clusters/Pulumi.main.yaml"
+# None of these public names leads to one of them.
+OTHER_HOSTS = ("apex", "www", "app")
 # A rollout has an hour, like in prod, and Argo CD some minutes before it.
 LATE = 75 * 60
 # The scheduled runs can be 8 hours apart, so three of them may have a bad look.
@@ -155,6 +163,21 @@ def trusted_run(github: GitHub, service: str) -> int | None:
 # ------------------------------------------------------------------ the gates
 
 
+def api_is_closed(root: Path) -> bool:
+    """Return whether the prod stack surely opens no public name of the API.
+
+    A file that is missing or has another shape is no proof, so the long soak applies.
+    """
+    try:
+        data = yaml.safe_load((root / PROD_HOSTS).read_text(encoding="utf-8"))
+        hosts = data["config"]["contabo-clusters:zeroTrust"]["publicHosts"]["hosts"]
+    except (OSError, ValueError, yaml.YAMLError, KeyError, TypeError):
+        return False
+    if not isinstance(hosts, list) or "apex" not in hosts:
+        return False
+    return all(host in OTHER_HOSTS for host in hosts)
+
+
 @dataclass(frozen=True)
 class Seen:
     """What one run found: both branches, the releases and the test site."""
@@ -178,6 +201,8 @@ class Selector:
     # The gates that the owner has switched on for this service.
     verify: bool = False
     e2e: bool = False
+    # Whether nobody can reach the service in prod yet.
+    unvisited: bool = False
 
     @property
     def releases(self) -> Releases:
@@ -216,11 +241,14 @@ class Selector:
     def _soak(self, prod: str | None) -> int:
         """Return how long test must have served the release, in seconds.
 
-        Only the branch and its tags decide, both read in this look. An error of either
+        For a service that nobody can visit in prod it is the short one. For the others
+        only the branch and its tags decide, both read in this look. An error of either
         ends the look. The tags outlive the branch, so an absent branch alone is no
         proof that nothing was ever deployed.
         """
-        if prod is None and not ProdBranch(self.github, self.service).tagged():
+        if self.unvisited or (
+            prod is None and not ProdBranch(self.github, self.service).tagged()
+        ):
             return FIRST_SOAK
         return SOAK
 
@@ -490,7 +518,8 @@ def _select(args: argparse.Namespace, world: World, github: GitHub) -> None:
         for name in ("DEPLOYED_VERIFY_REQUIRED", "CROSS_SERVICE_E2E_REQUIRED")
     )
     verifier = Verifier(args.root, world.runner)
-    selector = Selector(github, verifier, args.service, verify, e2e)
+    unvisited = args.service in BEHIND_API and api_is_closed(args.root)
+    selector = Selector(github, verifier, args.service, verify, e2e, unvisited)
     seen, gap = _wait_for(args, world, selector)
     release = seen.release
     if release is None or gap:
