@@ -45,6 +45,7 @@ the step `REST routes without a role` in the same release.**
 - **Which limit answers 429:** the one of user-service for sign-ins, 10 in a minute for each address. It proves that the client address
   passes through the gateway, because otherwise all clients would share one counter. **The limit of the gateway itself is not reached:** it
   allows 2,000 requests in a second for each address, and a check after a release must not send so many.
+  [Another test](#the-limit-of-the-gateway-itself) reaches it, by hand.
 
 ## Switch it on
 
@@ -98,3 +99,40 @@ both services: [proof](../tests/k3d/gateway-check/README.md).
 - A pod with this label can send any `CF-Connecting-IP`. So a service of test can choose the address that the gateway of test writes into
   its log and counts for its limits. In prod it cannot.
 - No Secret, no token of a ServiceAccount and no right in the cluster.
+
+## The limit of the gateway itself
+
+`scripts/gateway_limit.py` shows by hand that the gateway of **test** lets one address send about 2,000 requests in a second and answers the
+rest with 429. **Run it only when** `api.vilnacrmtest.com` is applied, the gateway check has passed, and no release of the gateway is running.
+It needs Docker, and a login as for the [other checks by hand](cloudflare-access.md#api-gateway):
+
+```bash
+cloudflared access login --quiet https://api.vilnacrmtest.com
+```
+
+```bash
+CF_ACCESS_TOKEN="$(cloudflared access token -app=https://api.vilnacrmtest.com)" uv run python scripts/gateway_limit.py https://api.vilnacrmtest.com
+```
+
+- **What it sends:** `GET /api/users` without a user, about 79,000 times in 40 seconds, at most 2,600 in a second. The gateway counts each
+  request and answers 401 or 429 itself, so user-service gets none.
+- **Where it can go:** only to this host. The address stands fixed in both files, every other one is refused, and it follows no redirect.
+- **When it stops:** at the first answer that is neither the 401 nor the limit of the gateway, and in any case after 70 seconds.
+- **Side effects:** people behind the same public address also get 429 while it runs. The gateway writes a log line for each request, and
+  alerts of test can fire.
+
+It prints the reached rate, the admitted rate, the share of 429 of the gateway, p95 and the result:
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | The gateway limits this address at 1,800 to 2,200 requests in a second |
+| 1 | The gateway limits at another rate or not at all, or an error stopped the run |
+| 3 | Something else was the limit: Cloudflare (it answered 429 or 403 itself), the sender, or a slow way to the gateway |
+
+A sender with a slow line cannot reach 2,000 in a second; then use a computer with a better one. The Cloudflare rule `rateLimit` of
+[Edge and logs](edge-and-logs.md#turn-on-the-cloudflare-rules) is not declared. Once it is on, it answers first, and this test can no
+longer reach the gateway.
+
+**Each pod of the gateway counts alone.** Test has one pod. Prod has two, so there one address can reach up to 4,000 in a second.
+
+**Proven on 2026-12-29** with the released gateway on Docker Compose, behind a stand-in for Cloudflare. It has not run against the real host.
