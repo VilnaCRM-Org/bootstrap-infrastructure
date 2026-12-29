@@ -366,7 +366,7 @@ transforms:
     drop_on_abort: true
     source: |-
       path = parse_regex!(.file, r'/pods/(?P<namespace>[^_/]+)_(?P<pod>[^_/]+)_[^/]+/(?P<container>[^/]+)/[^/]+$')
-      # The same namespaces as in files/reader.yaml.
+      # files/reader.yaml opens some of these, one service at a time.
       if !includes(["api-gateway", "api-gateway-test", "crm", "crm-test", "user-service", "user-service-test", "website", "website-test"], path.namespace) { abort }
       line = parse_regex!(.message, r'^(?P<time>\S+) (?P<stream>stdout|stderr) [FP] (?P<text>(?s).*)$')
       record = {
@@ -391,7 +391,15 @@ transforms:
       level = downcase(string(entry.level) ?? to_string(plain.level))
       if includes(["trace", "debug", "info", "warn", "error"], level) { record.level = level }
       trace = string(entry.trace_id) ?? ""
-      if match(trace, r'^(?:[0-9a-f]{32}|[0-9a-f]{16}(?:-[A-Z]{3})?)$') { record.trace_id = trace }
+      # Only user-service writes one, and it checks the form of the header itself.
+      ours = starts_with(path.namespace, "user-service")
+      if ours && match(trace, r'^[0-9a-f]{32}$') { record.trace_id = trace }
+      # A constant text of an error or a warning, only when the whole message is one of the list.
+      if ours {
+        row = get_enrichment_table_record("names", {"kind": "message", "name": string(entry.message) ?? ""}, case_sensitive: true) ?? {}
+        event = string(row.name) ?? ""
+        if event != "" { record.event = event }
+      }
       status = int(entry."http.response.status_code") ?? int(entry.status) ?? 0
       if status >= 100 && status <= 599 { record.status = status }
       took = int(entry.duration_ms) ?? -1
@@ -421,7 +429,7 @@ transforms:
         }
       }
       # The store wants a message, so it is put together from the same parts.
-      parts = [record.level, record.withheld, record.status, record.module, record.source_file]
+      parts = [record.level, record.withheld, record.status, record.module, record.source_file, record.event]
       record.message = join(map_values(compact(parts)) -> |part| { to_string(part) ?? "" }, " ") ?? ""
       if record.message == "" { record.message = "line" }
       . = compact(record)

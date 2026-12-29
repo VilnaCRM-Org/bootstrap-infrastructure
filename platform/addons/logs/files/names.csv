@@ -1,6 +1,6 @@
 kind,name
-source,api-gateway-service@ca5b5fe7cc6ba1acf82ffee0493618e62d25f40a
-source,user-service@0288d100f7076db9acefbdb7e821d5cd170f8acc
+source,api-gateway-service@0746e95fd86464800b554041b424a47afe8db774
+source,user-service@88f820b3db39f9c4109cc86ef577519aebdc458b
 crate,adler2
 crate,aead
 crate,aes
@@ -2146,6 +2146,88 @@ file,crates/shared/infrastructure/src/telemetry/prometheus.rs
 file,crates/shared/infrastructure/src/telemetry/scrub.rs
 file,crates/shared/infrastructure/src/valkey.rs
 file,crates/shared/infrastructure/src/valkey/endpoint.rs
+message,Orphaned avatar object could not be deleted
+message,Passkey sign-in challenge cleanup failed.
+message,Rate limit exceeded
+message,The avatar storage failed
+message,a JWT key file cannot be read
+message,a confirmation token could not be read or written
+message,a consumer backlog gauge keeps its last value
+message,"a key changed, shutting down"
+message,a mail could not be rendered
+message,a passkey sign-up could not be stored
+message,a password reset could not be confirmed
+message,a password-reset request could not be stored
+message,a password-reset request was dropped: too many stores are pending
+message,a profile update could not be stored
+message,a profile update found no account to store
+message,a rate limiter has no limit
+message,a registration could not be stored
+message,a second-factor attempt was not given back
+message,a two-factor change could not be stored
+message,accepted the change of a key
+message,an account could not be removed
+message,an e-mail change could not be settled
+message,an event subscriber failed
+message,"feature-flag relay unusable, every flag takes its default"
+message,"grace period elapsed, forcing shutdown"
+message,health probe failed
+message,invalid configuration
+message,kafka call failed
+message,"key-value store down, treated as a miss"
+message,message parked as a dead letter
+message,object store failed
+message,panic
+message,published outbox rows lost their lease
+message,reading the account failed
+message,reap failed
+message,request failed
+message,serve failed
+message,the JWT private key is unusable
+message,the JWT public key is unusable
+message,the OAuth store failed
+message,the SMTP relay did not answer within its timeout
+message,the SMTP relay did not take a mail
+message,the account notification could not be appended
+message,the backlog gauges keep their last values
+message,the backlog query failed
+message,the broker refused outbox rows
+message,the code exchange failed
+message,the confirmation tokens could not be read
+message,the consumer could not poll
+message,the currency of a mail token could not be decided
+message,the e-mail change requests could not be read
+message,the failed sign-ins of a reset account could not be cleared
+message,the fingerprints of the keys could not be compared
+message,the heartbeat file could not be touched
+message,the log of the processed messages failed
+message,the mail deliveries could not be read or written
+message,the mail records of a user could not be removed
+message,the mail relay could not use the delivery store
+message,the notice mail of a password reset could not be stored
+message,the notice of a locked second factor cannot be built
+message,the notice of a locked second factor could not be queued
+message,the outbox could not be read or written
+message,the outbox is unavailable
+message,the outbox lease is nearly spent; the rest of the batch is given back
+message,the outbox relay could not mark its rows twice
+message,the outbox relay could not publish a message
+message,the outbox relay could not read the outbox
+message,the passkey challenge store failed
+message,the passkey credential store failed
+message,the passkey event could not be appended
+message,the passkey registration challenge could not be removed
+message,the password-reset tokens could not be read
+message,the session tables could not be read or written
+message,the social identity event could not be appended
+message,the social identity store failed
+message,the two-factor store failed
+message,the unconfirmed accounts could not be removed
+message,the users table could not be read or written
+message,the wrong second-factor codes of an account could not be cleared
+message,unreadable cache entry removed
+message,valkey call failed
+message,worker failed
 module,health_check_application
 module,health_check_application::http
 module,health_check_application::service

@@ -5,6 +5,10 @@ only names of ``platform/addons/logs/files/names.csv``. This script makes that l
 the source of the services: every file below ``crates/``, its module, and every crate
 that a service is built with. It reads git and runs nothing of the services.
 
+For the services in ``MESSAGES`` it also lists the constant texts of ``error!`` and
+``warn!``. A text with a placeholder is left out, because a value stands in it. The
+collector writes such a text only when the message of a line is exactly the same.
+
 ``make platform-log-names`` fetches the public repositories and writes the list.
 """
 
@@ -27,6 +31,15 @@ LIST = ROOT / "platform/addons/logs/files/names.csv"
 EXTRA_CRATES = ("static_web_server",)
 FILE = re.compile(r"crates/(?:[a-z0-9_-]+/)+[a-z0-9_]+\.rs")
 CRATE = re.compile(r"[a-z][a-z0-9_]*")
+
+# The services whose texts may be read. Each one more needs a person who reads its rows.
+MESSAGES = frozenset({"user-service"})
+CALL = re.compile(r"(?<![\w:])(?:tracing::)?(?:error|warn)!\(")
+# A string, a character, a comment, or one other sign. A lifetime is no character.
+PIECE = re.compile(
+    r'"(?:[^"\\]|\\.)*"|\'(?:[^\'\\]|\\.)\'|//[^\n]*|/\*.*?\*/|.', re.DOTALL
+)
+TEXT = re.compile(r"[A-Za-z][A-Za-z0-9 ,.:;/()'-]{3,199}")
 
 Row = tuple[str, str]
 
@@ -60,7 +73,33 @@ def source_files(paths: Iterable[str]) -> list[str]:
     ]
 
 
-def names_of(repository: Path, ref: str) -> set[Row]:
+def arguments(source: str) -> list[str]:
+    """The arguments of a call, from behind its opening bracket."""
+    found, depth = [""], 1
+    for piece in PIECE.findall(source):
+        depth += (piece in {"(", "[", "{"}) - (piece in {")", "]", "}"})
+        if depth == 0:
+            break
+        if piece == "," and depth == 1:
+            found.append("")
+        elif not piece.startswith(("//", "/*")):
+            found[-1] += piece
+    return [argument.strip() for argument in found if argument.strip()]
+
+
+def messages_of(source: str) -> set[str]:
+    """The constant texts of the errors and warnings in one file."""
+    found = set()
+    for call in CALL.finditer(source):
+        last = (arguments(source[call.end() :]) or [""])[-1]
+        # A backslash at the end of a line joins it with the next one.
+        text = re.sub(r"\\\n\s*", "", last)
+        if text[:1] == text[-1:] == '"' and TEXT.fullmatch(text[1:-1]):
+            found.add(text[1:-1])
+    return found
+
+
+def names_of(repository: Path, ref: str, messages: bool = False) -> set[Row]:
     """The rows of one service at one commit."""
     paths = git(repository, "ls-tree", "-r", "--name-only", ref).splitlines()
     crates: dict[str, str] = {}
@@ -76,6 +115,9 @@ def names_of(repository: Path, ref: str) -> set[Row]:
             ("file", path),
             ("module", module_of(crates[folder], PurePosixPath(inside))),
         }
+        if messages:
+            source = git(repository, "show", f"{ref}:{path}")
+            rows |= {("message", text) for text in messages_of(source)}
     lock = tomllib.loads(git(repository, "show", f"{ref}:Cargo.lock"))
     found = {package["name"].replace("-", "_") for package in lock["package"]}
     return rows | {("crate", name) for name in found if CRATE.fullmatch(name)}
@@ -88,7 +130,7 @@ def render(repositories: dict[str, Path], ref: str) -> str:
     for name, folder in sorted(repositories.items()):
         commit = git(folder, "rev-parse", ref).strip()
         sources.append(("source", f"{name}@{commit}"))
-        rows |= names_of(folder, commit)
+        rows |= names_of(folder, commit, name in MESSAGES)
     text = io.StringIO()
     writer = csv.writer(text, lineterminator="\n")
     writer.writerows([("kind", "name"), *sources, *sorted(rows)])

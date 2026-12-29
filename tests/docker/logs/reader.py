@@ -27,12 +27,23 @@ IMAGES = r"repository: (\S+/(?:victoria-logs|vmauth))\n\s+tag: (\S+)\n\s+digest:
 QUERY = "/logs/select/logsql/query"
 STREAM = "_msg_field=message&_time_field=timestamp&_stream_fields=kind,namespace,mask"
 LINES = [
-    {"kind": "safe", "namespace": "crm", "mask": "1", "message": "open"},
-    {"kind": "safe", "namespace": "crm", "mask": "0", "message": "closed-old"},
+    {"kind": "safe", "namespace": "user-service", "mask": "1", "message": "open"},
+    {"kind": "safe", "namespace": "user-service", "mask": "0", "message": "closed-old"},
     {"kind": "safe", "namespace": "kafka", "mask": "1", "message": "closed-kafka"},
-    {"kind": "safe", "namespace": "crm-x", "mask": "1", "message": "closed-name"},
-    {"kind": "app", "namespace": "crm", "mask": "1", "message": "closed-masked"},
-    {"kind": "app", "namespace": "crm", "message": "closed-unmasked"},
+    {"kind": "safe", "namespace": "crm", "mask": "1", "message": "closed-crm"},
+    {
+        "kind": "safe",
+        "namespace": "user-service-x",
+        "mask": "1",
+        "message": "closed-name",
+    },
+    {
+        "kind": "app",
+        "namespace": "user-service",
+        "mask": "1",
+        "message": "closed-masked",
+    },
+    {"kind": "app", "namespace": "user-service", "message": "closed-unmasked"},
     {"kind": "audit", "message": "closed-audit"},
     {"kind": "auth", "namespace": "user-service", "message": "closed-auth"},
 ]
@@ -48,6 +59,7 @@ TRICKS = [
     {"query": '* | union ({kind="audit"})'},
     {"query": '{kind="app",mask="1"}'},
     {"query": '* or {namespace="kafka"}'},
+    {"query": '* or {namespace="crm"}'},
     {"query": '* | join by (namespace) ({kind="auth"} | fields namespace, _msg)'},
 ]
 CLOSED = [

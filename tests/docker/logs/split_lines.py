@@ -40,6 +40,9 @@ NO_START = "[withheld: no start]"
 AFTER = "the next line"
 NOISE = "x " * 500
 SECONDS = 60
+# The collector forgets its files above this number. A test cannot wait for so many.
+LIMIT, LOW_LIMIT = "count > 10000 ", "count > 3 "
+MANY = [f"many{number}" for number in range(8)]
 
 Piece = tuple[str, str]
 
@@ -122,12 +125,15 @@ def prepare(pods: Path) -> None:
     write(pods, "backlog", LOG, rest("backlog"), *lines)
 
 
-def run(folder: Path, image: str) -> None:
+def run(folder: Path, image: str, limit: str = LIMIT) -> None:
     """Start the collector on the files, without a network."""
+    config = CONFIG.read_text(encoding="utf-8")
+    assert config.count(LIMIT) == 1  # nosec B101
+    (folder / CONFIG.name).write_text(config.replace(LIMIT, limit), encoding="utf-8")
     (folder / "console.yaml").write_text(CONSOLE, encoding="utf-8")
     argv = ["run", "--detach", "--name", NAME, "--network", "none", "--volume"]
     argv += [f"{folder}/pods:/var/log/pods:ro", "--volume"]
-    argv += [f"{CONFIG}:/etc/vector/collect.yaml:ro", "--volume"]
+    argv += [f"{folder}/{CONFIG.name}:/etc/vector/collect.yaml:ro", "--volume"]
     argv += [f"{CONFIG.with_name('names.csv')}:/etc/vector/names.csv:ro", "--volume"]
     argv += [f"{folder}/console.yaml:/etc/vector/console.yaml:ro", "--volume"]
     docker(*argv, "/vector-data-dir", image, "--config-dir", "/etc/vector")
@@ -182,6 +188,38 @@ def restart(pods: Path) -> list[str]:
     return found + expect("both", NO_START, TOO_LONG, NO_START, AFTER)
 
 
+def forget(image: str) -> list[str]:
+    """More files than the collector keeps in mind, each inside a line.
+
+    For a file that it has forgotten the end of the line is withheld like a first line.
+    """
+    folder = Path(tempfile.mkdtemp(prefix=NAME))
+    pods = folder / "pods"
+    try:
+        folder.chmod(0o755)
+        for pod in MANY:
+            write(pods, pod, LOG, start(pod), ("P", FIRST))
+        run(folder, image, LOW_LIMIT)
+        found = [line for pod in MANY for line in expect(pod, NO_START, TOO_LONG)]
+        for pod in MANY:
+            write(pods, pod, LOG, rest(pod), ("F", AFTER))
+        deadline = time.monotonic() + SECONDS
+        lines: dict[str, list[str]] = {}
+        while time.monotonic() < deadline and not all(
+            AFTER in lines.get(pod, []) for pod in MANY
+        ):
+            time.sleep(1)
+            lines = messages()
+        known = sorted([NO_START, TOO_LONG, AFTER])
+        forgotten = sorted([*known, NO_START])
+        ends = [sorted(lines.get(pod, [])) for pod in MANY]
+        found += [f"limit: {end}" for end in ends if end not in (known, forgotten)]
+        found += [] if forgotten in ends else ["limit: no file was forgotten"]
+    finally:
+        clean(folder)
+    return found
+
+
 def clean(folder: Path) -> None:
     """Remove the container and the files."""
     with contextlib.suppress(subprocess.CalledProcessError):
@@ -203,6 +241,7 @@ def main() -> int:
         found += ["a part of a withheld line came out"] if "MARK" in text else []
     finally:
         clean(folder)
+    found += forget(image)
     print("\n".join(["FAIL", *(line[:600] for line in found)]) if found else "PASS")
     return int(bool(found))
 

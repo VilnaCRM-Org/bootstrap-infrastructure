@@ -90,7 +90,7 @@ There are three copies of a line, and only the last is for readers:
 | --- | --- | --- |
 | Pod logs in Kubernetes, what Radar shows as "Logs" | No. Radar v1.23.1 reads them from the Kubernetes API only. It has no rules for them in the browser, only a few patterns for agents, without addresses and mail addresses, and it cannot read a log store | Nobody |
 | Masked text in the log store, `kind="app"`, 3 days in prod | Yes, by the collector on the node, before a line is stored. Known classes of secrets pass ([list](edge-and-logs.md#what-the-logs-hold)) | Nobody |
-| Safe record in the log store, `kind="safe"` | Holds no text of the program at all | `log-reader`, at `/logs/` of the host of the view |
+| Safe record in the log store, `kind="safe"` | Holds no text of the program, except constant sentences from a reviewed list | `log-reader`, at `/logs/` of the host of the view |
 
 **Which namespaces.** Raw pod logs are open for none:
 
@@ -104,8 +104,9 @@ To open one, its row goes into `CLEAN_LOGS` of `tests/unit/test_log_masking.py` 
 one namespace. Kubernetes also shows the lines of the container before the current one, so every pod must be of that release or later.
 
 **The reader** `victoria-logs-reader` is a vmauth in the namespace `logs`. It takes one login, answers `query`, `hits` and `stats_query`, and joins
-the filter `{kind="safe",mask="1",namespace in (...)}` with the eight namespaces of the four applications to every question. So it never shows
-the text of a program, the audit log, the sign-in events or a platform namespace, and never a record from before the current rules. That makes the order safe: whoever opens the way too early sees nothing. `make test-platform-logs-reader` proves it with the real programs.
+the filter `{kind="safe",mask="1",namespace in ("user-service")}` to every question. So it never shows the masked text of a program, the audit log, the
+sign-in events or another namespace, and never a record from before the current rules. Each service more is a pull request of its own, which changes
+`files/reader.yaml` and the list in `tests/unit/test_log_masking.py`. That makes the order safe: whoever opens the way too early sees nothing. `make test-platform-logs-reader` proves it with the real programs.
 
 **The safe record** is an allow-list. The collector drops every value that does not fit, and never masks one:
 
@@ -113,25 +114,26 @@ the text of a program, the audit log, the sign-in events or a platform namespace
 | --- | --- |
 | `level` | trace, debug, info, warn, error |
 | `status`, `duration_ms` | a number from 100 to 599, a number up to one hour |
-| `trace_id` | 32 hex digits, or a ray id of Cloudflare in its exact form |
+| `trace_id` | 32 hex digits, only for user-service, which checks the header itself |
+| `event` | a constant text of an error or a warning, only for user-service, and only when the whole message is the same as a row of the list |
 | `module`, `source_file` with `source_line` | a name of `platform/addons/logs/files/names.csv`. For another module of a known library the name of the library |
 | `withheld`, `unlisted` | the line was not whole; a module or file was there and is not in the list |
 | `message` | put together from the fields above |
 
-`make platform-log-names` makes the list from the source of user-service and api-gateway on `main`: files, modules and the libraries of `Cargo.lock`. Its first rows
-name the commits. Nothing updates it by itself: run it when records with `unlisted` show up, or after a large change of a service. An old list only leaves names out. When
+`make platform-log-names` makes the list from the source of user-service and api-gateway on `main`: files, modules and the libraries of `Cargo.lock`, and the
+constant texts of `error!` and `warn!` of user-service. A text with a placeholder is left out, because a value stands in it. Its first rows name the commits.
+**Read every new `message` row in the review**: it is the only free text that readers get. Nothing updates it by itself: run it when records with `unlisted` show up, or after a large change of a service. An old list only leaves names out. When
 a name must go because nobody may see it, raise `mask` too. `make test-platform-logs-safe` sends every known way past the masking and 3000 random lines through the collector.
 
 What an agent can find with it:
 
 | Service | Enough for | Not visible |
 | --- | --- | --- |
-| user-service | which module fails and since when, status and duration of requests, one request by its trace id, file and line of a panic | the text of the error |
-| api-gateway | the same, without the trace id: its lines carry only a request id | the text of the error, the request id |
-| website, CRM | that their web server logs an error, and when | everything else. They are static files, so errors in the browser are in no log here |
+| user-service | what failed ("the outbox could not be read or written"), in which module and since when, status and duration of requests, one request by its trace id, file and line of a panic | the fields `error`, `reason` and `panic` behind the sentence, such as the answer of the database |
+| api-gateway, not open yet | module, status, duration, file and line of a panic | every text, the request id |
+| website, CRM, not open yet | that their web server logs an error, and when | everything else. They are static files, so errors in the browser are in no log here |
 
-Later, not built: the text of a message, one service at a time. Only constant messages, those without a value in them, from a list that a person reviewed, looked up like
-the names above. It needs its own review.
+When the sentence is not enough, the fix is a clearer constant text in the service, not a wider list here.
 
 #### Open the way
 
@@ -170,8 +172,8 @@ cloudflared access curl https://cluster.vilnacrm.com/logs/select/logsql/query --
 
 **Close it:** `clusterView.logs: false` in the add-on `cloudflared` and `reader.enabled: false` in `logs`, with both digests. A new password closes it for everybody who has the old one.
 
-What stays: a program must not log a secret, because the masked text and the files on the node still hold what no rule knows. A program that writes a secret of
-32 hex digits into `trace_id` would show it. Everything that an agent reads goes to the provider of its model.
+What stays: a program must not log a secret, because the masked text and the files on the node still hold what no rule knows. A trace id comes
+from the header of a client, so whoever sends 32 hex digits there sees them again in the log. Everything that an agent reads goes to the provider of its model.
 
 ### Metrics in the view
 

@@ -97,8 +97,8 @@ Client addresses keep 16 bits (IPv6: 32), as before. The review of the services 
 The rules fail closed. Five rounds of review each found a new way to write a value that a rule for the end of a value did not know. So no rule looks for the end:
 a key in JSON loses its whole value, and a text loses everything behind the name of a secret. The price is text behind such a name in an error line.
 
-The security review then showed that rules for names never end. So the masking stays for what is stored, and readers get an allow-list: the safe record has no text
-of the program. Next step, not built: constant messages from a reviewed list, one service at a time.
+The security review then showed that rules for names never end. So the masking stays for what is stored, and readers get an allow-list: the safe record has only
+known parts, and of user-service also constant error texts from a list that a person reads. The reader opens one service at a time, user-service first.
 
 Order: masking is live first. The reader enforces it: it shows only records with the version of the rules that it names.
 

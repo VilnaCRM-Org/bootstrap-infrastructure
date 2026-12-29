@@ -44,6 +44,9 @@ CODE = "zxq9hidden"
 # An invented login. It is put together here, because in one piece the secret scan takes
 # it for a real one.
 LOGIN = ":".join(("admin", WORD))
+# The only service that writes a trace id, and whose constant texts are on the list.
+OURS = "user-service"
+EVENT = "a registration could not be stored"
 FIXED = {
     "kind": "safe",
     "mask": "1",
@@ -52,7 +55,7 @@ FIXED = {
     "stream": "stdout",
 }
 LEVELS = {"trace", "debug", "info", "warn", "error"}
-TRACE_FORM = re.compile(r"[0-9a-f]{32}|[0-9a-f]{16}(?:-[A-Z]{3})?")
+TRACE_FORM = re.compile(r"[0-9a-f]{32}")
 PLACE = "crates/service/src/main.rs"
 
 # Every way past the masking of the stored text that the review found.
@@ -133,6 +136,27 @@ KNOWN: tuple[Case, ...] = (
         {"level": "error", "module": "static_web_server"},
     ),
     (WORD, {}),
+    # A constant text comes out, and never the value behind it.
+    (
+        json.dumps({"level": "WARN", "message": EVENT, "error": WORD, "panic": CODE}),
+        {"level": "warn", "event": EVENT},
+    ),
+    *(
+        (json.dumps({"level": "WARN", "message": text}), {"level": "warn"})
+        for text in (
+            f"{EVENT}.",
+            f" {EVENT}",
+            EVENT.capitalize(),
+            f"{EVENT}: {WORD}",
+            EVENT.replace("registration", f"registration {WORD}"),
+            [EVENT],
+        )
+    ),
+    (json.dumps({"error": EVENT, "reason": EVENT, "panic": EVENT}), {}),
+    (EVENT, {}),
+    # A ray id is no trace id of this service.
+    (json.dumps({"trace_id": f"{TRACE[:16]}-FRA"}), {}),
+    (json.dumps({"trace_id": TRACE[:16]}), {}),
 )
 
 
@@ -151,7 +175,19 @@ def random_records(count: int = 3000) -> list[str]:
     fields = ["level", "target", "trace_id", "status", ANSWER, "duration_ms", "panic"]
     fields += ["message", "source_file", "module", "span", "kind"]
     pieces = ["", WORD, CODE, "service", "::", "ERROR", "crates/", PLACE, ":12", " "]
-    pieces += [TRACE, TRACE[:16], "-FRA", "503", "\n", "sqlx", "-1", "\\", '"']
+    pieces += [
+        EVENT,
+        EVENT,
+        TRACE,
+        TRACE[:16],
+        "-FRA",
+        "503",
+        "\n",
+        "sqlx",
+        "-1",
+        "\\",
+        '"',
+    ]
     found = []
     for number in range(count):
         entry = {}
@@ -167,7 +203,7 @@ def random_records(count: int = 3000) -> list[str]:
 
 def message_of(record: dict[str, Any]) -> str:
     """The message that the collector puts together from the other fields."""
-    names = ("level", "withheld", "status", "module", "source_file")
+    names = ("level", "withheld", "status", "module", "source_file", "event")
     return " ".join(str(record[name]) for name in names if name in record) or "line"
 
 
@@ -185,6 +221,9 @@ def wrong(record: dict[str, Any], names: dict[str, set[str]]) -> list[str]:
         "status": record.get("status", 200) in range(100, 600),
         "duration_ms": record.get("duration_ms", 0) in range(3_600_001),
         "trace_id": bool(TRACE_FORM.fullmatch(record.get("trace_id", TRACE))),
+        "event": record.get("event", EVENT) in names["message"],
+        "only one service": record.get("namespace") == OURS
+        or not {"trace_id", "event"} & set(record),
         "module": record.get("module", "sqlx") in names["module"] | names["crate"],
         "source_file": record.get("source_file", PLACE) in names["file"],
         "source_line": record.get("source_line", 1) in lines,
@@ -267,7 +306,7 @@ def problems(
             text = json.dumps(record)
             if bad or WORD in text or CODE in text:
                 result.append(f"{name}: {bad} of {line} in {text}")
-    for (line, wanted), record in zip(KNOWN, found.get("crm", [])[1:], strict=False):
+    for (line, wanted), record in zip(KNOWN, found.get(OURS, [])[1:], strict=False):
         fixed = {*FIXED, "timestamp", "namespace", "pod", "message"}
         kept = {key: value for key, value in record.items() if key not in fixed}
         if kept != wanted:
@@ -281,9 +320,10 @@ def main() -> int:
     ((image),) = re.findall(r"^VECTOR_IMAGE = (\S+)$", makefile, re.MULTILINE)
     known = [line for line, _ in KNOWN]
     sent = {
+        OURS: [*known, *WAYS, *random_records()],
+        # The same lines, without a trace id and without a text.
         "crm": [*known, *WAYS],
-        "website": list(WAYS),
-        "user-service": random_records(),
+        "website": random_records(300),
         "api-gateway": named(),
         **dict.fromkeys(CLOSED, known),
     }

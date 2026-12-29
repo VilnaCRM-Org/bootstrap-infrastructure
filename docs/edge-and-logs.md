@@ -217,7 +217,7 @@ the key.
 | `block` | time, host, method, status, country, ray id, action, rule id, ruleset id, source of the rule | path, query string, client address, body, user agent |
 | `gateway`, `auth` | the fields of the [contract below](#audit-lines-of-the-gateway-and-of-user-service) | everything else |
 | `app` | the masked line of the program, its trace id and level. **Not approved for reading**, see below | see below |
-| `safe` | for the applications only, a second record of each line: time, namespace, pod, container, stream, level, HTTP status, duration, trace id or ray id, module, file and line in the source | any text of the program, not even masked |
+| `safe` | for the applications only, a second record of each line: time, namespace, pod, container, stream, level, HTTP status, duration, module, file and line in the source; for user-service also its trace id and a constant text from a reviewed list | any other text of the program, not even masked |
 
 - The trace id of an edge line is the ray id of Cloudflare (`CF-Ray`), which a visitor sees on
   an error page of Cloudflare. A backend has to log it, or its own `trace_id`, to be found by it.

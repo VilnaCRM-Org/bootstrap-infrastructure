@@ -85,7 +85,7 @@ CLEAN_LOGS: dict[str, str] = {}
 # a reader would also get the lines from before the change. So add a row, never change
 # one that is live. The list of names is not in it: it only grows and shrinks with the
 # services. When a name goes because nobody may see it, raise the version by hand.
-RULES = {"1": "9fd3d3d8e905e68eb6f684866d9b0bedbd9a208058d75c956c4670a0b09d6b61"}
+RULES = {"1": "4bf3a2a3f0c9bd79886c42925c1739e218d9da687e7c31a0d4f0eec5e48a925a"}
 STEPS = ("container_whole", "container_lines", "safe_lines")
 
 
@@ -219,13 +219,18 @@ def test_a_changed_rule_has_a_new_version() -> None:
     assert version == max(RULES, key=int)
 
 
-def test_a_reader_sees_only_the_applications() -> None:
-    """The same namespaces at the collector and at the proxy, none of the platform."""
+def test_a_reader_sees_only_services_that_were_opened() -> None:
+    """Some of the namespaces of the collector, and none of the platform.
+
+    A service opens in a pull request of its own, which also changes this list.
+    """
     form = r"includes\((\[[^\]]*\]), path\.namespace\)"
     ((listed),) = re.findall(form, program("safe_lines"))
     services = ("api-gateway", "crm", "user-service", "website")
     wanted = sorted(name + end for name in services for end in ("", "-test"))
-    assert json.loads(listed) == reader_filter()[1] == wanted
+    assert json.loads(listed) == wanted
+    assert reader_filter()[1] == ["user-service"]
+    assert set(reader_filter()[1]) <= set(wanted)
 
 
 def test_the_safe_record_is_made_of_known_parts() -> None:
@@ -240,8 +245,13 @@ def test_the_safe_record_is_made_of_known_parts() -> None:
     assert fields == {
         *("kind", "mask", "timestamp", "node", "namespace", "pod", "container"),
         *("stream", "withheld", "level", "trace_id", "status", "duration_ms"),
-        *("module", "source_file", "source_line", "unlisted", "message"),
+        *("module", "source_file", "source_line", "unlisted", "message", "event"),
     }
+    # A text of an error may hold anything, so it is not even looked at.
+    read = set(re.findall(r"\bentry\.(\w+)", text))
+    assert read == {"level", "trace_id", "status", "duration_ms", "target", "message"}
+    assert text.count("entry.message") == 1
+    assert '{"kind": "message", "name": string(entry.message) ?? ""}' in text
     for name in ("text", "entry", "plain", "line", "place", "found"):
         assert not re.search(rf"record\.\w+ = {name}\b", text)
 
@@ -254,11 +264,15 @@ def test_the_names_of_the_safe_record_have_a_known_source() -> None:
         "source": r"(?:api-gateway|user)-service@[0-9a-f]{40}",
         "crate": r"[a-z][a-z0-9_]*",
         "file": r"crates/[a-z0-9_/-]+\.rs",
+        # A constant sentence: no placeholder, no digit in a row that could be an id.
+        "message": r"(?!.*\d{3})[A-Za-z][A-Za-z0-9 ,.:;/()'-]{3,199}",
         "module": r"[a-z][a-z0-9_]*(?:::[a-z][a-z0-9_]*)*",
     }
     assert {kind for kind, _ in rows} == set(forms)
     assert not [row for row in rows if not re.fullmatch(forms[row[0]], row[1])]
     assert sum(kind == "source" for kind, _ in rows) == 2
+    # A person reads each of them in the review.
+    assert 0 < sum(kind == "message" for kind, _ in rows) <= 150
 
 
 def test_a_reader_needs_a_login_and_can_only_ask() -> None:
