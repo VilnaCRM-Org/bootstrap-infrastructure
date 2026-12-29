@@ -40,6 +40,8 @@ spec:
     {{- toYaml .Values.alertmanager.image | nindent 4 }}
   replicaCount: 1
   serviceAccountName: vmalertmanager
+  # Kubernetes replaces the pod. By default the operator evicts it, and it has no right to.
+  rollingUpdateStrategy: RollingUpdate
   {{- $slack := eq .Values.alertmanager.receiver "slack" }}
   {{- $heartbeat := .Values.alertmanager.heartbeat }}
   {{- $issues := .Values.alertmanager.issues.enabled }}
@@ -93,6 +95,9 @@ spec:
             channel: {{ .Values.alertmanager.slack.channel | quote }}
             send_resolved: true
             title: {{ `"[{{ .Status | toUpper }}] {{ .CommonLabels.alertname }}"` }}
+            # The defaults of these two send every common label and an address of the cluster.
+            title_link: ""
+            fallback: {{ `"[{{ .Status | toUpper }}] {{ .CommonLabels.alertname }}"` }}
             text: {{ `"{{ range .Alerts }}{{ .Labels.severity }}: {{ .Annotations.summary }}\n{{ end }}"` }}
         {{- end }}
       {{- if $heartbeat.enabled }}
