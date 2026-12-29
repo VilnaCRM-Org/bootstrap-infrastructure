@@ -48,7 +48,7 @@ The first three must be seen before the public name, the last one directly after
 - Condition 2 may be met after the public name. So may the trial of the way back in condition 3.
 - The client address in the conditions 3 and 4 may be proven [by behaviour, without the log](../../docs/edge.md#without-the-log): one address reaches the
   limit of 5 password resets in an hour, seven forged headers do not get around it, and a second network has a limit of its own. This also
-  shows the limit in condition 3. In prod it runs right after the apply, from two networks.
+  shows the limit in condition 3. In prod it runs right after the apply, from three networks.
 
 The [gateway check](../../docs/gateway-check.md#the-conditions-before-the-public-name) proves condition 2 and one part of
 condition 3 once it has run in test, and names what proves the rest.

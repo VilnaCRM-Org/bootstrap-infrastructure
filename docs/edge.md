@@ -455,11 +455,13 @@ uv run python scripts/api_address_probe.py check --record api-address.json --log
 #### Without the log
 
 Where nobody can read the log, the limit of user-service shows the same: it counts password resets by client address, 5 in an hour. The routes of
-user-service must be there. Use two networks with different public addresses, for example the office and a phone. In test, log in as above and set
-`CF_ACCESS_TOKEN` first; in prod leave it unset. In `bash`, on the first network:
+user-service must be there. Use networks with different public addresses, for example the office and a phone: two in test, **three in prod**.
+
+**The host decides who gets the token.** In test, log in as above, set `CF_ACCESS_TOKEN` and take `HOST=api.vilnacrmtest.com`. In prod, run
+`unset CF_ACCESS_TOKEN` first and take `HOST=api.vilnacrm.com`. In `bash`, on the first network:
 
 ```bash
-HOST=api.vilnacrm.com
+HOST=api.vilnacrmtest.com
 reset() {
   curl -4 -s -o /dev/null -w '%{http_code}\n' "https://${HOST}/api/reset-password" -H 'Content-Type: application/json' "$@" \
     -H @<(printf '%s\n' "${CF_ACCESS_TOKEN:+cf-access-token: ${CF_ACCESS_TOKEN}}") -d "{\"email\":\"probe-$(openssl rand -hex 8)@example.com\"}"
@@ -469,11 +471,15 @@ for name in CF-Connecting-IP CF_Connecting_IP True-Client-IP X-Forwarded-For X-R
 reset -H 'Forwarded: for=198.51.100.66'
 ```
 
-Then at once on the second network: the same `HOST` and `reset() {…}`, and one `reset`.
+Then at once on the other networks, with the same `HOST` and `reset() {…}`:
 
-- **It passes** when the first network gets 204 five times and then 429, each of the seven forged headers gets 429, or 403 from Cloudflare, and the
-  second network gets 204.
-- A forged header with 204 means that a client can choose its address. 429 on the second network means that all clients share one.
+- Test: one `reset` on the second network.
+- Prod: the loop of six on the second network, then one `reset` on the third. Prod has two Traefik pods and two `cloudflared` pods. If the gateway
+  counted by the address of a pod, two networks could pass by luck, one on each pod. After two used limits, the third could not.
+
+- **It passes** when the first network gets 204 five times and then 429, each of the seven forged headers gets 429, or 403 from Cloudflare, and
+  the last network gets 204. In prod the second network must also get 204 five times and then 429.
+- A forged header with 204 means that a client can choose its address. 429 at the first request of another network means that clients share one.
   **In both cases the proof has failed:** in prod [close the host](#close-the-host-api).
 - Any other answer proves nothing. Fewer than five times 204 means that somebody asked from this address before: wait an hour, or use another network.
 - Finish within 10 minutes, because one request comes back every 12. Each request needs its own e-mail, as above: a second limit counts by e-mail.
