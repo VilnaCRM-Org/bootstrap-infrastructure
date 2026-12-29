@@ -444,7 +444,8 @@ uv run python scripts/api_address_probe.py check --record api-address.json --log
   request with 403; that is good too.
 - The short form keeps two numbers of an address of IPv4. So it shows that the gateway sees neither the forged address nor one of
   the cluster, but not which computer of that network asked.
-- "No line" or "no access record" says nothing about the address. Search again with a longer time before you take a route away.
+- "No line" or "no access record" says nothing about the address. Search again with a longer time, then run `ask` again
+  with a new record file. **If there is still no record after 15 minutes, the proof has failed:** in prod take the route away.
 - The gateway must repeat the id of the request in `X-Request-Id` and write it with the client address into one line.
   `ask` stops when it does not repeat it.
 - The record holds your own public address. Do not commit it, and delete both files after the check.
