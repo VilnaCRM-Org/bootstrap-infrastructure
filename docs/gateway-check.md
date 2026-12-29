@@ -53,8 +53,8 @@ In this order, each step with a pull request and the approval of its repository:
 
 1. user-service registers its routes in the gateway of test, with the three calls above open to users without a role. Without routes the
    check ends at `health without a login`. While the three calls need a role, the steps for the photo and the sign-out fail.
-2. In `platform/tenancy/tenants/`, add `gateway-check` to `egress` of user-service, and `gateway-check` and `mail` to `egress` of
-   api-gateway.
+2. In `platform/tenancy/tenants/`, `gateway-check` is in `egress` of user-service, and `gateway-check` and `mail` are in `egress` of
+   api-gateway. Done with the merge that adds this line.
 3. Each service chart moves to library chart 0.15.0 and sets this in `values-test.yaml` only:
 
    ```yaml
@@ -96,6 +96,8 @@ both services: [proof](../tests/k3d/gateway-check/README.md).
 
 - Network: the class `gateway-check` opens port 8080 of the gateway, and `mail` the mail catcher. The gateway of test admits only pods with
   the label of the class; the one of prod has no such rule ([tenancy](platform-tenancy.md)).
+- In prod the same two classes render a policy too, because a tenant has one list for both environments. They open nothing there: the check
+  renders no pod in prod, the gateway there lets nobody in with the label, and the namespace `mail` does not exist.
 - A pod with this label can send any `CF-Connecting-IP`. So a service of test can choose the address that the gateway of test writes into
   its log and counts for its limits. In prod it cannot.
 - No Secret, no token of a ServiceAccount and no right in the cluster.

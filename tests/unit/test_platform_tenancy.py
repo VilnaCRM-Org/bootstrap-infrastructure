@@ -396,6 +396,51 @@ def test_only_the_gateway_of_test_admits_the_check() -> None:
     assert peer["namespaceSelector"]["matchLabels"]["vilna.io/env"] == "test"
 
 
+def test_the_classes_of_the_check_open_nothing_in_prod() -> None:
+    folder = ROOT / "platform/tenancy/tenants"
+    tenants = [yaml.safe_load(path.read_text())["tenant"] for path in folder.iterdir()]
+    names = {item["name"] for item in tenants if "gateway-check" in item["egress"]}
+    assert names == {"api-gateway", "user-service"}
+    prod = [
+        doc
+        for name in names
+        for doc in yaml.safe_load_all(PASS[name])
+        if doc["kind"] == "NetworkPolicy"
+        and doc["metadata"]["namespace"] in names  # In test they end in -test.
+    ]
+    targets = {}
+    for doc in prod:
+        kind = doc["metadata"]["name"]
+        if kind in ("egress-gateway-check", "egress-mail"):
+            # Only pods with the label; the check renders none in prod (VS65).
+            assert doc["spec"]["podSelector"] == {
+                "matchLabels": {f"vilna.io/{kind}": "true"}
+            }
+            ((peer,),) = [rule["to"] for rule in doc["spec"]["egress"]]
+            space = peer["namespaceSelector"]["matchLabels"]
+            targets[doc["metadata"]["namespace"], kind] = space
+    gateway = {"kubernetes.io/metadata.name": "api-gateway"}
+    # This namespace does not exist: PT017 refuses the mail catcher in prod.
+    mail = {"kubernetes.io/metadata.name": "mail"}
+    assert targets == {
+        ("api-gateway", "egress-gateway-check"): gateway,
+        ("api-gateway", "egress-mail"): mail,
+        ("user-service", "egress-gateway-check"): gateway,
+        ("user-service", "egress-mail"): mail,
+    }
+    # The other end: 8080 of the gateway of prod is open to the edge alone.
+    sources = [
+        peer
+        for doc in prod
+        if doc["metadata"]["namespace"] == "api-gateway"
+        for rule in doc["spec"].get("ingress", [])
+        if 8080 in [item["port"] for item in rule.get("ports", [])]
+        for peer in rule["from"]
+    ]
+    edge = {"kubernetes.io/metadata.name": "edge"}
+    assert sources == [{"namespaceSelector": {"matchLabels": edge}}]
+
+
 def test_tn002_duplicate_object_and_quota_kinds(site: Path) -> None:
     objects = [doc for doc in yaml.safe_load_all(PASS["website"]) if doc]
     duplicate = copy.deepcopy(objects[2])

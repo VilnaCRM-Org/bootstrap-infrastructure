@@ -8,7 +8,9 @@ tenant:
   scrapePorts: [9092, 8081]
   # `logs` is for the control service, which reads the access log. In prod the policy of the
   # store must not admit it (docs/backend-launch.md, "The log store").
-  egress: [databases, kafka, valkey, logs]
+  # `gateway-check` and `mail` are for the check after a release in test. In prod they open
+  # nothing (docs/gateway-check.md, "Rights").
+  egress: [databases, kafka, valkey, logs, gateway-check, mail]
   # True only when Kafka runs: docs/kafka.md, "Turn it on".
   kafka: true
   gateway: true

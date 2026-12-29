@@ -460,7 +460,8 @@ policy allows no way out. A service reaches it with the egress class `mail`. In 
 not exist, and PT017 refuses the add-on there.
 
 - The mails are in memory: at most 500, for 24 hours, and none after a restart.
-- **Every service with the class reads the mails of all services.** Use only made-up people in test.
+- **Every service with the class reads the mails of all services.** Use only made-up people in test. `user-service` and `api-gateway`
+  have it, the second for the [gateway check](gateway-check.md).
 - Any login is accepted, without TLS. Never give a real password to it.
 - It has no page for people. To look at a mail, use a port-forward.
 
