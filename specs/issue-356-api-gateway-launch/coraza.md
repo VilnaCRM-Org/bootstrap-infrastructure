@@ -15,7 +15,7 @@
 | --- | --- | --- |
 | Cloudflare Free Managed Ruleset | Blocks widespread known attacks, for all hosts of the zone | On for both zones in code ([edge TLS](../../docs/cloudflare-edge-tls.md)). It is much smaller than the Core Rule Set |
 | Country block | Blocks the countries the owner chose | On in both stacks |
-| Gateway | Passes on only the paths and methods of a reviewed list; its own request rules and limits per address | Switched on in test behind the login, and in prod under its public name. Condition 2 shows the closed paths. Condition 3 shows a limit of user-service; the one of the gateway is 2,000 requests a second for each address and is not reached there |
+| Gateway | Passes on only the paths and methods of a reviewed list; its own request rules and limits per address | Runs in test behind the login. In prod it has no public name yet |
 | user-service | Checks every input itself | Runs behind it |
 | Test | Only the team reaches the host | On in the stack of test. Prod has no login |
 
@@ -48,7 +48,11 @@ condition 3 once it has run in test, and names what proves the rest.
 
 **Proposed on 2026-12-29, waits for the owner.** In the conditions 3 and 4 the way back is to
 [close the host at the edge](../../docs/edge.md#close-the-host-api). The route cannot be taken away: the chart of the gateway always renders
-it, and Argo CD puts a deleted one back. Until the owner answers, the accepted text above stands.
+it, and Argo CD puts a deleted one back. Until the owner answers, the accepted text above stands. The launch steps and runbooks already say "close
+the host", because the accepted way has no working steps.
+
+The limit in condition 3 is read as the sign-in limit of user-service, which the gateway check reaches. The limit of the gateway itself, 2,000 requests a
+second for each address, is shown by hand with [`gateway_limit.py`](../../docs/gateway-check.md#the-limit-of-the-gateway-itself).
 
 Then S36.7 starts with the way of loading Coraza in k3d, runs in detection mode in test for 7 days, and blocks after that. Until it blocks,
 ADR-27 is not met for any host. The owner accepted this deviation on 2026-12-28.

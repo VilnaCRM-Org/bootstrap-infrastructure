@@ -473,7 +473,8 @@ Between this and the first route of the gateway, the host answers 404. Nothing o
 
 ### Close the host api
 
-This is the way back after the name is public. The host answers 404, the gateway keeps running, and the record stays. The route itself cannot go: the
+This is the way back after the name is public. It is [proposed](../specs/issue-356-api-gateway-launch/coraza.md#conditions) and waits for the owner,
+in place of taking away the route. The host answers 404, the gateway keeps running, and the record stays. The route itself cannot go: the
 chart of the gateway always renders it, and Argo CD puts a deleted one back. So the edge stops admitting it, with one pull request:
 
 1. In `values-prod.yaml` of the edge, for test in `values-test.yaml`, take out what the listener `api` needs. The chart refuses a part of it:

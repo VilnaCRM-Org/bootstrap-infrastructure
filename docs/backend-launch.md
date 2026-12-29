@@ -442,6 +442,7 @@ of the owner.
 The apply publishes the name, and it runs before the merge. So before the apply of the name in prod:
 
 - the gateway runs there, and in test the name has worked;
+- user-service runs there and has registered its routes: the AnalysisRun `route-register` of its release is Successful;
 - somebody gets the [alerts of prod](observability.md#slack), and package 7 of the [plan](../specs/issue-356-api-gateway-launch/plan.md)
   (locked copy, tried restore, second CoreDNS pod) is there;
 - the exporters of [Kafka](kafka.md#alerts) and [Valkey](valkey.md) run in prod, or the owner has written here that the name opens without them;
