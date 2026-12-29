@@ -234,6 +234,11 @@ The old primary sends the rest of its log (WAL) to R2 before it stops, and nobod
 The operator allows an hour for that. The chart allows a minute (`switchoverDelay: 60`); then the old primary
 is stopped at once. The same limit counts at a failover.
 
+Measured on 2026-12-29 ([run 52413626355](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/runs/52413626355)) with an archiver that is held still while the primary
+hands over: nobody could write for **71.4 s**, 442 rows were confirmed on `pg-rw` and 450 on `pg-pooler`, and none was lost.
+All instances were new after 117 s, and no segment waited any more on the old primary. The drill has no R2: it shows the
+waiting and the queue, not an upload.
+
 What happens to the last WAL:
 
 - **No confirmed row is lost.** The old primary has written its last checkpoint and sent the WAL to the standbys before it waits for
