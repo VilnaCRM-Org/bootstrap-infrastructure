@@ -105,6 +105,7 @@ class Cluster:
 
     def __init__(self) -> None:
         self.calls: list[str] = []
+        self.error = f"denied by {me.POLICY}"
         self.clock = 0.0
         self.jobs: dict[str, int] = {}
         self.killed = ""
@@ -253,7 +254,7 @@ class Cluster:
             if re.search(pattern, text if "--dry-run" in command else command):
                 value = answer(text) if callable(answer) else answer
                 code, out = (value, "") if isinstance(value, int) else (0, value)
-                error = f"denied by {me.POLICY}" if code else ""
+                error = self.error if code else ""
                 return subprocess.CompletedProcess(list(argv), code, out, error)
         return subprocess.CompletedProcess(list(argv), 0, "", "")
 
@@ -775,3 +776,50 @@ def test_a_failover_starts_only_when_the_replica_has_the_data(
 def test_the_guide_has_the_command_that_the_drill_runs() -> None:
     guide = (ROOT / "docs/valkey.md").read_text(encoding="utf-8")
     assert f"kafka-0 -- bash -c '{me.REPLAY_HISTORY}'" in guide
+
+
+# The answer of kubectl in run 52532907884, with a shorter command.
+NOT_SENT = (
+    "error: Internal error occurred: error sending request: Post"
+    ' "https://172.18.0.3:10250/exec/notification-service/valkey-client/client'
+    '?command=sh&error=1&output=1": EOF'
+)
+
+
+def test_a_command_that_never_reached_its_container_is_sent_again(
+    cluster: Cluster, run: Any
+) -> None:
+    answers: Any = iter((1, ""))
+
+    def lose_the_first(_command: str) -> Answer:
+        cluster.error = NOT_SENT
+        return next(answers)
+
+    cluster.add(r"rollout\.stop", lose_the_first)
+    me.start_writer(run, "history")
+    sent = [call for call in cluster.calls if "rollout.stop" in call]
+    assert len(sent) == 2
+    assert sent[0] == sent[1]
+    target = ["exec", "-n", "notification-service", "valkey-client"]
+    lost = {"drill": "command not sent", "target": target, "number": 1}
+    assert run.evidence == [lost]
+
+
+def test_a_kubelet_that_stays_silent_is_no_refusal(cluster: Cluster, run: Any) -> None:
+    def silent(_command: str) -> int:
+        cluster.error = NOT_SENT
+        return 1
+
+    cluster.add(r" exec ", silent)
+    with pytest.raises(pt.E2EError, match="took no command in 3 tries: .*EOF"):
+        run.shell("user-service", "valkey-client", "true")
+    assert len(cluster.calls) == me.SENDS
+
+
+def test_an_answer_of_the_container_is_not_asked_for_again(
+    cluster: Cluster, run: Any
+) -> None:
+    cluster.add(r" exec ", 1)
+    assert run.shell("user-service", "valkey-client", "false")[0] is False
+    assert len(cluster.calls) == 1
+    assert run.evidence == []

@@ -83,6 +83,15 @@ RESTRICTED = {
 }
 
 
+# The API server got no answer from the kubelet. Such a command has not run: its streams
+# start only after that answer (client-go, transport/spdy, Negotiate). So the error says
+# nothing about a store, and the command may be sent again. This is the end of the
+# address in it: a long command pushes the start out of the message that is kept.
+# Tried on 2026-12-29 by cutting this connection: none of nine such commands had run.
+NOT_SENT = re.compile(r'&output=1": \S')
+SENDS = 3
+
+
 @dataclass
 class Run:
     """The disposable cluster, its keys and the collected evidence."""
@@ -110,11 +119,21 @@ class Run:
             self.kube.run("apply", "-f", "-", input_text=json.dumps(chunk))
 
     def attempt(self, *args: str, input_text: str | None = None) -> tuple[bool, str]:
-        """Run kubectl and return whether it worked, with its output or error."""
-        try:
-            return True, self.kube.run(*args, input_text=input_text)
-        except pt.ToolError as exc:
-            return False, str(exc)
+        """Run kubectl and return whether it worked, with its output or error.
+
+        An ``exec`` that never reached its container is sent again and noted. It is not
+        an answer, so after the last one the drill fails and nothing counts as refused.
+        """
+        for number in range(1, SENDS + 1):
+            try:
+                return True, self.kube.run(*args, input_text=input_text)
+            except pt.ToolError as exc:
+                text = str(exc)
+            if not NOT_SENT.search(text):
+                return False, text
+            self.record("command not sent", target=list(args[:4]), number=number)
+            self.deps.sleep(2.0)
+        raise pt.E2EError(f"the kubelet took no command in {SENDS} tries: {text}")
 
     def shell(self, namespace: str, pod: str, script: str) -> tuple[bool, str]:
         """Run a script in a client pod; stderr counts as output."""
