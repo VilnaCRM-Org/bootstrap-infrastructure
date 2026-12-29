@@ -40,9 +40,9 @@ The first three must be seen before the public name, the last one directly after
 2. The gateway refuses a path outside its reviewed list, and an injection probe against a real path in test does not reach
    user-service or is refused by it. Package 1 names the test.
 3. In test, a member saw the own address in the log of the gateway, one address reached its limit, and the way back was tried:
-   the route of the gateway is taken away and the host answers 404. The limit reached is the one of user-service. The own limit of
+   the [host is closed at the edge](../../docs/edge.md#close-the-host-api) and answers 404. The limit reached is the one of user-service. The own limit of
    the gateway, 2,000 requests a second for each address, is not: the owner accepts that in writing or names a test.
-4. In prod, the client address is proven from outside at once ([steps](../../docs/edge.md#prove-the-client-address-of-the-gateway)). If the proof fails, the route is taken away.
+4. In prod, the client address is proven from outside at once ([steps](../../docs/edge.md#prove-the-client-address-of-the-gateway)). If the proof fails, the host is closed.
 
 Then S36.7 starts with the way of loading Coraza in k3d, runs in detection mode in test for 7 days, and blocks after that. Until it blocks,
 ADR-27 is not met for any host. The owner accepted this deviation on 2026-12-28.

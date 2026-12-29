@@ -99,8 +99,8 @@ Only the owner decides; S36.33 is decided. Each one made sense only with AWS, or
 
 ## Decisions for the owner
 
-1. **Alert receiver:** which Slack channel (ADR-30), and which monitor outside for the heartbeat and
-   a check of the website each minute. Until then nobody gets a message.
+1. **Alert receiver:** the Slack channel is `#platform-events`, on in test; in prod nobody gets a message yet. Open: which monitor
+   outside for the heartbeat and a check of the website each minute.
 2. **Rate limit:** the recommendation is a rate limiting rule at Cloudflare in `pulumi/clusters`,
    in a pull request of its own. It stops a flood before the server. The Free plan has one such rule with
    a short window, so the numbers of S36.8 would change; check the terms of the plan first. Prod already uses that one rule

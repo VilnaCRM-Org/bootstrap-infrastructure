@@ -654,12 +654,19 @@ request of CORS never carries one. Tests from outside that need this ask the own
 
 **Prod, one pull request, only after the yes of the owner to the public name:** the listener is in prod, the gateway serves
 its reviewed list of routes, and test has worked. Read the [decision record on Coraza](../specs/issue-356-api-gateway-launch/coraza.md)
-first, and [what must be seen before the apply](backend-launch.md#the-host-api). Then add `api` to `hosts`. The preview shows the same two steps for `main`. After the `up`,
-[prove the client address](edge.md#prove-the-client-address-of-the-gateway) at once. **If the proof fails, take away the route of the
-gateway** (way back below), because every limit per address could then be passed by.
+first, and [what must be seen before the apply](backend-launch.md#the-host-api). Then add `api` to `hosts`, and in this order:
 
-Way back, in both: `api` cannot simply leave `hosts`, since its record is protected. **Take away the route of the gateway first:** the
-host answers 404, and no other host is touched. In test only a request with a login sees that 404. Without one the login page still comes, and so the site probe reports nothing. The listener can go later; that [restarts Traefik](edge.md#restart-traefik) for all hosts. To remove the name, use the steps for a record above.
+1. The pull request that [closes the host](edge.md#close-the-host-api) is ready, green and approved.
+2. [Stop the promotions](service-release.md#before-the-api-is-public) of both services.
+3. Approved `up`, while the pull request is open. The preview shows the same two steps for `main`.
+4. [Prove the client address](edge.md#prove-the-client-address-of-the-gateway) at once. **If the proof fails, close the host**, because
+   every limit per address could then be passed by.
+5. Run the [checks of the gateway](#api-gateway), and merge the same day, before the drift check at 01:43 UTC. **Merge also after a failed proof**, once
+   the host is closed: the record exists, and without the merge the drift check fails and the next preview of prod too.
+6. Start the promotions again.
+
+Way back, in both: `api` cannot simply leave `hosts`, since its record is protected. **[Close the host](edge.md#close-the-host-api)
+at the edge:** it answers 404. That restarts Traefik once, for all hosts. In test only a request with a login sees that 404. Without one the login page still comes, and so the site probe reports nothing. To remove the name, use the steps for a record above.
 Keep `apiLogin.enabled: true` in test as long as the record exists. Alone, the login opens nothing, so it can stay. Its
 application is protected as well: only a [withdrawal](#withdrawal-reverting-zerotrust) removes it.
 

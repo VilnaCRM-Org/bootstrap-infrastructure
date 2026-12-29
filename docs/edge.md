@@ -445,7 +445,7 @@ uv run python scripts/api_address_probe.py check --record api-address.json --log
 - The short form keeps two numbers of an address of IPv4. So it shows that the gateway sees neither the forged address nor one of
   the cluster, but not which computer of that network asked.
 - "No line" or "no access record" says nothing about the address. Search again with a longer time, then run `ask` again
-  with a new record file. **If there is still no record after 15 minutes, the proof has failed:** in prod take the route away.
+  with a new record file. **If there is still no record after 15 minutes, the proof has failed:** in prod [close the host](#close-the-host-api).
 - The gateway must repeat the id of the request in `X-Request-Id` and write it with the client address into one line.
   `ask` stops when it does not repeat it.
 - The record holds your own public address. Do not commit it, and delete both files after the check.
@@ -468,6 +468,30 @@ The name resolves only after [Cloudflare](cloudflare-access.md#the-host-api) has
    the listener and Traefik the namespace.
 
 Between this and the first route of the gateway, the host answers 404. Nothing outside can ask for it before Cloudflare has the name.
+
+### Close the host api
+
+This is the way back after the name is public. The host answers 404, the gateway keeps running, and the record stays. The route itself cannot go: the
+chart of the gateway always renders it, and Argo CD puts a deleted one back. So the edge stops admitting it, with one pull request:
+
+1. In `values-prod.yaml` of the edge, for test in `values-test.yaml`, take out what the listener `api` needs. The chart refuses a part of it:
+   - `gateway.listeners.api`, and the namespace of the gateway in `gateway.loadNamespaces` and in
+     `traefik.providers.kubernetesGateway.namespaces`;
+   - `http.middlewares` of `traefik.ports.load`, and the middleware `drop-client-address`.
+2. Write the new digest of the chart into `platform/versions.yaml`, and change the line of
+   `test_check_renders_both_environments_enabled` that expects the namespace.
+3. Merge. **Traefik restarts once, for all hosts**, so the website and the CRM are touched for a moment. Follow
+   [Restart Traefik](#restart-traefik), but do not wait for a canary when the host must close now: a canary may then abort.
+4. From outside, `https://api.vilnacrm.com/version.json` answers 404. In test only a request with a login sees that.
+
+Until the listener is back, release no version of the gateway: its canary has no load.
+
+**It takes as long as a pull request takes.** So before the host opens in prod, this pull request is ready, green and approved, and
+stays open until the client address is proven. Only `serve: false` ([Cloudflare](cloudflare-access.md#public-hosts-s310)) is there without a prepared
+change, and it takes the website and the CRM offline too.
+
+It renders, and the check of the edge accepts it. It has not been tried on a cluster; test comes first
+([condition 3](../specs/issue-356-api-gateway-launch/coraza.md#conditions)).
 
 ### Withdraw
 

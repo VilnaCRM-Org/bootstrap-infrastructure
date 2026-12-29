@@ -76,7 +76,7 @@ class Site:
 
 
 def _line(name: str, address: str) -> str:
-    """Return an access line of the gateway: record_json in its stdout_sink.rs."""
+    """Return an access line of the gateway: collected_line in its collected_sink.rs."""
     line = {
         "kind": "record",
         "lane": "audit",
@@ -87,6 +87,8 @@ def _line(name: str, address: str) -> str:
         "request_id": name,
         "subject_id": None,
         "decision": "deny",
+        "reason": "credential_missing",
+        "caller_digest": "0a1b2c3d",
         "client_address": address,
     }
     return json.dumps(line)
@@ -222,6 +224,35 @@ def test_the_short_form_follows_the_rules_of_the_collector() -> None:
     rules = (ROOT / "platform/addons/logs/files/collect.yaml").read_text("utf-8")
     places = [rules.index(f"r'{rule}', \"${{net}}x\"") for rule in probe.SHORTEN]
     assert places == sorted(places)
+
+
+def _collected(text: str) -> str:
+    """Return the text after the rules of the collector for a program line."""
+    rules = (ROOT / "platform/addons/logs/files/collect.yaml").read_text("utf-8")
+    start = rules.index("PRIVATE KEY")
+    found = re.findall(r"""replace\(text, r'(.*?)', "(.*?)"\)""", rules[start - 60 :])
+    assert len(found) > 12
+    for rule, new in found:
+        text = re.sub(rule, re.sub(r"\$\{(\w+)\}", r"\\g<\1>", new), text)
+    return text
+
+
+@pytest.mark.parametrize("own", ["203.0.113.7", "2001:db8:1234:5678::1", "2001::5"])
+def test_a_line_of_the_gateway_survives_the_collector(own: str) -> None:
+    record = probe.ask(Site(trace=f"ip={own}".encode()), HOST)
+    lines = [_collected(_line(item["id"], own)) for item in record["requests"]]
+    assert not any(own in line for line in lines)
+    log = "\n".join(json.dumps({"_msg": line, "kind": "app"}) for line in lines)
+    assert probe.problems(record, log) == []
+    # The older name of the field makes a rule cut the line, so nothing is proven.
+    old = [
+        _collected(
+            _line(item["id"], own).replace("caller_digest", "credential_digest_prefix")
+        )
+        for item in record["requests"]
+    ]
+    broken = "\n".join(json.dumps({"_msg": line, "kind": "app"}) for line in old)
+    assert "no access record" in "".join(probe.problems(record, broken))
 
 
 def test_only_the_access_record_proves_the_address() -> None:
