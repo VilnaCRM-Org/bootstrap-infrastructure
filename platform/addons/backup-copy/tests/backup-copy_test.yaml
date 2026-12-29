@@ -21,6 +21,8 @@ tests:
       - hasDocuments: {count: 5}
       - equal: {path: spec.schedule, value: "27,57 * * * *"}
         documentIndex: 4
+      - equal: {path: spec.jobTemplate.spec.ttlSecondsAfterFinished, value: 86400}
+        documentIndex: 4
       - contains:
           path: spec.jobTemplate.spec.template.spec.containers[0].command
           content: --bucket=backups-pg

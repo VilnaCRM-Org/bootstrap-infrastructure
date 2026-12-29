@@ -51,6 +51,7 @@ the same list.
 | **Platform add-ons** | certificates, certificaterequests, issuers | `cert-manager.io` |
 | | prometheusrules, servicemonitors | `monitoring.coreos.com` |
 | | vmagents, vmalerts, vmsingles | `operator.victoriametrics.com` |
+| | clusters: the state of PostgreSQL, so that the view knows the normal budget of the primary from a real block | `postgresql.cnpg.io` |
 | | validatingadmissionpolicies and their bindings | `admissionregistration.k8s.io` |
 | | customresourcedefinitions: only schemas, a UI needs them to show the kinds above | `apiextensions.k8s.io` |
 
