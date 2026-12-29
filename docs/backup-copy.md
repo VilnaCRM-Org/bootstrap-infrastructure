@@ -71,7 +71,7 @@ No pull request and no agent does these. Do the [drill of the lock](runbooks/liv
 6. After the merge start one copy, and read its log. It must end with `0 failed`:
 
    ```bash
-   kubectl -n backup-copy create job --from=cronjob/copy-backups-pg copy-by-hand
+   kubectl -n backup-copy create job --from=cronjob/backup-copy-backups-pg copy-by-hand
    ```
 
    ```bash

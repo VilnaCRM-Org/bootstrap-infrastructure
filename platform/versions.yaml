@@ -235,7 +235,7 @@ addons:
       path: platform/addons/cert-manager
       # renovate: datasource=helm registryUrl=https://charts.jetstack.io depName=cert-manager addon=cert-manager
       version: v1.21.4
-      digest: sha256:29afaf602059b43ceb2806d3174ed9c493c713874fb2fd775face6b9f5c3c31a
+      digest: sha256:ec68ac89eb0a1521350c567ce4655623e8495f3e29e578c955b4f49f140b4e28
     released: 2026-12-17
     adopted: 2026-12-27
     images:
@@ -262,7 +262,7 @@ addons:
       path: platform/addons/sealed-secrets
       # renovate: datasource=helm registryUrl=https://bitnami.github.io/sealed-secrets depName=sealed-secrets addon=sealed-secrets
       version: 2.22.0
-      digest: sha256:bdb87827af583689245cf133d3de7bf5324a41170beaac0432bc9bdff4ffe3e5
+      digest: sha256:074955fc7a0e49a113188748d2011bf6e0f1065ddf60fc0c5071934b5dfc1689
     released: 2026-10-26
     adopted: 2026-12-23
     images:
@@ -744,7 +744,7 @@ addons:
       path: platform/addons/valkey
       upstream: false
       version: 0.1.0
-      digest: sha256:fe035fc4d2697a11a64bd62f01b96c21a1f58bdaf5c88d8361197dcbc733c3bb
+      digest: sha256:0e72366046fb48e53f80accd5bd048e79537ddf61f11266647e1de74a213c1dc
     released: 2026-12-13
     adopted: 2026-12-27
     images:
@@ -786,7 +786,7 @@ addons:
       path: platform/addons/backup-copy
       upstream: false
       version: 0.1.0
-      digest: sha256:932bf7f6c391642acbdc363abd3981f13f607e0b2b6f858354380b8ff84d990f
+      digest: sha256:be779dfa8e2f1a00ea774fa671d9335a4c59b5e77b57cb91d86194bbed08ad8f
     released: 2026-12-09
     adopted: 2026-12-27
     images:

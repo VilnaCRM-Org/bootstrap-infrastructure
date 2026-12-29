@@ -28,6 +28,7 @@ tests:
       - equal: {path: spec.concurrencyPolicy, value: Forbid}
       - equal: {path: spec.schedule, value: "6-59/10 * * * *"}
       - equal: {path: spec.jobTemplate.spec.ttlSecondsAfterFinished, value: 3600}
+      - equal: {path: spec.failedJobsHistoryLimit, value: 1}
   - it: asks the one pod of the cache of test
     template: templates/gateway-login.yaml
     values: [../values-test.yaml]

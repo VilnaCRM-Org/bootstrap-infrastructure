@@ -67,6 +67,9 @@ the same list.
 
 A tool shows an error or an empty page for a closed kind. That is right; do not add a right to make a page work.
 
+The state of the PostgreSQL cluster names its Secrets and can quote an error of the operator. It also turns on the checks of
+Radar for backups, the archive, standbys and certificates, so real findings about them can appear.
+
 What the rights cannot close: a pod spec shows the literal values of its environment variables, and events and conditions can
 quote an error text. The specs come from this public repository and from the public charts of the services, so no literal secret may be in either. Everything that an agent reads goes to the provider of
 its model. Kubernetes also gives every account its defaults: the list of API kinds, the version, and the question "may I".

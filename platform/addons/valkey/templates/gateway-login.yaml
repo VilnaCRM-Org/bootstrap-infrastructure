@@ -82,7 +82,7 @@ spec:
 apiVersion: batch/v1
 kind: CronJob
 metadata:
-  name: gateway-login
+  name: gateway-login-sync
   namespace: {{ .Values.namespace }}
   labels:
     {{- $labels | nindent 4 }}
@@ -92,9 +92,7 @@ spec:
   concurrencyPolicy: Forbid
   startingDeadlineSeconds: 300
   successfulJobsHistoryLimit: 1
-  # 0 for one release: it removes the failed Job of 2026-12-29, which is older than the
-  # time limit below. The next platform change sets it back to 1.
-  failedJobsHistoryLimit: 0
+  failedJobsHistoryLimit: 1
   jobTemplate:
     spec:
       # An old failure is not a live problem, so its record goes after an hour.
