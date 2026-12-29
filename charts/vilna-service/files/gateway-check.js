@@ -81,9 +81,17 @@ function readAccount(id, account) {
   return graphql('query($id: ID!) { user(id: $id) { id } }', { id: iri(id) }, account);
 }
 
-// GraphQL answers 200 and has the status of a refusal in the error.
+// GraphQL answers 200 and has the status of a refusal in the error. No error: undefined. It
+// gets printed, so of the answer only a whole number may come back.
 function refusal(answer) {
-  return answer.status === 200 ? member(answer, 'errors.0.extensions.status') : answer.status;
+  if (answer.status !== 200) {
+    return answer.status;
+  }
+  if (member(answer, 'errors') === undefined) {
+    return undefined;
+  }
+  const status = member(answer, 'errors.0.extensions.status');
+  return Number.isInteger(status) ? status : 'an error without a status';
 }
 
 // The refusals of the gateway have a type below /problems/, those of user-service have not.
@@ -283,9 +291,12 @@ function injections(account) {
   refusedProbe('injection in a path', send('DELETE', path, null, login));
   refusedProbe('path traversal', send('DELETE', '/api/users/..%2f..%2fhealthz/avatar', null, login));
   const query = readAccount(slow, account);
-  // No error is fine as well: then there is no such account. A 500 can be broken SQL.
+  // Without an error the answer must say that there is no such account. A 500, or an error
+  // without a status, can be broken SQL.
   const status = refusal(query);
-  const refused = status === undefined || [400, 401, 403, 404, 422].includes(status);
+  const refused = status === undefined
+    ? member(query, 'data.user') === null
+    : [400, 401, 403, 404, 422].includes(status);
   const harmless = refused && query.status === 200 && !member(query, 'data.user') && !leaks(query);
   judge('injection in GraphQL', harmless && query.timings.duration < 10000, status || query.status);
 }

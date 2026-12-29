@@ -119,9 +119,7 @@ securityContext:
 {{- if not (and $v.gatewayCheck.host $v.gatewayCheck.origin) -}}
 {{- fail "vilna-service: gatewayCheck.enabled needs gatewayCheck.host and gatewayCheck.origin, the names of the API and of the app in test" -}}
 {{- end -}}
-{{- if not (hasSuffix "-test" .root.Release.Namespace) -}}
-{{- fail (printf "vilna-service: gatewayCheck.enabled is for test only; it creates accounts and reads the mail catcher, and namespace %q is not a -test namespace" .root.Release.Namespace) -}}
-{{- end -}}
+{{- include "vilna-service.gatewaychecktestonly" . -}}
 {{- if not (index .root.Subcharts "vilna-service") -}}
 {{- fail "vilna-service: gatewayCheck.enabled needs the library as the subchart \"vilna-service\", which holds the script" -}}
 {{- end -}}

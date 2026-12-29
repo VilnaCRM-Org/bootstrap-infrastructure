@@ -26,6 +26,8 @@ What stands for the real thing:
 | `open-rest` | `GET /api/passkeys` is open at the gateway | `REST routes without a role` fails |
 | `open-path` | `/healthz` is on the list | `path outside the list` fails with 200 |
 | `open-method` | `DELETE /version.json` is on the list | `method outside the list` fails with 405 |
+| `error-without-status` | user-service answers the injection over GraphQL with an error that has no status | `injection in GraphQL` fails |
+| `error-with-text` | The same, with a text as the status | `injection in GraphQL` fails, and the text is not in the output |
 | `wide-cors` | A foreign origin is allowed | `preflight of a foreign origin` fails |
 | `no-limit` | user-service allows 1,000 sign-ins in a minute | `request limit` fails |
 | `lost-address` | user-service does not believe the gateway, so all clients share one address | `request limit spares others` fails |

@@ -7,11 +7,19 @@ cannot go to prod.
 A chart that does not use `vilna-service.all` includes `vilna-service.gatewaycheck` itself,
 after `vilna-service.validate`. Without that its `enabled` does nothing.
 */}}
+{{/* VS65. The component asks too, because a chart can include it without the validation. */}}
+{{- define "vilna-service.gatewaychecktestonly" -}}
+{{- if not (hasSuffix "-test" .root.Release.Namespace) -}}
+{{- fail (printf "vilna-service: gatewayCheck.enabled is for test only; it creates accounts and reads the mail catcher, and namespace %q is not a -test namespace" .root.Release.Namespace) -}}
+{{- end -}}
+{{- end -}}
+
 {{- define "vilna-service.gatewaycheck" -}}
 {{- $v := .v -}}
 {{- $check := $v.gatewayCheck -}}
 {{- /* The second release of a chart, in the namespace of Kafka, has only the topics. */ -}}
 {{- if and $check.enabled (not (include "vilna-service.inkafka" .)) -}}
+{{- include "vilna-service.gatewaychecktestonly" . -}}
 {{- $part := merge (dict "name" (printf "%s-gateway-check" $v.name) "part" "gateway-check" "egress" (dict "classes" (list "gateway-check" "mail"))) . -}}
 {{- $script := (index .root.Subcharts "vilna-service").Files.Get "files/gateway-check.js" -}}
 {{- $spec := include "vilna-service.gatewaycheckspec" (merge (dict "script" $script) $part) -}}

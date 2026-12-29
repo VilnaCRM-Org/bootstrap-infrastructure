@@ -45,6 +45,12 @@ SETTINGS = {
     # It believes nobody, so every client has the address of the gateway.
     "lost-address": {"GATEWAY_TRUSTED_CIDRS": "203.0.113.0/24"},
 }
+# The case, and what stands in the error for the injection over GraphQL.
+ANSWERS: dict[str, dict[str, Any]] = {
+    "error-without-status": {},
+    # Nothing of it may be printed.
+    "error-with-text": {"status": "eyJ of an answer"},
+}
 # What may never be in the output: a token, an address of a person or of a client.
 PRIVATE = re.compile(r"eyJ|@example|2001:db8|token=|[0-9a-f]{8}-[0-9a-f]{4}-")
 # The case, and the steps that fail in it. No name: every step passes.
@@ -60,6 +66,8 @@ CASES: dict[str, tuple[str, ...]] = {
     "open-rest": ("REST routes without a role",),
     "open-path": ("path outside the list",),
     "open-method": ("method outside the list",),
+    "error-without-status": ("injection in GraphQL",),
+    "error-with-text": ("injection in GraphQL",),
     "wide-cors": ("preflight of a foreign origin",),
     "no-limit": ("request limit",),
     "lost-address": ("request limit spares others",),
@@ -91,6 +99,7 @@ class Stack:
             **os.environ,
             "CHECK_STATE": str(state),
             "CHECK_NETWORK": NETWORK,
+            "CHECK_HERE": str(HERE),
             "CHECK_CONTROL_PORT": CONTROL_PORT,
             # Made for this run, as the other keys.
             "CHECK_MAIL_KEY": base64.b64encode(os.urandom(32)).decode(),
@@ -125,11 +134,14 @@ class Stack:
             "user-service-web": [
                 {"address": "user-service-web", "pod": "web", **endpoint}
             ],
+            "wrong-answers": [{"address": "wrong-answers", "pod": "w", **endpoint}],
         }
         (self.state / "endpoints.json").write_text(json.dumps(endpoints))
         run("docker", "network", "create", NETWORK)
         start = ("up", "--detach", "--no-build", "--quiet-pull")
-        self.compose("users", *start, "app", "outbox-relay", "mail-relay")
+        self.compose(
+            "users", *start, "app", "outbox-relay", "mail-relay", "wrong-answers"
+        )
         self.compose("gateway", *start, "app")
         bootstrap = ("run", "--rm", "--no-deps", "-T", "app", "iam-bootstrap")
         self.compose("gateway", *bootstrap, "--admin-user", ADMIN)
@@ -217,22 +229,11 @@ class Policy:
         source = stack.gateway / "deploy/routes/test/user-service.json"
         reviewed = json.loads(source.read_text())
         self.host = reviewed["host"]
-        upstream, _ = stack.control(
-            "POST",
-            "/api/upstreams",
-            {
-                "name": SERVICE,
-                "namespace": "local",
-                "service": "user-service-web",
-                "catalogService": SERVICE,
-                "port": 8081,
-                "protocol": "http1",
-                "forwardCredentials": True,
-            },
-        )
+        upstream = self.upstream("user-service-web")
+        self.wrong = self.upstream("wrong-answers")
         self.routes = [
             {k: v for k, v in route.items() if k != "upstream"}
-            | {"upstreamId": upstream["id"]}
+            | {"upstreamId": upstream}
             for route in reviewed["routes"]
         ]
         spec = (stack.users / ".github/openapi-spec/spec.yaml").read_text()
@@ -241,6 +242,34 @@ class Policy:
             "POST", "/api/openapi-specs", {"service": SERVICE, "document": document}
         )
         stack.control("POST", f"/api/openapi-specs/{made['id']}/permissions", {})
+
+    def upstream(self, service: str) -> str:
+        """Register a target of routes and return its id."""
+        made, _ = self.stack.control(
+            "POST",
+            "/api/upstreams",
+            {
+                "name": service,
+                "namespace": "local",
+                "service": service,
+                "catalogService": SERVICE,
+                "port": 8081,
+                "protocol": "http1",
+                "forwardCredentials": True,
+            },
+        )
+        return str(made["id"])
+
+    def answers(self, case: str, routes: list[dict[str, Any]]) -> None:
+        """Send GraphQL to the stand-in in the cases that need a wrong answer."""
+        if case not in ANSWERS:
+            return
+        error = {"message": "Internal server error", "extensions": ANSWERS[case]}
+        answer = json.dumps({"data": None, "errors": [error]})
+        (self.stack.state / "answer.json").write_text(answer)
+        for route in routes:
+            if route["pathPattern"] == "/api/graphql" and "POST" in route["methods"]:
+                route["upstreamId"] = self.wrong
 
     def write(self, routes: list[dict[str, Any]]) -> None:
         """Replace the routes of the host."""
@@ -315,7 +344,9 @@ def prove(stack: Stack, cases: list[str]) -> bool:
     policy = Policy(stack)
     results = []
     for case in cases:
-        policy.write(routes_of(case, policy.routes))
+        routes = routes_of(case, policy.routes)
+        policy.answers(case, routes)
+        policy.write(routes)
         stack.restart(SETTINGS.get(case, {}))
         stack.query("delete from users")
         code, output = check(policy.host)

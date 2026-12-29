@@ -41,6 +41,13 @@ services:
     command: [mail-relay]
     depends_on: {app: {condition: service_healthy}}
     environment: *worker
+  wrong-answers:
+    image: docker.io/library/python:3.14.10-alpine3.24@sha256:5862d971d1f0ae26b258cefa4e893556b1d3aba81bd2ff30888704ad378bab67
+    command: [python, -u, /wrong_answers.py]
+    networks: [check]
+    volumes:
+      - ${CHECK_STATE}:/state:ro
+      - ${CHECK_HERE}/wrong_answers.py:/wrong_answers.py:ro
   mailpit:
     ports: !reset []
     networks: [default, check]

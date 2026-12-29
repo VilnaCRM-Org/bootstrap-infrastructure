@@ -1624,10 +1624,14 @@ def test_priority_class_renders_or_is_rejected_by_real_helm(
 @pytest.mark.skipif(shutil.which("helm") is None, reason="helm is not installed")
 @pytest.mark.parametrize(
     ("namespace", "kinds"),
-    [("user-service-test", ["ConfigMap", "Job"]), ("kafka-test", [])],
+    [
+        ("user-service-test", ["ConfigMap", "Job"]),
+        ("kafka-test", []),
+        ("user-service", None),
+    ],
 )
-def test_the_gateway_check_alone_stays_out_of_the_namespace_of_kafka(
-    tmp_path: Path, namespace: str, kinds: list[str]
+def test_the_gateway_check_alone_is_for_the_services_of_test_only(
+    tmp_path: Path, namespace: str, kinds: list[str] | None
 ) -> None:
     consumer = tmp_path / "consumer"
     shutil.copytree(ROOT / "tests/charts/vilna-service-consumer", consumer)
@@ -1642,8 +1646,13 @@ def test_the_gateway_check_alone_stays_out_of_the_namespace_of_kafka(
     argv += ["-f", str(values)]
     argv += ["--set-json", f"vilna-service.gatewayCheck={json.dumps(check)}"]
     out = subprocess.run(  # nosec B603
-        argv, capture_output=True, text=True, check=True
+        argv, capture_output=True, text=True, check=False
     )
+    if kinds is None:
+        assert out.returncode != 0
+        assert "gatewayCheck.enabled is for test only" in out.stderr
+        return
+    assert out.returncode == 0, out.stderr
     rendered = [doc["kind"] for doc in yaml.safe_load_all(out.stdout) if doc]
     assert sorted(rendered) == kinds
 
