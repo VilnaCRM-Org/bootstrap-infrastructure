@@ -1,6 +1,4 @@
-# prod values for Argo CD core. Two pods on two nodes of what is stateless or has a leader
-# election. A second controller would only split the clusters between the two, and the
-# notifications would go out twice.
+# prod values for Argo CD core. Strategy 3.3: 1 replica per component.
 argo-cd:
   metricsReader:
     enabled: true
@@ -9,24 +7,6 @@ argo-cd:
   controller:
     replicas: 1
   repoServer:
-    replicas: 2
-    pdb:
-      enabled: true
-      maxUnavailable: 1
-      unhealthyPodEvictionPolicy: AlwaysAllow
-    topologySpreadConstraints:
-      - maxSkew: 1
-        topologyKey: kubernetes.io/hostname
-        whenUnsatisfiable: DoNotSchedule
-        matchLabelKeys: [pod-template-hash]
+    replicas: 1
   applicationSet:
-    replicas: 2
-    pdb:
-      enabled: true
-      maxUnavailable: 1
-      unhealthyPodEvictionPolicy: AlwaysAllow
-    topologySpreadConstraints:
-      - maxSkew: 1
-        topologyKey: kubernetes.io/hostname
-        whenUnsatisfiable: DoNotSchedule
-        matchLabelKeys: [pod-template-hash]
+    replicas: 1

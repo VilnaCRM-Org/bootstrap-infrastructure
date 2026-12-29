@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -1020,6 +1021,73 @@ def test_a_branch_that_appears_while_a_run_waits_asks_for_two_hours(
     assert "healthy for 30 of 120 minutes" in first.text
     # The first look after the canary is the second one, so eight more follow.
     assert first.pauses == 9 and first.chosen() == C3
+
+
+# The services behind the API
+
+HOSTS = (
+    "config: {{'contabo-clusters:zeroTrust': {{publicHosts: {{hosts: {}}}}}}}".format
+)
+
+
+def _hosts(root: Path, text: str | None) -> None:
+    path = root / pm.PROD_HOSTS
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if text is not None:
+        path.write_text(text, encoding="utf-8")
+
+
+def test_a_service_behind_the_closed_api_needs_half_an_hour(dark: World) -> None:
+    _hosts(dark.root, HOSTS("[apex, www, app]"))
+    dark.serve(C2)
+    assert dark.serve(C3, runs=2) is None
+    assert "healthy for 15 of 30 minutes" in dark.text
+    assert dark.serve(C3) == C3
+    dark.github.issues = [{"number": 7}]
+    assert dark.serve(C3) is None
+    assert "has not lifted: [7]" in dark.text
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        HOSTS("[apex, www, app, api]"),
+        HOSTS("[apex, www, app, shadow-api]"),
+        HOSTS("[apex, API]"),
+        HOSTS("[apex, api.vilnacrm.com]"),
+        HOSTS("[apex, [api]]"),
+        HOSTS("[apex, 2026-13-45]"),
+        HOSTS("{apex: 1}"),
+        HOSTS("null"),
+        HOSTS("[]"),
+        HOSTS("apex"),
+        "config: {}",
+        "config: [",
+        "",
+        None,
+    ],
+)
+def test_with_an_open_api_or_without_proof_it_needs_two_hours(
+    dark: World, text: str | None
+) -> None:
+    _hosts(dark.root, text)
+    dark.serve(C2)
+    assert dark.serve(C3, runs=3) is None
+    assert "healthy for 30 of 120 minutes" in dark.text
+
+
+def test_the_closed_api_shortens_no_other_soak(world: World) -> None:
+    _hosts(world.root, HOSTS("[apex, www, app]"))
+    assert _after(world, 30 * 60) is None
+    assert "healthy for 30 of 120 minutes" in world.text
+
+
+def test_the_rule_knows_the_real_stack_file() -> None:
+    text = (ROOT / pm.PROD_HOSTS).read_text(encoding="utf-8")
+    names = yaml.safe_load(text)["config"]["contabo-clusters:zeroTrust"]["publicHosts"]
+    assert "apex" in names["hosts"]
+    assert pm.api_is_closed(ROOT) is (set(names["hosts"]) <= set(pm.OTHER_HOSTS))
+    assert pm.BEHIND_API == {"api-gateway-service", "user-service"}
 
 
 @pytest.mark.parametrize("status", [0, 401, 403, 500, 502])

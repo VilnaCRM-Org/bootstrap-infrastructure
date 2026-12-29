@@ -226,8 +226,43 @@ three instances on three nodes, one Pooler pod, one row about every 0.1 seconds 
 | Hands over (`switchover`) | 49 s | **6.5 s and 6.4 s** | 5 of 391 and 9 of 406 | 0 |
 
 So a service must connect again and repeat a write that failed. Afterwards the primary is another pod than
-before; both addresses follow it. The cluster of the drill had no archive for its log of changes. In prod the
-old primary first sends the rest of its log to R2, so the time there can be longer.
+before; both addresses follow it.
+
+### When R2 does not answer meanwhile
+
+The old primary sends the rest of its log (WAL) to R2 before it stops, and nobody can write until it has stopped.
+The operator allows an hour for that. The chart allows a minute (`switchoverDelay: 60`); then the old primary
+is stopped at once. The same limit counts at a failover.
+
+What happens to the last WAL:
+
+- **No confirmed row is lost.** The old primary has written its last checkpoint and sent the WAL to the standbys before it waits for
+  R2. The new primary compares its position with that one, and waits when WAL is missing. Only when the disk is so slow that the checkpoint
+  itself takes longer than the minute, that comparison is gone; then a commit is still on one standby, but maybe not on the new primary.
+- **The segments that R2 does not have stay on the volume of the old primary.** They are sent when it starts again, before it joins as
+  a standby. While R2 still does not answer it does not join, so prod runs with one standby. Writes go on, and
+  `DatabaseArchiveLag` reports the new primary, whose segments wait too.
+- **Do not delete that volume before.** The new primary does not send those segments again, so the archive would have a gap, and a restore to a
+  time after it would need a newer base backup. If the volume is lost, make a base backup at once.
+
+### Where the primary is
+
+Each of the three nodes holds one instance, so after a switchover the primary may be on `main-3`, the node that loses CPU time to its host
+(the alert `NodeCpuMissing`). Look after each rollout, also in the cluster view (Cluster `pg`, `status.currentPrimary`):
+
+```bash
+kubectl get pods -n databases -l cnpg.io/cluster=pg -L cnpg.io/instanceRole -o wide
+```
+
+To move it, an admin of the cluster names a healthy standby on another node. Nobody can write for some seconds, as above, so choose a
+quiet hour:
+
+```bash
+kubectl cnpg promote pg <pod of the standby> -n databases
+```
+
+That needs the [plugin of the operator](https://cloudnative-pg.io/docs/current/kubectl-plugin) and a login that may change the cluster. In prod that
+is the [emergency access](kube-access.md), which nobody has tried yet. Git cannot name the primary.
 
 With one instance, as in test, nobody can take over: the database is away until its pod is back.
 

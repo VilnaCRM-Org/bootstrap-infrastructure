@@ -185,8 +185,23 @@ echo "last answer: $(cat "/tmp/$1.last")"
 """
 # A writer that tried less proves nothing about a rollout.
 MIN_TRIED = 20
-# How the operator may replace the primary after the standbys.
-METHODS = ("restart", "switchover")
+# How the operator may replace the primary, and whether the archive hangs meanwhile.
+ROLLOUTS = (
+    ("rollout with restart", "restart", False),
+    ("rollout with switchover", "switchover", False),
+    ("rollout with switchover and a hanging archive", "switchover", True),
+)
+# Stops the archiver of the primary where it is, like an archive that never answers.
+HANG = r"""
+for file in /proc/[0-9]*/cmdline; do
+  IFS= read -r -d "" title < "$file"
+  if [[ "$title" == postgres:*archiver* ]]; then
+    id="${file#/proc/}"
+    kill -STOP "${id%/cmdline}" && echo stopped
+  fi
+done 2> /dev/null
+"""
+WAITING = "SELECT count(*) FROM pg_ls_archive_statusdir() WHERE name LIKE '%.ready'"
 SETTINGS = (
     "data_checksums",
     "io_method",
@@ -819,6 +834,33 @@ def start_writer(run: Run, values: Mapping[str, Any], login: str, address: str) 
     expect(done, f"the writer on {address} did not start: {text}")
 
 
+def instance_sql(run: Run, pod: str, sql: str) -> str:
+    """Ask one instance over its local socket."""
+    argv = ("exec", "-n", SPACE, pod, "-c", "postgres", "--")
+    return run.kube.run(*argv, "psql", "-XAtq", "-c", sql).strip()
+
+
+def hang_archive(run: Run) -> str:
+    """Let the archive of the primary hang with one segment, and return its pod."""
+    argv = ("-n", SPACE, "-l", "cnpg.io/cluster=pg,cnpg.io/instanceRole=primary")
+    pod = str(run.kube.json("get", "pods", *argv)["items"][0]["metadata"]["name"])
+    inside = ("exec", "-n", SPACE, pod, "-c", "postgres", "--", "bash", "-c", HANG)
+    expect(run.kube.run(*inside).strip() == "stopped", f"{pod} has no archiver")
+    instance_sql(run, pod, "SELECT pg_switch_wal()")
+    waiting = int(instance_sql(run, pod, WAITING))
+    expect(waiting > 0, f"no segment waits for the archive in {pod}")
+    return pod
+
+
+def judge_hanging(run: Run, pod: str, delay: int, facts: Mapping[str, Any]) -> None:
+    """The old primary holds the writes back for its delay, and sends the rest later."""
+    pause = facts["longest_pause"]
+    expect(pause > delay, f"the archive did not hang, the pause was {pause} s")
+    expect(pause < 2 * delay, f"nobody could write for {pause} s, with {delay} s set")
+    left = int(instance_sql(run, pod, WAITING))
+    expect(left == 0, f"{left} segments of {pod} never reached the archive")
+
+
 def rollout_drill(run: Run, values: Mapping[str, Any], overlay: dict[str, Any]) -> None:
     """New limits restart three instances while a service writes on both addresses."""
     login = min(owners(values).values())
@@ -829,18 +871,20 @@ def rollout_drill(run: Run, values: Mapping[str, Any], overlay: dict[str, Any]) 
     done, text = client(run, values, login, PSQL, target, table)
     expect(done, f"{login} cannot make its table: {text}")
     restart_pooler(run)
-    for method in METHODS:
+    for name, method, hangs in ROLLOUTS:
         replace_cluster(run, unlimited(cluster), method)
         for address in ADDRESSES:
             start_writer(run, values, login, address)
         run.deps.sleep(10.0)
+        old = hang_archive(run) if hangs else ""
         seconds = replace_cluster(run, cluster, method)
         run.deps.sleep(5.0)
         for address in ADDRESSES:
             facts = written_rows(run, values, login, address)
-            name = f"rollout with {method}"
             run.record(name, address=address, seconds=seconds, **facts)
-            expect(facts["lost"] == 0, f"{address} lost rows with {method}: {facts}")
+            expect(facts["lost"] == 0, f"{address} lost rows, {name}: {facts}")
+            if hangs:
+                judge_hanging(run, old, cluster["spec"]["switchoverDelay"], facts)
         clean = (PSQL, connection(login, DIRECT, own), "TRUNCATE drill_rollout")
         done, text = client(run, values, login, *clean)
         expect(done, f"cannot empty the table: {text}")

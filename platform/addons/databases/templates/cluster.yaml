@@ -43,6 +43,9 @@ spec:
   # A standby that is new already takes over before the old primary restarts. In the drill
   # nobody could write for 6 seconds; with a restart in place, for 16 (docs/databases.md).
   primaryUpdateMethod: switchover
+  # How long the old primary may take to stop, with the rest of its log sent to R2. The
+  # default is an hour, and nobody can write meanwhile when R2 does not answer.
+  switchoverDelay: 60
   # Required above, and said once more for the audit: soft, so it never holds a pod back.
   topologySpreadConstraints:
     - maxSkew: 1

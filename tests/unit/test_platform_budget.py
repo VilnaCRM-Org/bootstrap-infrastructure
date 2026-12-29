@@ -151,10 +151,17 @@ def test_postgresql_counts_with_its_backup_sidecar_and_pooler() -> None:
 
 
 def test_a_container_without_a_request_is_refused() -> None:
-    docs = [workload("Deployment", {})]
-    for name in ("argocd", "edge"):
+    bare = workload("Deployment", {})
+    mixed = [bare, workload("Deployment", resources("32Mi"))]
+    for name, docs in (("argocd", mixed), ("edge", [bare])):
         with pytest.raises(pt.UsageError, match=f"{name}: a container sets no memory"):
             pb.addon_demand(name, docs, nodes=1)
+
+
+def test_the_share_counts_for_an_argo_cd_that_requests_nothing() -> None:
+    counted = pb.addon_demand("argocd", [workload("Deployment", {})], nodes=1)
+    share = pb.SHARES["argocd"] * 1e6
+    assert counted == pb.Demand(share, 0.0, share)
 
 
 def test_a_job_that_runs_once_is_not_counted() -> None:

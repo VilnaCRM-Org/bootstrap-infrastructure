@@ -34,6 +34,7 @@ POOLED = "second=t\nafter=f\nfirst=true\nend=true\n"
 LIMITS = {"cpu": "4", "memory": "1Gi"}
 PG = {
     "instances": 3,
+    "switchoverDelay": 60,
     "topologySpreadConstraints": [{"maxSkew": 1}],
     "resources": {"limits": LIMITS},
     "plugins": [{"name": "barman-cloud"}],
@@ -110,6 +111,8 @@ class Cluster:
         self.presented: dict[str, str] = {}
         self.spec: dict[str, Any] = {}
         self.specs: list[dict[str, Any]] = []
+        # Segments that wait for the archive: before the rollout, then for each address.
+        self.waiting = iter(("2\n", "0\n", "0\n"))
         self.rules: list[tuple[str, Answer]] = [
             (r"k3d kubeconfig write", self.write_kubeconfig),
             (r"helm template", self.helm),
@@ -120,6 +123,8 @@ class Cluster:
             (r"NOTIFY.*drill host=pg-rw", SESSION),
             (r"NOTIFY.*drill host=pg-pooler", POOLED),
             (r"get pods .*podRole=instance -o json", self.instances),
+            (r"kill -STOP", self.hang),
+            (r"pg_ls_archive_statusdir", lambda _c: next(self.waiting)),
             (r"get pods -n databases -l", '{"items": [{"metadata": {"name": "p"}}]}'),
             (r"pgbouncer --version", "PgBouncer 1.26.1\nlibevent"),
             (r"SHOW CONFIG", config_rows()),
@@ -216,6 +221,11 @@ class Cluster:
         presented = self.presented.get(found[1])
         return "1\n" if presented and presented in command else 1
 
+    def hang(self, _command: str) -> str:
+        """Hold the archive, so that the writers see the long pause."""
+        self.add(r"touch \S+stop", "tried 24\n1000 1\n1100 2\n67100 4\n")
+        return "stopped\n"
+
     def statement(self, command: str) -> str | int:
         """Give the runtime login the rights that its owner left it."""
         if f"user={de.RUNTIME}" not in command or command.endswith("SELECT 1"):
@@ -307,7 +317,7 @@ def test_the_whole_run_passes_and_deletes_the_cluster(
     assert drills == {
         *("start", "settings", "floating tags", "isolation", "network"),
         *("session", "pooler", "pool shared", "secrets", "rights", "certificate"),
-        *("rollout with restart", "rollout with switchover"),
+        *(name for name, _method, _hangs in de.ROLLOUTS),
     }
     assert "k3d cluster delete pgdrill-1" in cluster.calls[-1]
     assert not (tmp_path / "work").exists()
@@ -551,19 +561,64 @@ def test_a_rollout_is_measured_with_both_ways_to_replace_the_primary(
 ) -> None:
     de.rollout_drill(run, VALUES, OVERLAY)
     methods = [spec["primaryUpdateMethod"] for spec in cluster.specs]
-    assert methods == ["restart", "restart", "switchover", "switchover"]
+    assert methods == ["restart"] * 2 + ["switchover"] * 4
     limits = [spec["resources"]["limits"] for spec in cluster.specs]
-    assert limits == [{"memory": "1Gi"}, LIMITS] * 2
+    assert limits == [{"memory": "1Gi"}, LIMITS] * 3
     spread = ["topologySpreadConstraints" in spec for spec in cluster.specs]
-    assert spread == [False, True] * 2
+    assert spread == [False, True] * 3
     assert not any("plugins" in spec for spec in cluster.specs)
     assert [(item["drill"], item["address"]) for item in run.evidence] == [
-        (f"rollout with {method}", address)
-        for method in de.METHODS
+        (name, address)
+        for name, _method, _hangs in de.ROLLOUTS
         for address in de.ADDRESSES
     ]
-    facts = {"acknowledged": 3, "failed": 21, "lost": 0, "longest_pause": 3.5}
+    facts = {"acknowledged": 3, "failed": 21, "lost": 0}
     assert all(facts.items() <= item.items() for item in run.evidence)
+    pauses = [item["longest_pause"] for item in run.evidence]
+    assert pauses == [3.5] * 4 + [66.0] * 2
+
+
+@pytest.mark.parametrize(
+    ("pattern", "answers", "message"),
+    [
+        ("kill -STOP", [""], "p has no archiver"),
+        ("pg_ls_archive", ["0"], "no segment waits for the archive in p"),
+        ("pg_ls_archive", ["1", "1"], "1 segments of p never reached the archive"),
+    ],
+)
+def test_an_archive_that_does_not_hang_or_catch_up_fails(
+    cluster: Cluster, run: Any, pattern: str, answers: list[str], message: str
+) -> None:
+    given = iter(answers)
+    cluster.add(pattern, lambda _c: next(given))
+    with pytest.raises(pt.E2EError, match=message):
+        de.judge_hanging(run, de.hang_archive(run), 60, {"longest_pause": 66.0})
+
+
+@pytest.mark.parametrize(
+    ("pause", "message"),
+    [(6.5, "did not hang, the pause was 6.5 s"), (3600.0, "for 3600.0 s, with 60")],
+)
+def test_the_delay_bounds_the_pause(run: Any, pause: float, message: str) -> None:
+    with pytest.raises(pt.E2EError, match=message):
+        de.judge_hanging(run, "pg-1", 60, {"longest_pause": pause})
+
+
+def test_only_the_archiver_is_stopped(tmp_path: Path) -> None:
+    """Run the script on a copy of /proc, with a kill that writes down its target."""
+    titles = {"7": "postgres: pg: checkpointer ", "9": "postgres: pg: archiver "}
+    for number, title in titles.items():
+        (tmp_path / number).mkdir()
+        (tmp_path / number / "cmdline").write_bytes(title.encode() + b"\0")
+    log = tmp_path / "log"
+    stub = f'kill() {{ echo "$@" >> "{log}"; }}\n'
+    script = stub + de.HANG.replace("/proc/", f"{tmp_path}/")
+    argv = ["bash", "-c", script]
+    found = subprocess.run(
+        argv, capture_output=True, text=True, timeout=30, check=False
+    )
+    assert found.stdout == "stopped\n"
+    assert log.read_text(encoding="utf-8") == "-STOP 9\n"
 
 
 def test_a_rollout_waits_for_the_new_pods(cluster: Cluster, run: Any) -> None:
@@ -611,7 +666,11 @@ def cluster_pods(limits: Sequence[str | None]) -> str:
             "none of 90 rows got through on pg-rw: (.|\\n)*no TLS",
         ),
         ("' has '", 1, "cannot read the rows of pg-rw"),
-        ("' has '", ROWS.replace("pg-rw has 4", ""), "pg-rw lost rows with restart"),
+        (
+            "' has '",
+            ROWS.replace("pg-rw has 4", ""),
+            "pg-rw lost rows, rollout with restart",
+        ),
         ("TRUNCATE drill_rollout", 1, "cannot empty the table"),
     ],
 )

@@ -22,14 +22,15 @@ of user-service, so to the chart of another repository.
 
 ## What was learned on the way
 
-- **Use at rest, one look on 2026-12-28.** No history of the metrics was reachable, so there are no
-  peaks. CPU in millicores: Kafka 447, VictoriaMetrics 349, Sentinel 230, Valkey history 168,
+- **The limits rest on one look at rest, on 2026-12-28.** No history of the metrics was reachable, so there are no
+  peaks. So after each merge somebody watches the throttled CPU periods and the memory against its limit
+  for a day ([how](run-summary.md#after-the-merge)). CPU in millicores: Kafka 447, VictoriaMetrics 349, Sentinel 230, Valkey history 168,
   PostgreSQL 162, cluster view 153, everything else below 145.
 - **The node `main-3` of prod uses 5 to 10 times more CPU for the same work** than the two others
   (Kafka, CoreDNS, Sentinel, Valkey, PostgreSQL). That looks like a slow or a shared host. It is not
   a matter of this change and needs a look of its own.
-- **Argo CD used more than its share** of the memory plan: about 580 MB against 450 MB. The share is 950 MB now, with two pods
-  of two of its parts.
+- **Argo CD used more than its share** of the memory plan: about 580 MB against 450 MB. The share is 950 MB now, enough for two pods
+  of two of its parts in prod.
 - The operator of VictoriaMetrics may read a PodDisruptionBudget here and not write one. So the
   budget of vmalert is an object of the add-on, and no right grows.
 - Two vmalerts write every result twice. The documentation of VictoriaMetrics asks for

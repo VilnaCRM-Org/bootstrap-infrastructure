@@ -415,6 +415,79 @@ workloads:
     reason: >-
       The log files of a node belong to root, and a collector has to read them there. It has no
       capability, no token and a read-only root; only its own folder is writable.
+  # First in test, then in prod
+  - addon: argocd
+    object: StatefulSet/argocd-application-controller
+    env: prod
+    allow:
+      - liveness:application-controller
+      - token
+      - cpu-limit:application-controller
+      - cpu-request:application-controller
+      - memory-limit:application-controller
+      - memory-request:application-controller
+    reason: &argocdTestFirst >-
+      Git cannot repair an Argo CD that does not start, so test runs with this first. Prod gets
+      it in the next pull request, which removes these six entries.
+  - addon: argocd
+    object: Deployment/argocd-applicationset-controller
+    env: prod
+    allow:
+      - single-replica
+      - token
+      - liveness:applicationset-controller
+      - readiness:applicationset-controller
+      - cpu-limit:applicationset-controller
+      - cpu-request:applicationset-controller
+      - memory-limit:applicationset-controller
+      - memory-request:applicationset-controller
+    reason: *argocdTestFirst
+  - addon: argocd
+    object: Deployment/argocd-notifications-controller
+    env: prod
+    allow:
+      - token
+      - liveness:notifications-controller
+      - readiness:notifications-controller
+      - cpu-limit:notifications-controller
+      - cpu-request:notifications-controller
+      - memory-limit:notifications-controller
+      - memory-request:notifications-controller
+    reason: *argocdTestFirst
+  - addon: argocd
+    object: Deployment/argocd-redis
+    env: prod
+    allow:
+      - liveness:redis
+      - readiness:redis
+      - cpu-limit:redis
+      - cpu-request:redis
+      - memory-limit:redis
+      - memory-request:redis
+    reason: *argocdTestFirst
+  - addon: argocd
+    object: Deployment/argocd-repo-server
+    env: prod
+    allow:
+      - single-replica
+      - cpu-limit:copyutil
+      - cpu-request:copyutil
+      - memory-limit:copyutil
+      - memory-request:copyutil
+      - cpu-limit:repo-server
+      - cpu-request:repo-server
+      - memory-limit:repo-server
+      - memory-request:repo-server
+    reason: *argocdTestFirst
+  - addon: argocd
+    object: Job/argocd-redis-secret-init
+    env: prod
+    allow:
+      - cpu-limit:secret-init
+      - cpu-request:secret-init
+      - memory-limit:secret-init
+      - memory-request:secret-init
+    reason: *argocdTestFirst
   # One pod in prod
   - addon: argocd
     object: StatefulSet/argocd-application-controller

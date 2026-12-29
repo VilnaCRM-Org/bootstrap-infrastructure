@@ -561,10 +561,10 @@ percent of the CPUs of the nodes that are left with one node down. On 2026-12-29
 | Cluster | Judged with | Memory requests | Memory if every limit is reached | CPU requests |
 | --- | --- | --- | --- | --- |
 | Test | its one node, 24 GB | 9.4 GB (39 percent) | 20.7 GB | 3.3 (42 percent) |
-| Prod | 2 of 3 nodes, 48 GB | 16.6 GB (35 percent) | 37.5 GB | 6.7 (42 percent) |
+| Prod | 2 of 3 nodes, 48 GB | 16.6 GB (35 percent) | 34.2 GB | 6.4 (40 percent) |
 
-These are the values in Git, not a measurement. Argo CD requests what it was measured to use on 2026-12-29:
-0.94 GB in prod with two pods of two of its parts, 0.69 GB in test. k3s and the system count
+These are the values in Git, not a measurement. Argo CD requests in test what it was measured to use on 2026-12-29,
+0.69 GB. In prod it requests nothing yet, so its whole share of 0.95 GB counts, and no limit of its CPU or memory exists there. k3s and the system count
 with estimates of their memory only: 2.35 GB for test and 1.03 GB for each node of prod. A few add-ons request more
 than the plan gave them, first of all Argo Rollouts with 268 MB instead of 70 MB. The check allows
 what is set now, and the comment at `SHARES` in the script names each of them.
