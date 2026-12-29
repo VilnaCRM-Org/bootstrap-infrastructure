@@ -1,8 +1,9 @@
-# Automatic releases of the website, the CRM and user-service
+# Automatic releases of the website, the CRM, user-service and api-gateway-service
 
 From a merge of code on `main` of a service to prod without a person in between. The owner decided it on 2026-12-23 for
 `website`, to switch on **after the launch**, on 2026-12-24 for `crm`, and on
-2026-12-28 for [`user-service`](#user-service). This page has the settings, the way back and the price.
+2026-12-28 for [`user-service`](#user-service) and, with its first start in prod, for
+[`api-gateway-service`](#api-gateway-service). This page has the settings, the way back and the price.
 
 How a release works is in [Service release](service-release.md).
 
@@ -12,7 +13,7 @@ How a release works is in [Service release](service-release.md).
 
 | Part | Per service |
 | --- | --- |
-| Run of `release-pr.yml` | One run looks for one service: the first schedule is `website`, the second one `crm`, the third one `user-service`, and a manual start names it (`website` without a choice). A release, a refusal or an open pull request of one never ends the look for the other |
+| Run of `release-pr.yml` | One run looks for one service: the first schedule is `website`, the second one `crm`, the third one `user-service`, the fourth one `api-gateway-service`, and a manual start names it (`website` without a choice). A release, a refusal or an open pull request of one never ends the look for the other |
 | Release file and publish run | `deploy/chart/release.yaml` and the runs of `publish.yml` in the repository of the service |
 | Lists of trust | `MERGERS` and `BASELINES` in `scripts/_release_origin.py` have an entry for each service. A service without one is refused |
 | Key | The token of a run is limited to the repository of its service |
@@ -30,7 +31,7 @@ so nothing is opened or merged there.
 **`crm` is not ready.** The ruleset `main: code needs a person` and the exception of the App in the classic protection are
 missing there. Do the settings below for it after step 9 of the [CRM launch](crm-launch.md), before or after those of `website`.
 
-`user-service` has [its own section](#user-service).
+`user-service` and `api-gateway-service` have sections of their own: [`user-service`](#user-service), [`api-gateway-service`](#api-gateway-service).
 
 ## What happens after a merge of code
 
@@ -86,7 +87,7 @@ that brings a workflow with the same name starts nothing.
 - **One run of `promote.yml` looks for 3 hours and 30 minutes.** A release that comes late in the soak needs the next run.
   That run starts the 2 hours again when more than 60 minutes lie between the two.
 - **A release pull request can stay behind `main`.** Where a ruleset of `main` asks for an up-to-date branch, as in
-  `user-service`, a refused merge after a push to `main` ends the run at once, so it does not hold up the next one. Elsewhere
+  `user-service` and `api-gateway-service`, a refused merge after a push to `main` ends the run at once, so it does not hold up the next one. Elsewhere
   the run goes on trying for its 30 minutes, because the App cannot read the classic protection. The next
   published commit replaces the pull request; or close it and start **Release PR** with `service` and `source-sha`.
 - **A build that started before the last release was merged is not released** ([why](service-release.md#an-image-keeps-the-files-of-the-last-release)).
@@ -297,6 +298,26 @@ Way back: first `gh variable set RELEASE_AUTO_MERGE --body false`, then the rule
 release was deployed to prod. One bad look at test is no failure then: a failed run of a CronJob or a restart of the
 reporter makes the report unhealthy for some minutes. After 24 hours without a good look the run fails again. While a release waits for prod, a test that does not serve it stays a
 failure.
+
+## api-gateway-service
+
+It has run in prod since 2026-12-29, and `release-pr.yml` and `promote.yml` look for it on schedules of their own. Read on
+2026-12-29:
+
+- The ruleset `main: code needs a person` (30734439) is there, and `main reviewed source` (30713020) asks for no approval.
+  The App is no exception of a ruleset of `main`. It merged its first release there on 2026-12-28 (pull request 99).
+- `main required checks` (30713018) asks for 17 checks and an up-to-date branch, as in `user-service`. So a push to `main`
+  can end the merge in the same way.
+- The switch of the promotion is `API_GATEWAY_PROMOTION_AUTOMATION_ENABLED`. While it is not `true`, the schedule promotes
+  nothing, but prod is still watched. Its [other gates](service-release.md#a-service-without-a-public-page) stay as they are.
+
+Way back for this service alone: set that switch to `false`. It stops the promotions. To stop the releases too, take the
+fourth cron out of `release-pr.yml`, because `RELEASE_AUTO_MERGE` counts for all services.
+
+**A release that changes the reviewed routes must not meet a release of user-service.** Old and new pods of `iam-control`
+both answer the registration of the routes, and one refusal ends the release of user-service. The two schedules do not know
+each other. So before you merge such a change, set `USER_SERVICE_PROMOTION_AUTOMATION_ENABLED` to `false` and let no release
+of user-service start in test, until the gateway is healthy in both environments.
 
 ## What the key of the App can do
 
