@@ -262,7 +262,7 @@ addons:
       path: platform/addons/sealed-secrets
       # renovate: datasource=helm registryUrl=https://bitnami.github.io/sealed-secrets depName=sealed-secrets addon=sealed-secrets
       version: 2.22.0
-      digest: sha256:dccb20caf2d5dd2df51b98d677b1a671370896e3c6d0f81b5dce56a62b3e8c28
+      digest: sha256:d1d1f454d0ef8037b15707b91f20fe2588cbf5355b76de6f30e0ba4c6098fb02
     released: 2026-10-26
     adopted: 2026-12-23
     images:
@@ -786,7 +786,7 @@ addons:
       path: platform/addons/backup-copy
       upstream: false
       version: 0.1.0
-      digest: sha256:ae9065b4560cf81a1aa90fc005cb2a515c9f060d0bede062af99394a343125dd
+      digest: sha256:fa43c2ef5b496533e8e67c4ad200c82e7da4c545517cb3a6c7fb94d8809a9462
     released: 2026-12-09
     adopted: 2026-12-27
     images:
