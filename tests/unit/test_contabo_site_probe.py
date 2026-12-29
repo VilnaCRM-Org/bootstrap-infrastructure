@@ -72,6 +72,7 @@ def test_hosts_of_the_test_stack() -> None:
     team = page["teamDomain"].removesuffix(".cloudflareaccess.com")
     config = probe.guard.parse_stack_config(_config("rehearsal"), "rehearsal")
     assert probe.targets(config, probe.access_teams([config])) == [
+        probe.Target(f"api.{zone}", True, team),
         probe.Target(f"app.{zone}", False),
         probe.Target(f"cluster.{zone}", True, team, agents=True),
         probe.Target(f"cluster.{zone}", True, team, agents=True, path="/mcp-readonly"),
