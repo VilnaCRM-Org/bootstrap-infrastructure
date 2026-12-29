@@ -15,6 +15,8 @@ targets:
     ports: [8090]
   - namespace: argo-rollouts-user-service
     ports: [8090]
+  - namespace: cert-manager
+    ports: [9402]
   - namespace: cloudflared
     ports: [2000]
   - namespace: databases
@@ -64,7 +66,11 @@ alert:
       podLabels:
         app.kubernetes.io/name: status-page
 alertmanager:
-  receiver: none
+  receiver: slack
+  # On until the message has arrived in Slack (docs/observability.md, "Slack", step 6).
+  testAlert: true
+  slack:
+    channel: "#platform-events"
 dashboards:
   enabled: true
 view:
