@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from gateway_smoke import TOKEN
+from _gateway_probe import TOKEN
 
 ROOT = Path(__file__).resolve().parents[1]
 URL = "https://api.vilnacrmtest.com"
