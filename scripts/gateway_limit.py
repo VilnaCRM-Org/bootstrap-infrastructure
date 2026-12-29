@@ -115,13 +115,14 @@ def verdict(found: dict[str, Any]) -> tuple[int, str]:
     if early:
         return early
     reached, admitted, _ = rates(found)
-    if found["limited"]:
+    # Fewer requests say nothing about the limit, even when some got a 429 in a burst.
+    if reached > HIGHEST:
         if LOWEST <= admitted <= HIGHEST:
             return PROVEN, f"the gateway limits this address at {admitted:,.0f}/s"
         text = f"the gateway let {admitted:,.0f}/s pass, expected about {LIMIT:,}/s"
-        return WRONG, f"{text}. Each pod counts alone: was there more than one?"
-    if reached > HIGHEST:
-        return WRONG, f"the gateway answered {reached:,.0f}/s and limited nothing"
+        if admitted > HIGHEST:
+            text += ". Each pod counts alone: was there more than one?"
+        return WRONG, text
     text = f"the gateway was not the limit: only {reached:,.0f}/s arrived"
     if found["p95"] > 2 * found["startP95"]:
         slow = (

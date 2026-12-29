@@ -59,6 +59,7 @@ CASES: dict[str, tuple[str, ...]] = {
     ),
     "open-rest": ("REST routes without a role",),
     "open-path": ("path outside the list",),
+    "open-method": ("method outside the list",),
     "wide-cors": ("preflight of a foreign origin",),
     "no-limit": ("request limit",),
     "lost-address": ("request limit spares others",),
@@ -289,21 +290,20 @@ def judge(case: str, code: int, output: str, left: list[str]) -> bool:
     return good
 
 
-def opened(case: str, route: dict[str, Any]) -> bool:
-    """Return whether the gateway asks no role for ``route`` in this case."""
-    operations = {(method, route["pathPattern"]) for method in route["methods"]}
-    agreed = case != "role-for-all" and operations <= WITHOUT_ROLE
-    return agreed or (case == "open-rest" and ("GET", "/api/passkeys") in operations)
-
-
 def routes_of(case: str, reviewed: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Return the routes of a case, with its fault."""
     routes = json.loads(json.dumps(reviewed))
-    for route in filter(lambda one: opened(case, one), routes):
-        route["anonymous"] = True
+    known = {(m, r["pathPattern"]): r for r in routes for m in r["methods"]}
+    if case == "role-for-all":
+        for operation in WITHOUT_ROLE:
+            known[operation]["anonymous"] = False
+    if case == "open-rest":
+        known["GET", "/api/passkeys"]["anonymous"] = True
     if case == "open-path":
-        health = next(r for r in routes if r["pathPattern"] == "/api/health")
+        health = known["GET", "/api/health"]
         routes.append({**health, "pathPattern": "/healthz"})
+    if case == "open-method":
+        routes.append({**known["GET", "/version.json"], "methods": ["DELETE"]})
     if case == "wide-cors":
         for route in routes:
             route.get("cors", {"origins": []})["origins"].append(FOREIGN)

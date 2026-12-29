@@ -258,7 +258,8 @@ function closedPaths(account) {
   const outside = send('GET', '/healthz', null);
   judge('path outside the list', outside.status === 404, outside.status);
   const method = send('DELETE', '/version.json', null);
-  judge('method outside the list', [404, 405].includes(method.status), method.status);
+  // And user-service 405, so this 404 as well.
+  judge('method outside the list', method.status === 404, method.status);
 }
 
 function leaks(answer) {
@@ -352,6 +353,7 @@ function remove(account) {
 export default function run() {
   const first = newAccount();
   const second = newAccount();
+  let whole = false;
   try {
     // Without an answer from the gateway every other step would only wait.
     if (publicRoutes()) {
@@ -360,13 +362,15 @@ export default function run() {
       injections(first);
       preflights();
       limit();
-      finished.add(1);
+      whole = true;
     }
   } catch {
     judge('run to the end', false, 'an error in the script');
   } finally {
     const removed = [first, second].map(remove);
     judge('accounts removed', removed.every(Boolean), 'left behind');
+    // Last, so that a run that is cut off during the removal fails too.
+    finished.add(whole ? 1 : 0);
   }
 }
 

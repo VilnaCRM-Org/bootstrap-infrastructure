@@ -49,7 +49,7 @@ export const options = {
   userAgent: 'VilnaCRM-Gateway-Limit/1.0',
 };
 
-// Every answer of the gateway has the header, and none of Cloudflare or the edge has it.
+// The gateway refuses with a problem document; Cloudflare, Access and the edge do not.
 function kindOf(answer) {
   const status = answer.status;
   if (status === 0) {
@@ -58,7 +58,7 @@ function kindOf(answer) {
   if (!answer.headers['Cf-Ray']) {
     return 'foreign';
   }
-  if (answer.headers['X-Iam-Policy-Version']) {
+  if (String(answer.headers['Content-Type']).startsWith('application/problem+json')) {
     if (status === 429 && String(answer.body).includes('/problems/rate_limited')) {
       return 'limited';
     }

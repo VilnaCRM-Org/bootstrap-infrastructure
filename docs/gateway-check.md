@@ -26,7 +26,7 @@ the step `REST routes without a role` in the same release.**
 | `REST routes without a role` | `GET` for the own account, `/api/users` and `/api/passkeys`: 403 of the gateway |
 | `sign-out`, `old token after the sign-out` | `POST /api/signout` 204; after it the same token gets 401 over GraphQL and for the photo |
 | `no login on a closed route`, `no login on a route without a role` | 401 |
-| `path outside the list`, `method outside the list` | 404 for `/healthz`, which user-service would answer with 200, and 404 or 405 for `DELETE /version.json` |
+| `path outside the list`, `method outside the list` | 404 for `/healthz`, which user-service would answer with 200, and for `DELETE /version.json`, which it would answer with 405 |
 | `injection in a sign-in`, `injection in a path`, `path traversal`, `injection in GraphQL` | 400, 401, 403, 404 or 422; over GraphQL one of these or no such account; within 10 seconds, without a token or a text of the database |
 | `preflight of the app`, `preflight of a foreign origin` | Accepted for the origin of the app; 403 without `Access-Control-Allow-Origin` for another |
 | `request limit` | Sign-ins with a wrong password from one address: first 401, at last 429 |
@@ -126,7 +126,7 @@ It prints the reached rate, the admitted rate, the share of 429 of the gateway, 
 | Exit code | Meaning |
 | --- | --- |
 | 0 | The gateway limits this address at 1,800 to 2,200 requests in a second |
-| 1 | The gateway limits at another rate or not at all, or an error stopped the run |
+| 1 | More than 2,200 requests in a second arrived, and the gateway limited them at another rate or not at all; or an error stopped the run |
 | 3 | Something else was the limit: Cloudflare (it answered 429 or 403 itself), the sender, or a slow way to the gateway |
 
 A sender with a slow line cannot reach 2,000 in a second; then use a computer with a better one. The Cloudflare rule `rateLimit` of
@@ -135,4 +135,5 @@ longer reach the gateway.
 
 **Each pod of the gateway counts alone.** Test has one pod. Prod has two, so there one address can reach up to 4,000 in a second.
 
-**Proven on 2026-12-29** with the released gateway on Docker Compose, behind a stand-in for Cloudflare. It has not run against the real host.
+**Proven on 2026-12-29** with the released gateway on Docker Compose, behind a stand-in for Cloudflare, which is
+not in this repository. It has not run against the real host.

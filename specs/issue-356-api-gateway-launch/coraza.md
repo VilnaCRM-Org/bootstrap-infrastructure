@@ -44,7 +44,7 @@ The first three must be seen before the public name, the last one directly after
 4. In prod, the client address is proven from outside at once ([steps](../../docs/edge.md#prove-the-client-address-of-the-gateway)). If the proof fails, the route is taken away.
 
 The [gateway check](../../docs/gateway-check.md#the-conditions-before-the-public-name) proves condition 2 and one part of
-condition 3, and names what proves the rest.
+condition 3 once it has run in test, and names what proves the rest.
 
 Then S36.7 starts with the way of loading Coraza in k3d, runs in detection mode in test for 7 days, and blocks after that. Until it blocks,
 ADR-27 is not met for any host. The owner accepted this deviation on 2026-12-28.
