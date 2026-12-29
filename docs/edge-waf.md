@@ -2,8 +2,8 @@
 
 Story S36.7 (issue 689). `components/edge-waf` runs [Coraza](https://github.com/corazawaf/coraza) with the
 [OWASP Core Rule Set](https://github.com/coreruleset/coreruleset), both Apache-2.0, for every host behind Traefik: the website, the
-CRM and the API gateway. **It is off in test and prod, and its image is not published yet.** It starts in detection mode: it writes
-what it would refuse and refuses nothing. The rules of Cloudflare and of the gateway stay; this is a second look, not a replacement.
+CRM and the API gateway. **It is off in test and prod, and its image is not published yet.** It starts in detection mode: its rules
+write what they would refuse and refuse nothing. Two limits of size and number do refuse ([below](#when-it-cannot-answer)). The rules of Cloudflare and of the gateway stay; this is a second look, not a replacement.
 
 ## How it works
 
@@ -95,7 +95,7 @@ Measured on one machine with the memory limit of the chart (96 MiB), one CPU and
 | Added to a small request | about 2 to 5 ms |
 | Added to a body made to be slow | 0.3 s for 16 KB, 0.9 s for 64 KB |
 | Memory at rest, and most in the floods of the proof | 41 MiB, 71 % of the limit |
-| Traefik in the same floods, with 16 routers | 44 % of its 512 MiB |
+| Traefik in the same floods, with 16 routers | 44 % of its 512 MiB. Stronger floods reached 87 %, and 9000 stalled uploads 94 %, so there is no room for higher amounts |
 
 A pod requests 48 MiB and 50m CPU. The higher limit of Traefik changes no request. Test has room: 155 of the 210 MB for `edge` in the [memory plan](observability.md#memory). **Prod has
 none:** its two Traefik pods use the 210 already, so the owner must raise the share by about 100 MB before two firewall pods

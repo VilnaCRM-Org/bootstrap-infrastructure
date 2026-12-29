@@ -23,6 +23,6 @@ API and NetworkPolicies are not part of it; ED013 checks the policies in the ren
 | Firewall paused, and stopped | 200 after 1.0 s, and at once |
 | 4800 bodies of 64 KiB, then 4800 cookies that are slow to inspect, from 1600 clients to 16 routers | Only 200 and 429 |
 | 1600 stalled uploads of one address, and of many | Others get 200, and 429 until they end |
-| Memory after all of that | Nobody was killed; the firewall held at most 71 % of its limit, Traefik 44 % |
+| Memory after all of that | Nobody was killed; the firewall held at most 71 % of its limit, Traefik 44 %. By hand, with four senders, Traefik reached 87 %, and with 9000 stalled uploads 94 %, without a kill |
 | Blocking: attacks, normal requests | 403, 200 |
 | SIGTERM to Traefik | It answers 200 for the 4 seconds that were looked at |
