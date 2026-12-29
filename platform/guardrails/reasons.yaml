@@ -415,7 +415,7 @@ workloads:
     reason: >-
       The log files of a node belong to root, and a collector has to read them there. It has no
       capability, no token and a read-only root; only its own folder is writable.
-  # First in test, then in prod
+  # First in test, then in prod (2026-12-29, #712)
   - addon: argocd
     object: StatefulSet/argocd-application-controller
     env: prod
@@ -427,8 +427,8 @@ workloads:
       - memory-limit:application-controller
       - memory-request:application-controller
     reason: &argocdTestFirst >-
-      Git cannot repair an Argo CD that does not start, so test runs with this first. Prod gets
-      it in the next pull request, which removes these six entries.
+      Since 2026-12-29 (#712): Git cannot repair an Argo CD that does not start, so test runs
+      with this first. Prod gets it in a pull request of its own, which removes these six entries.
   - addon: argocd
     object: Deployment/argocd-applicationset-controller
     env: prod

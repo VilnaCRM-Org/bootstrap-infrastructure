@@ -51,8 +51,8 @@ to stay far from the use.
 
 | Now two | Why it works |
 | --- | --- |
-| Argo CD repo-server (with the first follow-up) | No state |
-| Argo CD ApplicationSet controller (with the first follow-up) | Leader election, which the chart turns on with the second pod |
+| Argo CD repo-server (with its own pull request) | No state |
+| Argo CD ApplicationSet controller (with its own pull request) | Leader election, which the chart turns on with the second pod |
 | cert-manager cainjector, VictoriaMetrics operator | Leader election |
 | vmalert | Both run each rule; Alertmanager and the store drop the copy |
 | vmagent | Both read each target, and the store keeps one sample for each 30 seconds (`dedup.minScrapeInterval`), so nothing is stored twice. The cost is 113 MB and 43m CPU more, and each target is asked twice |
@@ -68,7 +68,7 @@ The first version left the shares as they were and gave them as a reason. That i
 
 | Add-on | Share before | Share now | Requests in prod | Requests in test |
 | --- | --- | --- | --- | --- |
-| Argo CD, with requests that equal its use | 450 MB | 950 MB | None yet, so the share counts; 940 MB with the first follow-up | 688 MB |
+| Argo CD, with requests that equal its use | 450 MB | 950 MB | None yet, so the share counts; 940 MB with its own pull request | 688 MB |
 | Observability, two pods each of vmagent, vmalert and the proxy of the cluster view | 800 MB | 975 MB | 956 MB (973 on three nodes) | 621 MB |
 | Release report, two pods | 55 MB | 105 MB | 101 MB | 50 MB |
 
@@ -88,7 +88,8 @@ When Argo CD does not start after a change, Git cannot repair it, and nobody has
 - **The first pull request changes only test.** The limits, requests, probes and tokens are in
   `platform/addons/argocd/values-test.yaml`. Prod renders exactly what `main` renders. Six entries with `env: prod` in
   `platform/guardrails/reasons.yaml` and the seven old exemptions say so.
-- **The next one, together with Kafka, changes prod.** It moves that block to `values.yaml`, adds the second pods and
+- **Prod changes in a pull request of its own**, after Kafka is healthy, or after the emergency access is proven. Never
+  together with a store: if both failed, Git could revert neither. It moves that block to `values.yaml`, adds the second pods and
   removes those entries. Before it, Argo CD in test has run for a day without a restart, and has synced the merges of that day.
 
 ## The second part: the stores
@@ -97,19 +98,21 @@ A changed pod template restarts a store. Each store is an Argo CD Application of
 not order one Application after another, so one merge would restart all three at the same time. This
 repository allows only squash merges, so the commits of one pull request cannot be merged one by one either.
 
-So there are three pull requests, each on `main`. The first opens when the first part is live, and each next
+So there are three pull requests for the stores, each on `main`. The first opens when the first part is live, and each next
 one when the store before it is healthy. Until then the draft #1002 holds all three, only to run the drills.
 Nobody merges it.
 
 | Pull request | Its files, with its entries in `platform/guardrails/reasons.yaml` and its digest in `platform/versions.yaml` |
 | --- | --- |
-| 1. Kafka, and Argo CD in prod | `platform/addons/argocd` ([above](#argo-cd-test-first)), `platform/addons/kafka`, `docs/kafka.md`, the drill `kafka-rollout` |
+| 1. Kafka | `platform/addons/kafka`, `docs/kafka.md`, the drill `kafka-rollout` |
 | 2. Valkey | `platform/addons/valkey`, `docs/valkey.md`, the drill `valkey-rollout` |
 | 3. PostgreSQL | `platform/addons/databases`, `docs/databases.md`, the drill `rollout` |
 
+[Argo CD in prod](#argo-cd-test-first) is a fourth one, and does not run at the same time as any of these.
+
 | Pull request | What restarts in prod | What clients notice |
 | --- | --- | --- |
-| 1. Kafka, and Argo CD in prod | Argo CD, with some seconds without a sync. The three brokers, one at a time, 60 seconds apart | Two of three copies are enough for a write. In the drill all brokers were new after 233 s, and writes never stopped for more than 0.5 s. A producer with the normal repeats had 0 failures in 48,978 writes; one that never repeats had 5 in 48,846. None was lost |
+| 1. Kafka | The three brokers, one at a time, 60 seconds apart | Two of three copies are enough for a write. In the drill all brokers were new after 233 s, and writes never stopped for more than 0.5 s. A producer with the normal repeats had 0 failures in 48,978 writes; one that never repeats had 5 in 48,846. None was lost |
 | 2. Valkey | The cache, its Sentinels and the history, each one pod at a time. The three sets restart side by side | In the drill all pods were new after 111 s. The cache changes its primary and took no write for 8 s; the history has no automatic failover and took none for 6 s. No confirmed key was lost |
 | 3. PostgreSQL | Both standbys, then the primary; the two pooler pods one at a time | Open connections break once at the primary and once at each pooler pod. In the drill nobody could write for 6.5 s when a standby takes over first, and for 15.9 s when the primary restarts where it is, the default. So the chart now sets `primaryUpdateMethod: switchover`. No confirmed row was lost |
 
