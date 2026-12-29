@@ -442,17 +442,34 @@ of the owner.
 The apply publishes the name, and it runs before the merge. So before the apply of the name in prod:
 
 - the gateway runs there, and in test the name has worked;
-- somebody gets the [alerts of prod](observability.md#slack), and package 7 of the [plan](../specs/issue-356-api-gateway-launch/plan.md)
-  (locked copy, tried restore, second CoreDNS pod) is there;
-- the exporters of [Kafka](kafka.md#alerts) and [Valkey](valkey.md) run in prod, or the owner has written here that the name opens without them;
-- in test, an administrator signs in through `api.vilnacrmtest.com` with `POST /api/signin` and `POST /api/signin/2fa`, and
-  `GET /api/auth/social/github`, the sign-in that the reviewed list does not open, answers 401 without a login;
-- conditions 1 to 3 of the [decision on Coraza](../specs/issue-356-api-gateway-launch/coraza.md#conditions) are met;
-- a baseline of the gateway is written down here: p95 and error ratio under the synthetic load, with the date and the digest;
+- the gateway has [no routes](#the-name-before-the-routes), and no release of user-service can register them;
+- the second CoreDNS pod is there;
+- conditions 1 and 3 of the [decision on Coraza](../specs/issue-356-api-gateway-launch/coraza.md#conditions) are met. The two limits of
+  condition 3 can follow with the routes;
 - the pull request that [closes the host](edge.md#close-the-host-api) is ready, green and approved, and the same way worked in test;
 - the [promotions of both services are stopped](service-release.md#before-the-api-is-public).
 
-After each apply, run the [checks of the gateway](cloudflare-access.md#api-gateway). They need `GET /api/health` and
+### The name before the routes
+
+The name may open before user-service works in prod. While the gateway has no routes, it answers every path of the host with 404 and
+passes nothing on, so no data can come in. **The gateway does not limit these requests**: its limits per address start only when a route matches.
+
+**A release of user-service registers the routes by itself, as the last step of its rollout, and with them the sign-up without a
+login.** Nothing asks again at that moment. The only switch in Git is `routeRegister.enabled` in `deploy/chart/values-prod.yaml` of user-service. **It was
+`true` on 2026-12-29.** So it must be `false` in a release before the name opens, and stays so until all of this is there:
+
+- somebody gets the [alerts of prod](observability.md#slack);
+- the locked copy of the databases and a tried restore, package 7 of the [plan](../specs/issue-356-api-gateway-launch/plan.md);
+- the exporters of [Kafka](kafka.md#alerts) and [Valkey](valkey.md) run in prod, or the owner has written here that the name opens without them;
+- in test, an administrator signs in through `api.vilnacrmtest.com` with `POST /api/signin` and `POST /api/signin/2fa`, and
+  `GET /api/auth/social/github`, the sign-in that the reviewed list does not open, answers 401 without a login;
+- condition 2 and the two limits of condition 3 of the [decision on Coraza](../specs/issue-356-api-gateway-launch/coraza.md#conditions);
+- a baseline of the gateway is written down here: p95 and error ratio under the synthetic load, with the date and the digest.
+
+Then turn it on in user-service, and take the host out of `WITHOUT_ROUTES` in `scripts/_gateway_probe.py` when the release has registered
+the routes. The site probe reports the host as long as the two do not match, also when routes come too early.
+
+After each apply, run the [checks of the gateway](cloudflare-access.md#api-gateway). With routes they need `GET /api/health` and
 `GET /version.json` as anonymous routes and `GET /api/users` as a route with a login.
 
 ## The mail catcher

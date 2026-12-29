@@ -34,7 +34,8 @@ About 77 MiB of memory for each edge pod is an earlier estimate and was not meas
 
 ## Conditions
 
-The first three must be seen before the public name, the last one directly after:
+The first three must be seen before the public name, the last one directly after. **While the gateway has no routes**, condition 2 and the
+two limits of condition 3 can follow later, but before the routes ([why](../../docs/backend-launch.md#the-name-before-the-routes)):
 
 1. `edge-waf-managed` is active on the zone of prod: `make edge-tls-probe HOST=vilnacrm.com WAF=1` passes.
 2. The gateway refuses a path outside its reviewed list, and an injection probe against a real path in test does not reach

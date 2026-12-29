@@ -832,6 +832,9 @@ says which address the gateway believes; its access log does. The proof is
 test, a member runs the same proof with a login before prod opens
 ([conditions](../specs/issue-356-api-gateway-launch/coraza.md#conditions)).
 
+While a host is in `WITHOUT_ROUTES` of `scripts/_gateway_probe.py`, every one of these requests must answer 404, or 403 of Cloudflare for the last
+one. Today that is prod ([why](backend-launch.md#the-name-before-the-routes)).
+
 The routes that the gateway has for user-service must have `GET /api/health` and `GET /version.json` as anonymous and
 `GET /api/users` with a login. Its reviewed lists for test and prod have all three.
 

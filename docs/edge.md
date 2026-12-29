@@ -407,7 +407,7 @@ In prod the gateway needs the address: its limits and those of user-service coun
 
 S16.11. `scripts/api_address_probe.py` only reads. It sends one plain request and one for each of seven forged address
 headers to `/api/users` of the host `api`, without a login of the service, and then compares the log of the gateway with the
-real address. The gateway refuses these requests with 401. It logs every refusal, but only a sample of what it lets through.
+real address. The gateway refuses these requests with 401, or with 404 while it has [no routes](backend-launch.md#the-name-before-the-routes). It logs every refusal, but only a sample of what it lets through.
 
 ```bash
 uv run python scripts/api_address_probe.py ask --host api.vilnacrm.com --record api-address.json
@@ -480,8 +480,8 @@ chart of the gateway always renders it, and Argo CD puts a deleted one back. So 
    - `gateway.listeners.api`, and the namespace of the gateway in `gateway.loadNamespaces` and in
      `traefik.providers.kubernetesGateway.namespaces`;
    - `http.middlewares` of `traefik.ports.load`, and the middleware `drop-client-address`.
-2. Write the new digest of the chart into `platform/versions.yaml`, and change the line of
-   `test_check_renders_both_environments_enabled` that expects the namespace.
+2. Change the tests that expect the listener: those in `platform/addons/edge/tests` and
+   `test_check_renders_both_environments_enabled`. Then write the new digest of the chart into `platform/versions.yaml`.
 3. Merge. **Traefik restarts once, for all hosts**, so the website and the CRM are touched for a moment. Follow
    [Restart Traefik](#restart-traefik), but do not wait for a canary when the host must close now: a canary may then abort.
 4. From outside, `https://api.vilnacrm.com/version.json` answers 404. In test only a request with a login sees that.
