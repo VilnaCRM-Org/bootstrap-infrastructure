@@ -38,6 +38,13 @@ fn report<'a>(error: &'a Error, sign: char) {
     my::error!("another macro");
     tracing::warn!(text);
     tracing::warn!();
+    // error!("in a comment");
+    /* error!("in a block"); /* error!("in a nested one"); */ error!("behind it"); */
+    let text = "error!(\"in a text\")";
+    let raw = r#"a " error!("in a raw text")"#;
+    let signs = ['"', '\'', '\u{22}'];
+    error!("behind all of them");
+    /* no end: error!("in an open comment");
 }
 """
 FILES = {
@@ -86,6 +93,7 @@ def test_the_list_holds_files_modules_and_crates(
         ("file", "crates/user/domain/src/mail.rs"),
         ("file", "crates/user/domain/src/mail/address.rs"),
         ("message", "a long text goes on in the next line"),
+        ("message", "behind all of them"),
         ("message", "closed (twice)"),
         ("message", "the store failed, wait"),
         ("module", "user_domain"),

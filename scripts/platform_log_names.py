@@ -20,7 +20,7 @@ import io
 import re
 import subprocess  # nosec B404 - git with fixed arguments
 import sys
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from pathlib import Path, PurePosixPath
 
 import tomllib
@@ -34,11 +34,16 @@ CRATE = re.compile(r"[a-z][a-z0-9_]*")
 
 # The services whose texts may be read. Each one more needs a person who reads its rows.
 MESSAGES = frozenset({"user-service"})
-CALL = re.compile(r"(?<![\w:])(?:tracing::)?(?:error|warn)!\(")
-# A string, a character, a comment, or one other sign. A lifetime is no character.
-PIECE = re.compile(
-    r'"(?:[^"\\]|\\.)*"|\'(?:[^\'\\]|\\.)\'|//[^\n]*|/\*.*?\*/|.', re.DOTALL
+# A raw string, a string, or a character. A lifetime is no character.
+QUOTED = r'\bb?r(?P<raw>#*)".*?"(?P=raw)|"(?:[^"\\]|\\.)*"|\'(?:[^\'\\]|\\.[^\']*)\''
+# What is no code, or a call. The end of a comment needs a count, because they nest.
+NEXT = re.compile(
+    rf"{QUOTED}|//[^\n]*|(?P<comment>/\*)"
+    r"|(?P<call>(?<![\w:])(?:tracing::)?(?:error|warn)!\()",
+    re.DOTALL,
 )
+# One of these, a comment, or one other sign.
+PIECE = re.compile(rf"{QUOTED}|//[^\n]*|/\*.*?\*/|.", re.DOTALL)
 TEXT = re.compile(r"[A-Za-z][A-Za-z0-9 ,.:;/()'-]{3,199}")
 
 Row = tuple[str, str]
@@ -76,7 +81,7 @@ def source_files(paths: Iterable[str]) -> list[str]:
 def arguments(source: str) -> list[str]:
     """The arguments of a call, from behind its opening bracket."""
     found, depth = [""], 1
-    for piece in PIECE.findall(source):
+    for piece in (match.group() for match in PIECE.finditer(source)):
         depth += (piece in {"(", "[", "{"}) - (piece in {")", "]", "}"})
         if depth == 0:
             break
@@ -87,11 +92,32 @@ def arguments(source: str) -> list[str]:
     return [argument.strip() for argument in found if argument.strip()]
 
 
+def comment_end(source: str, start: int) -> int:
+    """The place behind a block comment, from behind its first sign."""
+    depth = 1
+    for sign in re.compile(r"/\*|\*/").finditer(source, start):
+        depth += 1 if sign.group() == "/*" else -1
+        if depth == 0:
+            return sign.end()
+    return len(source)
+
+
+def calls(source: str) -> Iterator[int]:
+    """The place behind the opening bracket of each call, not in comments or strings."""
+    place = 0
+    while match := NEXT.search(source, place):
+        place = match.end()
+        if match["comment"]:
+            place = comment_end(source, place)
+        elif match["call"]:
+            yield place
+
+
 def messages_of(source: str) -> set[str]:
     """The constant texts of the errors and warnings in one file."""
     found = set()
-    for call in CALL.finditer(source):
-        last = (arguments(source[call.end() :]) or [""])[-1]
+    for place in calls(source):
+        last = (arguments(source[place:]) or [""])[-1]
         # A backslash at the end of a line joins it with the next one.
         text = re.sub(r"\\\n\s*", "", last)
         if text[:1] == text[-1:] == '"' and TEXT.fullmatch(text[1:-1]):

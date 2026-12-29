@@ -59,7 +59,7 @@ the same list.
 | Closed | Why |
 | --- | --- |
 | Secrets, exec, attach, port-forward, proxy, impersonation, tokens, every write | They give a credential or a way to change something |
-| **Pod logs** | Kubernetes hands them out as the program wrote them, and Radar cannot mask them. The masked copy is open instead, see [Logs](#logs) |
+| **Pod logs** | Kubernetes hands them out as the program wrote them, and Radar cannot mask them. A reader for safe records without that text is prepared and not open, see [Logs](#logs) |
 | **ConfigMaps** | Those of our charts are in git. The others are written by controllers at run time, and nobody reviews what they hold |
 | vmalertmanagers | The object holds the raw configuration of the alert routes, the usual place of a webhook address |
 | sealedsecrets, challenges, serviceaccounts, roles, helmcharts, leases | In git, or not needed for a diagnosis |
@@ -145,7 +145,7 @@ Four steps, prod first. The first needs the owner, because nobody else may see t
    ```bash
    mkdir -p ~/.config/vilna-logs && chmod 700 ~/.config/vilna-logs
    (umask 077; openssl rand -hex 32 | tr -d '\n' > ~/.config/vilna-logs/password)
-   kubeseal --raw --scope strict --namespace logs --name victoria-logs-reader-login --cert sealing-prod.crt --from-file=$HOME/.config/vilna-logs/password; echo
+   kubeseal --raw --scope strict --namespace logs --name victoria-logs-reader-login-1 --cert sealing-prod.crt --from-file=$HOME/.config/vilna-logs/password; echo
    ```
 
 2. One pull request: `reader.enabled: true` and `reader.encryptedPassword` in the add-on `logs`, `clusterView.logs: true` in the add-on `cloudflared`, with both
@@ -170,7 +170,13 @@ cloudflared access curl https://cluster.vilnacrm.com/logs/select/logsql/query --
   --data-urlencode 'query=_time:15m {namespace="user-service"} level:=error | sort by (_time) | limit 200'
 ```
 
-**Close it:** `clusterView.logs: false` in the add-on `cloudflared` and `reader.enabled: false` in `logs`, with both digests. A new password closes it for everybody who has the old one.
+**Close it:** one pull request with all three switches, because a test refuses a part of them: `clusterView.logs: false` in the add-on `cloudflared` and
+`reader.enabled: false` in `logs`, with both digests, and no `logs: true` under `zeroTrust.clusterView` in `pulumi/clusters/Pulumi.main.yaml`. `/pulumi prod up`
+on it removes the path from the tunnel, the merge removes the reader.
+
+**A new password** closes it for everybody who has the old one. The owner repeats step 1 with the next number in the name, `victoria-logs-reader-login-2`. One pull request
+sets `reader.secretName` to that name and `reader.encryptedPassword`, with the digest. The new pod cannot start before the new Secret is there, and the old pod
+goes only when the new one is ready. Until then **the old password still works**, so check after the sync that it gets a 401. If it does not, the seal is wrong: close the way.
 
 What stays: a program must not log a secret, because the masked text and the files on the node still hold what no rule knows. A trace id comes
 from the header of a client, so whoever sends 32 hex digits there sees them again in the log. Everything that an agent reads goes to the provider of its model.

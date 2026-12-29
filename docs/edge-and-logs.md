@@ -228,8 +228,9 @@ the key.
 - **Nobody may read the masked text.** These pass the rules, and a review showed each: a name with a space (`API key: x`), a value that is a plain word
   behind a name without a sign (`password is x`), the arguments of a stack trace, a value without any name (a row of a database, a card number, a value on the next line),
   a name in another alphabet, and every encoding (base64, hex, a list of bytes). Readers get the [`safe` record](kube-access.md#logs) only.
-- One line cannot hold the collector. A list above 64 items, an object above 64 keys or with more than 16 names goes as a whole, and a line with more than 1000 values
-  becomes `[withheld: too many values]`. `tests/docker/logs/worst_lines.py` measures the worst shapes of 16 KB.
+- One line cannot hold the collector. These limits apply only to a line that holds one of the names, a backslash or the start of a private key; every other line skips that part of the rules.
+  A line with 1000 commas or more becomes `[withheld: too many values]`. An object goes as a whole when more than 16 of its keys must be hidden, or when it has more than
+  64 keys and one of them must be hidden. A list has no limit of its own: everything behind a name in it is hidden, in one pass. `tests/docker/logs/worst_lines.py` measures the worst shapes of 16 KB.
 - What an incident needs stays: the text of an error, trace ids, UUIDs, pod names, `10.x` and `127.x` addresses, which are only pods, Services,
   nodes and the program itself, and the first 12 digits of an image digest.
 - `make test-platform-logs` sends a made-up record of each kind through the configuration that is deployed, and fails when one comes out.

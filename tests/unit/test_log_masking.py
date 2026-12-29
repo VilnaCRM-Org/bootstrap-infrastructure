@@ -311,7 +311,7 @@ def _place(kind: str, name: str, namespace: str | None) -> tuple[str, str, str |
 
 
 def _opened(documents: list[Any]) -> set[str]:
-    """The namespaces, or `*`, whose raw logs one file opens to the view."""
+    """The namespaces, or `*`, whose raw logs the objects of one cluster open."""
     roles = {
         _place(doc["kind"], doc["metadata"]["name"], doc["metadata"].get("namespace"))
         for doc in documents
@@ -329,11 +329,20 @@ def _opened(documents: list[Any]) -> set[str]:
     }
 
 
+def _opened_by(files: list[dict[str, list[Any]]]) -> set[str]:
+    """The same for whole files: a role of one can be bound in another."""
+    clusters = {env for file in files for env in file}
+    return {
+        place
+        for env in clusters
+        for place in _opened([doc for file in files for doc in file.get(env) or []])
+    }
+
+
 def _open_logs() -> set[str]:
     """The namespaces, or `*`, whose raw logs the account of the view may read."""
     files = sorted((ROOT / "platform/rbac").glob("*.yaml"))
-    found = [_opened(docs) for path in files for docs in load(path).values()]
-    return set().union(*found)
+    return _opened_by([load(path) for path in files])
 
 
 def test_raw_pod_logs_are_open_only_where_the_output_is_proven_clean() -> None:
@@ -341,6 +350,21 @@ def test_raw_pod_logs_are_open_only_where_the_output_is_proven_clean() -> None:
     assert _open_logs() == set(CLEAN_LOGS)
     assert "*" not in CLEAN_LOGS
     assert all(CLEAN_LOGS.values())
+
+
+def test_a_role_and_its_binding_are_found_in_two_files() -> None:
+    rule = {"apiGroups": [""], "resources": ["pods/log"], "verbs": ["get"]}
+    role = {"kind": "ClusterRole", "metadata": {"name": "logs"}, "rules": [rule]}
+    binding = {
+        "kind": "ClusterRoleBinding",
+        "metadata": {"name": "view-logs"},
+        "roleRef": {"kind": "ClusterRole", "name": "logs"},
+        "subjects": [{"kind": "ServiceAccount", "name": "cluster-view"}],
+    }
+    assert _opened_by([{"prod": [role]}, {"prod": [binding]}]) == {"*"}
+    # In two clusters they do not meet, and a role that nobody binds opens nothing.
+    assert _opened_by([{"prod": [role]}, {"test": [binding]}]) == set()
+    assert _opened_by([{"prod": [role]}, {"prod": []}]) == set()
 
 
 def test_the_search_for_log_rights_finds_them() -> None:

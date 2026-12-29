@@ -85,7 +85,9 @@ proxy:
 # until the owner has sealed a password (docs/kube-access.md, "Logs"). The image is `proxy.image`.
 reader:
   enabled: false
-  secretName: victoria-logs-reader-login
+  # A new number for each new password, also in the seal. The new pod waits for this Secret,
+  # and the old one with its Secret goes.
+  secretName: victoria-logs-reader-login-1
   # What kubeseal prints for the key `password`, this name, the namespace logs and this
   # cluster. Not secret.
   encryptedPassword: ""

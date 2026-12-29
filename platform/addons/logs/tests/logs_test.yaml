@@ -298,7 +298,25 @@ tests:
           value: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
       - equal:
           path: "spec.template.spec.containers[0].env"
-          value: [{name: READER_PASSWORD, valueFrom: {secretKeyRef: {name: victoria-logs-reader-login, key: password}}}]
+          value: [{name: READER_PASSWORD, valueFrom: {secretKeyRef: {name: victoria-logs-reader-login-1, key: password}}}]
+  - it: a new password of the readers has a new Secret, and the pod starts anew with it
+    template: templates/reader.yaml
+    set: {reader: {enabled: true, encryptedPassword: AgE, secretName: victoria-logs-reader-login-2}}
+    asserts:
+      - equal: {path: metadata.name, value: victoria-logs-reader-login-2}
+        documentSelector: {path: kind, value: SealedSecret}
+      - equal: {path: spec.template.metadata.name, value: victoria-logs-reader-login-2}
+        documentSelector: {path: kind, value: SealedSecret}
+      - equal: {path: "spec.template.spec.containers[0].env[0].valueFrom.secretKeyRef.name", value: victoria-logs-reader-login-2}
+        documentSelector: {path: kind, value: Deployment}
+      # printf %s AgE | sha256sum
+      - equal: {path: 'spec.template.metadata.annotations["checksum/password"]', value: db191fffd2850e62c92c18ec9b05f7844471404d2a39960cf3968574349a7fbd}
+        documentSelector: {path: kind, value: Deployment}
+  - it: the Secret of the readers has a number, so that a new one is a new name
+    template: templates/reader.yaml
+    set: {reader: {enabled: true, encryptedPassword: AgE, secretName: victoria-logs-reader-login}}
+    asserts:
+      - failedTemplate: {errorPattern: "a new number for each password"}
   - it: with its switch only iam-control in test reaches the store
     template: templates/networkpolicy.yaml
     documentSelector: {path: metadata.name, value: victoria-logs-gateway}

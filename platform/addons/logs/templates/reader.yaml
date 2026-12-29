@@ -12,7 +12,11 @@ data:
     {{- .Files.Get "files/reader.yaml" | nindent 4 }}
 ---
 # Strict scope: it unseals only under this name in this namespace, and only with the
-# sealing key of its cluster.
+# sealing key of its cluster. A new password needs a new name: the pod reads the password
+# only at its start, and under the old name it could start before the new value is there.
+{{- if not (regexMatch "^victoria-logs-reader-login-[1-9][0-9]*$" .Values.reader.secretName) }}
+{{- fail "reader.secretName must be victoria-logs-reader-login-<number>, a new number for each password" }}
+{{- end }}
 apiVersion: bitnami.com/v1alpha1
 kind: SealedSecret
 metadata:
@@ -43,6 +47,8 @@ spec:
         {{- include "logs.readerLabels" . | nindent 8 }}
       annotations:
         checksum/config: {{ .Files.Get "files/reader.yaml" | sha256sum }}
+        # Of the sealed text, which is not secret.
+        checksum/password: {{ .Values.reader.encryptedPassword | sha256sum }}
     spec:
       automountServiceAccountToken: false
       enableServiceLinks: false
