@@ -69,3 +69,10 @@ condition = "AND"
 regexTarget = "line"
 paths = ['''^platform/addons/(databases|kafka|logs|valkey)/values-(test|prod)[.]yaml$''']
 regexes = ['''(?m)^ +[A-Za-z][A-Za-z0-9.-]*: Ag[A-D][A-Za-z0-9+/]{700,}={0,2}(  # owner step [0-9])?$''']
+
+[[rules.allowlists]]
+description = "Sealed values of the locked backup copy in prod: the same, for exactly these two names"
+condition = "AND"
+regexTarget = "line"
+paths = ['''^platform/addons/backup-copy/values-prod[.]yaml$''']
+regexes = ['''(?m)^ +(COPY_SECRET_ACCESS_KEY|BACKUP_SSE_KEY): Ag[A-D][A-Za-z0-9+/]{700,}={0,2}$''']
