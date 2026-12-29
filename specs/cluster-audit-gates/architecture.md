@@ -74,11 +74,12 @@ The first version left the shares as they were and gave them as a reason. That i
 
 | | Requests | Of the nodes | The limit of 60 percent | Left |
 | --- | --- | --- | --- | --- |
-| Test, one node | 9,392 MB | 39 percent | 14,400 MB | 5,008 MB |
+| Test, one node | 9,426 MB | 39 percent | 14,400 MB | 4,974 MB |
 | Prod, two of three nodes | 16,599 MB | 35 percent | 28,800 MB | 12,201 MB |
 
-Before this change `main` had 9,205 MB in test and 15,797 MB in prod. The [plan of the backend](../../docs/backend-launch.md)
-adds about 0.8 GB in test for services that do not run yet, so about 4.2 GB stay free there.
+Before this change `main` had 9,239 MB in test and 15,797 MB in prod. The [plan of the backend](../../docs/backend-launch.md)
+adds about 0.8 GB in test for services that do not run yet, so about 4.1 GB stay free there. The restore
+drill, on in test since #1009, takes 0.6 GB of it for some minutes every hour.
 
 ## Argo CD: test first
 

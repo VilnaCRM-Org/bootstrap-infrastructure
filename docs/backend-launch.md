@@ -236,7 +236,7 @@ and 905. Prod is judged with one node down. The limits of the plan are 60 percen
 | Mail catcher, Sealed Secrets | 0.02 CPU, 0.1 GB | 0.01 CPU, 0.03 GB |
 | Second pods and true requests after the [audit](../specs/cluster-audit-gates/architecture.md#memory) | 0.2 CPU, 0.2 GB | 0.1 CPU, 0.8 GB |
 | **Sum of the requests** | **4.3 CPU (54 %), 10.2 GB (43 %)** | **8.4 CPU (53 %), 18.6 GB (39 %)** |
-| If every memory limit is reached | 21.9 GB (91 %) | 37.9 GB (79 %) |
+| If every memory limit is reached | 22.0 GB (92 %) | 37.9 GB (79 %) |
 
 - core-service fits: at its peak 200m, 384 MiB, limits of 768 MiB in test, and 300m, 576 MiB, 1,152 MiB in prod.
 - **The gateway fits now, and not with much more.** Its chart asks for 150m and 224 MiB in test, 400m and 512 MiB in prod,

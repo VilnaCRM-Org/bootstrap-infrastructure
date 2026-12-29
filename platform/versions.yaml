@@ -814,7 +814,7 @@ addons:
       path: platform/addons/restore-drill
       upstream: false
       version: 0.1.0
-      digest: sha256:1befbcf37a383a9b062fc668926af6ee53c29a94e13191ae9adea24cfcdb101a
+      digest: sha256:d8201cde006a59dad5e51f370f2f9335afa98cfc6baff957e938560dfccda538
     released: 2026-12-10
     adopted: 2026-12-27
     images:

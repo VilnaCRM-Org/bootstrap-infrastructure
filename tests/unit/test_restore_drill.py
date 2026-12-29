@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import http.client
 import importlib.util
 import json
 import runpy
@@ -43,10 +44,12 @@ def write(
     smoke: str = "t",
     extra: tuple[str, ...] = (),
     done: bool = True,
+    writes: int = 0,
 ) -> None:
     lines = [f"lsn\t{lsn}", f"smoke\t{smoke}", *extra]
     lines += [
-        f"table\t{name}\t{rows}\t{total}" for name, (rows, total) in tables.items()
+        f"table\t{name}\t{rows}\t{total}\t{writes}"
+        for name, (rows, total) in tables.items()
     ]
     path = work / label / f"{database}.tsv"
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -109,6 +112,34 @@ def test_a_difference_fails_the_database(
     out = capsys.readouterr().out
     assert out.startswith("FAIL core:")
     assert problem in out
+
+
+@pytest.mark.parametrize(
+    ("source", "found", "writes", "result"),
+    [
+        ((0, 0), (1, 9), 6, ([], 0)),
+        ((50, 1), (51, 9), 6, ([], 0)),
+        ((50, 1), (50, 1), 6, ([], 1)),
+        ((50, 1), (51, 9), 4, (["q differs: 51 rows, the source has 50"], 0)),
+        ((50, 1), (0, 0), 6, (["q differs: 0 rows, the source has 50"], 0)),
+    ],
+)
+def test_a_row_that_came_and_went_excuses_a_difference_but_no_empty_copy(
+    tmp_path: Path,
+    source: tuple[int, int],
+    found: tuple[int, int],
+    writes: int,
+    result: tuple[list[str], int],
+) -> None:
+    """The source looks the same before and after, but its counter may have moved."""
+    write(tmp_path, rd.SOURCE, {"q": source}, writes=4)
+    write(tmp_path, rd.RESTORED, {"q": found})
+    write(tmp_path, rd.SOURCE_AFTER, {"q": source}, writes=writes)
+    states = [
+        rd.read_state(tmp_path / label / "core.tsv")
+        for label in (rd.SOURCE, rd.RESTORED, rd.SOURCE_AFTER)
+    ]
+    assert rd.compare(*states) == result
 
 
 @pytest.mark.parametrize(
@@ -306,6 +337,24 @@ def test_a_failed_restore_leaves_its_reason_for_the_verdict(
     assert "restore drill FAILED" in capsys.readouterr().out
 
 
+def test_a_restore_that_breaks_still_ends_with_a_verdict_and_no_cluster(
+    cluster: Cluster,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Without a result the verdict would not start, and the copy would stay."""
+
+    def broken(drill: rd.Drill, manifest: dict[str, Any], args: Any) -> int:
+        drill.api("POST", PATH, {**manifest})
+        raise KeyError("a detail that must not be shown")
+
+    monkeypatch.setattr(rd, "restore", broken)
+    assert cluster.restore() == {"error": "the restore step broke (KeyError)"}
+    assert cluster.main("verdict", "core") == 1
+    assert cluster.existing is None
+    assert "a detail" not in capsys.readouterr().out
+
+
 def test_verdict_passes_and_deletes_the_scratch_cluster(
     cluster: Cluster, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -407,6 +456,40 @@ def test_a_lost_report_does_not_change_the_verdict(
     assert "note: the report was not sent (HTTPError)" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize(
+    ("setup", "message"),
+    [
+        ({}, "restored in 10 seconds\nPASS core\nrestore drill passed"),
+        (
+            {"create_status": 403},
+            "the scratch cluster was refused (status 403)\nFAIL the restore\n"
+            "restore drill FAILED",
+        ),
+    ],
+)
+def test_the_last_message_has_the_verdict_and_no_number_of_rows(
+    cluster: Cluster, tmp_path: Path, setup: dict[str, Any], message: str
+) -> None:
+    for key, value in setup.items():
+        setattr(cluster, key, value)
+    cluster.restore()
+    write(cluster.work, rd.RESTORED, {"public.secret": (3, 1)})
+    path = tmp_path / "message"
+    cluster.main("verdict", "--alone", f"--message={path}", "core")
+    assert path.read_text() == message
+
+
+def test_a_lost_message_does_not_change_the_verdict(
+    cluster: Cluster, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cluster.restore()
+    write(cluster.work, rd.RESTORED, {"a": (1, 1)})
+    path = tmp_path / "no-folder" / "message"
+    assert cluster.main("verdict", "--alone", f"--message={path}", "core") == 0
+    out = capsys.readouterr().out
+    assert "note: the message was not written (FileNotFoundError)" in out
+
+
 # ----------------------------------------------------------------- by hand and effects
 
 
@@ -420,7 +503,7 @@ def test_check_reads_both_clusters_with_the_script(
         '#!/bin/sh\necho "$@" >> "$CALLS"\n'
         'case "$*" in *--dbname=gone*) exit 2;; esac\n'
         '[ "$PGPASSWORD" = pw ] || exit 3\n'
-        "printf 'lsn\\t5\\nsmoke\\tt\\ntable\\tpublic.a\\t1\\t2\\ndone\\n'\n"
+        "printf 'lsn\\t5\\nsmoke\\tt\\ntable\\tpublic.a\\t1\\t2\\t3\\ndone\\n'\n"
     )
     psql.chmod(0o755)
     calls = tmp_path / "calls"
@@ -487,10 +570,11 @@ def test_api_client_sends_the_token_and_reports_errors_as_a_status(
     naps: list[float] = []
     monkeypatch.setattr(rd.time, "sleep", naps.append)
     refused = urllib.error.HTTPError("u", 409, "conflict", {}, None)  # type: ignore[arg-type]
-    for error, status in ((refused, 409), (OSError("no route"), 0)):
+    cut = http.client.IncompleteRead(b"{")
+    for error, status in ((refused, 409), (OSError("no route"), 0), (cut, 0)):
         monkeypatch.setattr(rd.urllib.request, "urlopen", fail(error))
         assert api("GET", "/x", None) == (status, {})
-    assert len(naps) == rd.API_ATTEMPTS
+    assert len(naps) == 2 * rd.API_ATTEMPTS
 
 
 def test_the_command_line_names_what_is_missing(

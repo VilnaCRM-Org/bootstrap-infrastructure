@@ -47,7 +47,7 @@ SYSTEM_MEMORY = {"test": 2_350_000_000, "prod": 1_034_000_000}
 # their metrics, which are off (plan 2400), the pods of Valkey 671 with their metrics,
 # which are off (638), and the databases 2215 with the sidecars, and 604 more for the
 # copy of a restore. The scratch cluster of restore-drill needs the same 604 for some
-# minutes a week.
+# minutes: every hour in test for now, else once a week.
 SHARES = {
     "argocd": 950,
     "backup-copy": 70,
