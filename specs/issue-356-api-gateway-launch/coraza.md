@@ -34,19 +34,31 @@ About 77 MiB of memory for each edge pod is an earlier estimate and was not meas
 
 ## Conditions
 
-The first three must be seen before the public name, the last one directly after. **While the gateway has no routes**, condition 2 and the
-two limits of condition 3 can follow later, but before the routes ([why](../../docs/backend-launch.md#the-name-before-the-routes)):
+The first three must be seen before the public name, the last one directly after:
 
 1. `edge-waf-managed` is active on the zone of prod: `make edge-tls-probe HOST=vilnacrm.com WAF=1` passes.
 2. The gateway refuses a path outside its reviewed list, and an injection probe against a real path in test does not reach
    user-service or is refused by it. Package 1 names the test.
 3. In test, a member saw the own address in the log of the gateway, one address reached its limit, and the way back was tried:
-   the [host is closed at the edge](../../docs/edge.md#close-the-host-api) and answers 404. The limit reached is the one of user-service. The own limit of
-   the gateway, 2,000 requests a second for each address, is not: the owner accepts that in writing or names a test.
-4. In prod, the client address is proven from outside at once ([steps](../../docs/edge.md#prove-the-client-address-of-the-gateway)). If the proof fails, the host is closed.
+   the route of the gateway is taken away and the host answers 404.
+4. In prod, the client address is proven from outside at once ([steps](../../docs/edge.md#prove-the-client-address-of-the-gateway)). If the proof fails, the route is taken away.
 
 The [gateway check](../../docs/gateway-check.md#the-conditions-before-the-public-name) proves condition 2 and one part of
 condition 3 once it has run in test, and names what proves the rest.
+
+### Proposed on 2026-12-29, waits for the owner
+
+**Nothing here is accepted yet. Until the owner answers, the four conditions above hold as they are.** The owner chose to open the name before
+user-service works, as the migration session reports. Then the gateway has [no routes](../../docs/backend-launch.md#the-name-before-the-routes) and
+answers 404 to everything. For that time only:
+
+| # | Proposal | Why |
+| --- | --- | --- |
+| P1 | Condition 2, and the limit that one address reaches in condition 3, may follow after the name, but before the routes | Without a route nothing reaches user-service, and no limit can be reached |
+| P2 | Whether the own address in the log of test and the trial of the way back may also follow after the name is asked separately | Without them the first proof and the first closing happen in prod |
+| P3 | The way back is to [close the host at the edge](../../docs/edge.md#close-the-host-api), in the conditions 3 and 4 | The route cannot be taken away: the chart always renders it, and Argo CD puts it back |
+| P4 | **The owner accepts that requests without a matching route have no limit in the gateway.** Traefik and the tunnel are shared with the website and the CRM, so a flood on `api` can slow both | The limits of the gateway start after a route matched. The way back closes the host, but the requests still reach the tunnel and Traefik |
+| P5 | The limit of the gateway itself, 2,000 requests a second for each address, is shown in test with `scripts/gateway_limit.py`, before the routes | The limit that the gateway check reaches is the one of user-service |
 
 Then S36.7 starts with the way of loading Coraza in k3d, runs in detection mode in test for 7 days, and blocks after that. Until it blocks,
 ADR-27 is not met for any host. The owner accepted this deviation on 2026-12-28.
