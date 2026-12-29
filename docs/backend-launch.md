@@ -445,13 +445,16 @@ The apply publishes the name, and it runs before the merge. So before the apply 
 - user-service runs there and has registered its routes: the AnalysisRun `route-register` of its release is Successful;
 - somebody gets the [alerts of prod](observability.md#slack), and package 7 of the [plan](../specs/issue-356-api-gateway-launch/plan.md)
   (locked copy, tried restore, second CoreDNS pod) is there;
-- the exporters of [Kafka](kafka.md#alerts) and [Valkey](valkey.md) run in prod, or the owner has written here that the name opens without them;
 - in test, an administrator signs in through `api.vilnacrmtest.com` with `POST /api/signin` and `POST /api/signin/2fa`, and
   `GET /api/auth/social/github`, the sign-in that the reviewed list does not open, answers 401 without a login;
-- conditions 1 to 3 of the [decision on Coraza](../specs/issue-356-api-gateway-launch/coraza.md#conditions) are met;
+- conditions 1 and 3 of the [decision on Coraza](../specs/issue-356-api-gateway-launch/coraza.md#conditions) are met, as changed on 2026-12-30;
 - a baseline of the gateway is written down here: p95 and error ratio under the synthetic load, with the date and the digest;
-- the pull request that [closes the host](edge.md#close-the-host-api) is ready, green and approved, and the same way worked in test;
+- the pull request that [closes the host](edge.md#close-the-host-api) is ready, green and approved;
 - the [promotions of both services are stopped](service-release.md#before-the-api-is-public).
+
+**These may follow the name:** the trial closing of the host in test, the [gateway check](gateway-check.md) with its injection probe, and the exporters
+of [Kafka](kafka.md#alerts) and [Valkey](valkey.md). The owner decided this on 2026-12-30, as the main session reports. Until then nobody has
+tried the way back on a cluster, and no alert watches Kafka and Valkey from inside.
 
 After each apply, run the [checks of the gateway](cloudflare-access.md#api-gateway). They need `GET /api/health` and
 `GET /version.json` as anonymous routes and `GET /api/users` as a route with a login.

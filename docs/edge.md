@@ -452,6 +452,34 @@ uv run python scripts/api_address_probe.py check --record api-address.json --log
   `ask` stops when it does not repeat it.
 - The record holds your own public address. Do not commit it, and delete both files after the check.
 
+#### Without the log
+
+Where nobody can read the log, the limit of user-service shows the same: it counts password resets by client address, 5 in an hour. The routes of
+user-service must be there. Use two networks with different public addresses, for example the office and a phone. In test, log in as above and set
+`CF_ACCESS_TOKEN` first; in prod leave it unset. In `bash`, on the first network:
+
+```bash
+HOST=api.vilnacrm.com
+reset() {
+  curl -4 -s -o /dev/null -w '%{http_code}\n' "https://${HOST}/api/reset-password" -H 'Content-Type: application/json' "$@" \
+    -H @<(printf '%s\n' "${CF_ACCESS_TOKEN:+cf-access-token: ${CF_ACCESS_TOKEN}}") -d "{\"email\":\"probe-$(openssl rand -hex 8)@example.com\"}"
+}
+for i in 1 2 3 4 5 6; do reset; done
+for name in CF-Connecting-IP CF_Connecting_IP True-Client-IP X-Forwarded-For X-Real-IP X_Real_IP; do reset -H "$name: 198.51.100.66"; done
+reset -H 'Forwarded: for=198.51.100.66'
+```
+
+Then at once on the second network: the same `HOST` and `reset() {…}`, and one `reset`.
+
+- **It passes** when the first network gets 204 five times and then 429, each of the seven forged headers gets 429, or 403 from Cloudflare, and the
+  second network gets 204.
+- A forged header with 204 means that a client can choose its address. 429 on the second network means that all clients share one.
+  **In both cases the proof has failed:** in prod [close the host](#close-the-host-api).
+- Any other answer proves nothing. Fewer than five times 204 means that somebody asked from this address before: wait an hour, or use another network.
+- Finish within 10 minutes, because one request comes back every 12. Each request needs its own e-mail, as above: a second limit counts by e-mail.
+- No mail goes out, because no account has such a random e-mail. Nobody behind the first address can reset a password until the limit is free again.
+- It shows that networks are told apart and that no header changes the address. It does not show which address the gateway writes into its log.
+
 ### The host api
 
 The edge has the listener `api`, and only `api-gateway-test`, in prod `api-gateway`, may attach a route.
