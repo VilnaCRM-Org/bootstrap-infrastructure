@@ -396,6 +396,38 @@ def test_only_the_gateway_of_test_admits_the_check() -> None:
     assert peer["namespaceSelector"]["matchLabels"]["vilna.io/env"] == "test"
 
 
+def admits(rule: dict[str, Any], port: int) -> bool:
+    """Whether an ingress rule can open the TCP port; a named port counts as open."""
+    ports = [
+        item
+        for item in rule.get("ports") or [{}]
+        if item.get("protocol", "TCP") == "TCP"
+    ]
+    return any(
+        not isinstance(first := item.get("port", port), int)
+        or first <= port <= item.get("endPort", first)
+        for item in ports
+    )
+
+
+def test_admits_sees_every_rule_that_opens_the_port() -> None:
+    opens = [
+        {},
+        {"ports": []},
+        {"ports": [{"protocol": "TCP"}]},
+        {"ports": [{"port": 8080}]},
+        {"ports": [{"port": "http"}]},
+        {"ports": [{"port": 8000, "endPort": 9000}]},
+    ]
+    closed = [
+        {"ports": [{"port": 8081}]},
+        {"ports": [{"port": 8000, "endPort": 8079}]},
+        {"ports": [{"port": 8080, "protocol": "UDP"}]},
+    ]
+    assert all(admits(rule, 8080) for rule in opens)
+    assert not any(admits(rule, 8080) for rule in closed)
+
+
 def test_the_classes_of_the_check_open_nothing_in_prod() -> None:
     folder = ROOT / "platform/tenancy/tenants"
     tenants = [yaml.safe_load(path.read_text())["tenant"] for path in folder.iterdir()]
@@ -428,17 +460,21 @@ def test_the_classes_of_the_check_open_nothing_in_prod() -> None:
         ("user-service", "egress-gateway-check"): gateway,
         ("user-service", "egress-mail"): mail,
     }
-    # The other end: 8080 of the gateway of prod is open to the edge alone.
+    # The other end: 8080 of the gateway of prod is open to its own namespace, as in
+    # every namespace of a tenant, and from outside to the edge alone.
     sources = [
         peer
         for doc in prod
         if doc["metadata"]["namespace"] == "api-gateway"
         for rule in doc["spec"].get("ingress", [])
-        if 8080 in [item["port"] for item in rule.get("ports", [])]
-        for peer in rule["from"]
+        if admits(rule, 8080)
+        for peer in rule.get("from") or ["every source"]
     ]
     edge = {"kubernetes.io/metadata.name": "edge"}
-    assert sources == [{"namespaceSelector": {"matchLabels": edge}}]
+    assert sources == [
+        {"podSelector": {}},
+        {"namespaceSelector": {"matchLabels": edge}},
+    ]
 
 
 def test_tn002_duplicate_object_and_quota_kinds(site: Path) -> None:
