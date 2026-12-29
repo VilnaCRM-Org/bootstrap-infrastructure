@@ -451,6 +451,10 @@ nothing. While the pod starts, no message goes out, not even about a canary that
    `vmalertmanager-metrics-0` in `observability`. An old age means that it was not replaced. `Pending` with the event
    `FailedMount` means that the Secret is missing.
 
+**What a message holds:** the status and the name of the alert, and for each alert its severity and its `summary`. No other
+label and no address of the cluster. A service writes the `summary` of its own rules, so any text in it reaches Slack: never
+put a secret or personal data there.
+
 **The way back:** `receiver: none` stops the messages. It does not help a new pod that waits for a missing Secret: that pod
 starts only when the Secret exists. Leave `alert-receiver` on. When the webhook has leaked, revoke it in
 the settings of the app first, then repeat steps 1 to 3 and restart nothing: Alertmanager reads the file again.

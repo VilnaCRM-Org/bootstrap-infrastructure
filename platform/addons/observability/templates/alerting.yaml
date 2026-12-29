@@ -95,6 +95,9 @@ spec:
             channel: {{ .Values.alertmanager.slack.channel | quote }}
             send_resolved: true
             title: {{ `"[{{ .Status | toUpper }}] {{ .CommonLabels.alertname }}"` }}
+            # The defaults of these two send every common label and an address of the cluster.
+            title_link: ""
+            fallback: {{ `"[{{ .Status | toUpper }}] {{ .CommonLabels.alertname }}"` }}
             text: {{ `"{{ range .Alerts }}{{ .Labels.severity }}: {{ .Annotations.summary }}\n{{ end }}"` }}
         {{- end }}
       {{- if $heartbeat.enabled }}
