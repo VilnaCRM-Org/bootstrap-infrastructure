@@ -659,7 +659,7 @@ first, and [what must be seen before the apply](backend-launch.md#the-host-api).
 gateway** (way back below), because every limit per address could then be passed by.
 
 Way back, in both: `api` cannot simply leave `hosts`, since its record is protected. **Take away the route of the gateway first:** the
-host answers 404, and no other host is touched. The listener can go later; that [restarts Traefik](edge.md#restart-traefik) for all hosts. To remove the name, use the steps for a record above.
+host answers 404, and no other host is touched. In test only a request with a login sees that 404. Without one the login page still comes, and so the site probe reports nothing. The listener can go later; that [restarts Traefik](edge.md#restart-traefik) for all hosts. To remove the name, use the steps for a record above.
 Keep `apiLogin.enabled: true` in test as long as the record exists. Alone, the login opens nothing, so it can stay. Its
 application is protected as well: only a [withdrawal](#withdrawal-reverting-zerotrust) removes it.
 
