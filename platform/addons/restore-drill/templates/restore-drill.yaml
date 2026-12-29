@@ -216,6 +216,7 @@ spec:
   schedule: {{ required "every drill needs a schedule" $entry.schedule | quote }}
   timeZone: Etc/UTC
   concurrencyPolicy: Forbid
+  suspend: {{ $drill.suspend }}
   startingDeadlineSeconds: 3600
   successfulJobsHistoryLimit: 1
   failedJobsHistoryLimit: 1
@@ -225,6 +226,8 @@ spec:
         {{- include "restore-drill.labels" $ | nindent 8 }}
     spec:
       backoffLimit: 0
+      # A pod that was evicted cannot delete its scratch cluster. It goes with the Job.
+      ttlSecondsAfterFinished: 86400
       activeDeadlineSeconds: {{ mul 60 (add 30 (int $drill.restoreMinutes)) }}
       template:
         metadata:
@@ -275,6 +278,7 @@ spec:
                 - -B
                 - /app/restore_drill.py
                 - verdict
+                - --message=/dev/termination-log
                 - --work=/work
                 - --cluster=/app/cluster-{{ $kind }}.json
                 {{- if not $entry.compare }}
