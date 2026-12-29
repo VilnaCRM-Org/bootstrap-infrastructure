@@ -153,18 +153,6 @@ def test_one_wrong_answer(
     assert gateway.problem(Gateway(name, status, headers), HOST) == f"{name}: {text}"
 
 
-def test_without_routes_every_path_is_404(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(gateway, "WITHOUT_ROUTES", frozenset({HOST}))
-    # Routes that are there too early: all but the unknown path differ.
-    assert set(wrong(Gateway())) == {check.name for check in gateway.CHECKS[1:]}
-    assert wrong(Gateway())["no login, no data"] == "status 401, expected 404"
-    monkeypatch.setitem(GOOD, gateway.HEALTH, 404)
-    monkeypatch.setitem(GOOD, gateway.VERSION, 404)
-    monkeypatch.setitem(GOOD, gateway.PRIVATE, 404)
-    assert wrong(Gateway()) == {}
-    assert wrong(Gateway(REFUSED, 403, {"CF-Ray": "1"})) == {}
-
-
 def test_cloudflare_may_refuse_a_forged_address_itself() -> None:
     assert wrong(Gateway(REFUSED, 403, {"CF-Ray": "1"})) == {}
 
@@ -184,7 +172,6 @@ def test_by_hand_in_prod_without_a_login(
     opener = Gateway()
     monkeypatch.setattr(smoke, "default_opener", lambda: opener)
     monkeypatch.setenv("CF_ACCESS_TOKEN", "a.b.c")
-    monkeypatch.setattr(gateway, "WITHOUT_ROUTES", frozenset())
     assert smoke.main(["prod"]) == 0
     assert {call.host for call in opener.asked} == {"api.vilnacrm.com"}
     assert not any(call.has_header("Cf-access-token") for call in opener.asked)

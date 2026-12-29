@@ -201,9 +201,7 @@ on `main`. As soon as it names another host than `apex`, `www` and `app`, or can
    `false`, and cancel the runs of `promote.yml` that wait for one of the two services. A waiting run keeps the rule of its
    start, for at most 3 hours and 30 minutes.
 2. Apply, check and merge at once.
-3. After the merge set the variable of the gateway to `true` again and start `promote.yml` for it. **The variable of user-service stays `false`
-   while the gateway has no routes**: a release of user-service registers them, and with them the sign-up without a login. When it may
-   come back: [The name before the routes](backend-launch.md#the-name-before-the-routes).
+3. After the merge set both variables to `true` again and start `promote.yml` for both services.
 
 ### A service without a public page
 

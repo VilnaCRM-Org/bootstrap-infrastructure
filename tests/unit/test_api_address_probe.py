@@ -21,7 +21,6 @@ HOST = "api.vilnacrm.com"
 OWN = "203.0.113.7"
 TEST = "api.vilnacrmtest.com"
 LOGIN = "aaa.bbb.ccc"
-REFUSAL = probe.expected(HOST, 401)
 GATEWAY = {probe.MARKER: "7"}
 
 
@@ -52,7 +51,7 @@ class Site:
     def __init__(self, **change: Any) -> None:
         self.trace = f"h={HOST}\nip={OWN}\nts=1\n".encode()
         self.refused: set[str] = set()
-        self.status = REFUSAL
+        self.status = 401
         self.headers = dict(GATEWAY)
         self.echo = True
         self.calls: list[Any] = []
@@ -127,7 +126,7 @@ class _GatewayRefuses(Site):
 
     def __call__(self, call: Any, timeout: int) -> _Answer:
         forged = any(probe.FORGED in value for _name, value in call.header_items())
-        self.status = 403 if forged else REFUSAL
+        self.status = 403 if forged else 401
         return super().__call__(call, timeout)
 
 
@@ -175,7 +174,7 @@ def test_a_refusal_outside_counts_only_for_a_forged_header() -> None:
         ({"status": 200}, "status 200, no refusal"),
         ({"status": 302}, "status 302, no refusal"),
         ({"status": 502}, "status 502, no refusal"),
-        ({"headers": {}}, f"status {REFUSAL}, no refusal"),
+        ({"headers": {}}, "status 401, no refusal"),
         ({"echo": False}, "did not take the request id"),
         (
             {"headers": {**GATEWAY, "X-Request-Id": "old"}, "echo": False},
@@ -343,9 +342,7 @@ def test_the_host_of_test_needs_a_login_that_no_file_and_no_output_holds(
         assert probe.main(asking, Site()) == 1
         assert "must hold the token" in capsys.readouterr().out
     monkeypatch.setenv("CF_ACCESS_TOKEN", LOGIN)
-    # Test has its routes: 401, not the 404 of a host without them.
-    assert probe.main(asking, Site(status=404)) == 1
-    site = Site(status=401)
+    site = Site()
     assert probe.main(asking, site) == 0
     assert len(site.calls) == len(probe.HEADERS) + 2
     assert all(call.get_header("Cf-access-token") == LOGIN for call in site.calls)

@@ -663,7 +663,7 @@ first, and [what must be seen before the apply](backend-launch.md#the-host-api).
    every limit per address could then be passed by.
 5. Run the [checks of the gateway](#api-gateway), and merge the same day, before the drift check at 01:43 UTC. **Merge also after a failed proof**, once
    the host is closed: the record exists, and without the merge the drift check fails and the next preview of prod too.
-6. Start the promotions of the gateway again, **not those of user-service** ([why](service-release.md#before-the-api-is-public)).
+6. Start the promotions again.
 
 Way back, in both: `api` cannot simply leave `hosts`, since its record is protected. **[Close the host](edge.md#close-the-host-api)
 at the edge:** it answers 404. That restarts Traefik once, for all hosts. In test only a request with a login sees that 404. Without one the login page still comes, and so the site probe reports nothing. To remove the name, use the steps for a record above.
@@ -831,9 +831,6 @@ says which address the gateway believes; its access log does. The proof is
 [Prove the client address of the gateway](edge.md#prove-the-client-address-of-the-gateway), directly after the apply in prod. In
 test, a member runs the same proof with a login before prod opens
 ([conditions](../specs/issue-356-api-gateway-launch/coraza.md#conditions)).
-
-While a host is in `WITHOUT_ROUTES` of `scripts/_gateway_probe.py`, every one of these requests must answer 404, or 403 of Cloudflare for the last
-one. Today that is prod ([why](backend-launch.md#the-name-before-the-routes)).
 
 The routes that the gateway has for user-service must have `GET /api/health` and `GET /version.json` as anonymous and
 `GET /api/users` with a login. Its reviewed lists for test and prod have all three.

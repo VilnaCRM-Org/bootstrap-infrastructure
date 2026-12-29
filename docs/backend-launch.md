@@ -452,44 +452,7 @@ The apply publishes the name, and it runs before the merge. So before the apply 
 - the pull request that [closes the host](edge.md#close-the-host-api) is ready, green and approved, and the same way worked in test;
 - the [promotions of both services are stopped](service-release.md#before-the-api-is-public).
 
-### The name before the routes
-
-**Proposed on 2026-12-29, waits for the owner.** The name may open before user-service works in prod. Until the owner answers, the list above
-holds as it is.
-
-While the gateway has no routes, it answers every path of the host with 404 and passes nothing on, so no data can come in.
-
-**Before the apply, look that there are no routes.** One of the two:
-
-1. An administrator asks the management API: `GET /api/route-configurations/api.vilnacrm.com` shows no route. This reads what is stored.
-2. While nobody has that access: in the namespace `user-service` of prod, no AnalysisRun has ever had the step `route-register`, and each release that has the
-   step failed in an earlier one. **This is evidence from the rollout, not a read of the stored routes.**
-
-Read on 2026-12-29, 19:44 UTC, by the migration session, way 2: four AnalysisRuns, none of `route-register`.
-
-| AnalysisRun | Result | The release |
-| --- | --- | --- |
-| `6d6fb5c8f5-2-1`, `6d6fb5c8f5-2-4` | Successful | Without that step |
-| `56fccf575d-3-1`, `847c8746c-5-1` | Failed at step 1 | Newer |
-
-Look again directly before the apply: a release after that time changes the answer.
-
-**For the owner to accept: these requests have no limit in the gateway.** Its limits per address start only when a route matches. Traefik and the
-tunnel are shared with the website and the CRM, so a flood on `api` can slow both.
-
-**A release of user-service registers the routes by itself, as the last step of its rollout, and with them the sign-up without a
-login.** Nothing asks again at that moment. The only switch in Git is `routeRegister.enabled` in `deploy/chart/values-prod.yaml` of user-service. **It was
-`true` on 2026-12-29.** So while the name is open, no release of user-service may reach prod: its variable
-`USER_SERVICE_PROMOTION_AUTOMATION_ENABLED` is `false`, and an issue `hold-prod` is open in its repository. Before that is lifted, a release with
-`routeRegister.enabled: false` for prod comes first.
-
-With this order, these points of the list above may follow after the name, **but before the routes**: the alerts of prod, the locked copy and the tried
-restore, the exporters, the sign-in of an administrator, condition 2 and the limit of condition 3, and the baseline.
-
-Then turn it on in user-service, and take the host out of `WITHOUT_ROUTES` in `scripts/_gateway_probe.py` when the release has registered
-the routes. The site probe reports the host as long as the two do not match, also when routes come too early.
-
-After each apply, run the [checks of the gateway](cloudflare-access.md#api-gateway). With routes they need `GET /api/health` and
+After each apply, run the [checks of the gateway](cloudflare-access.md#api-gateway). They need `GET /api/health` and
 `GET /version.json` as anonymous routes and `GET /api/users` as a route with a login.
 
 ## The mail catcher

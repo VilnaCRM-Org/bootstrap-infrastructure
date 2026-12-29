@@ -407,7 +407,7 @@ In prod the gateway needs the address: its limits and those of user-service coun
 
 S16.11. `scripts/api_address_probe.py` only reads. It sends one plain request and one for each of seven forged address
 headers to `/api/users` of the host `api`, without a login of the service, and then compares the log of the gateway with the
-real address. The gateway refuses these requests with 401, or with 404 while it has [no routes](backend-launch.md#the-name-before-the-routes). It logs every refusal, but only a sample of what it lets through.
+real address. The gateway refuses these requests with 401. It logs every refusal, but only a sample of what it lets through.
 
 ```bash
 uv run python scripts/api_address_probe.py ask --host api.vilnacrm.com --record api-address.json

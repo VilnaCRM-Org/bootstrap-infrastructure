@@ -4,10 +4,9 @@ Two steps, both read-only:
 
 * ``ask`` sends one plain request and one request per forged address header to
   ``/api/users`` of the host ``api``, each with a request id of its own. The gateway
-  must refuse it with 401, or with 404 while it has no routes, and repeat that id: it
-  logs every refusal, but only a sample of what it lets through. Cloudflare may refuse a
-  forged request itself with 403. It writes a record with the ids and the address that
-  Cloudflare saw
+  must refuse it with 401 and repeat that id: it logs every refusal, but only a sample
+  of what it lets through. Cloudflare may refuse a forged request itself with 403. It
+  writes a record with the ids and the address that Cloudflare saw
   (``/cdn-cgi/trace``).
 * ``check`` reads that record and the lines of the gateway for those ids, as the log
   store returns them. Every request that reached the gateway must have its access
@@ -40,7 +39,7 @@ from http.client import HTTPException
 from pathlib import Path
 from typing import Any
 
-from _gateway_probe import MARKER, PRIVATE, expected
+from _gateway_probe import MARKER, PRIVATE
 from _release_http import Opener, default_opener
 
 TEST_HOST = "api.vilnacrmtest.com"
@@ -114,7 +113,7 @@ def ask_once(
     status, headers, _body = _get(opener, host, PRIVATE, extra)
     if status == 403 and header != PLAIN and not headers.get(MARKER):
         return {"header": header, "id": name, "reached": False}
-    if status != expected(host, 401) or not headers.get(MARKER):
+    if status != 401 or not headers.get(MARKER):
         raise ProbeError(
             f"{host}: status {status}, no refusal of the gateway: {header}"
         )

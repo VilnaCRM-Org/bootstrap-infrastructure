@@ -17,7 +17,7 @@ import re
 import urllib.error
 import urllib.request
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from http.client import HTTPException
 
 from _release_http import Opener
@@ -30,10 +30,6 @@ TOKEN = re.compile(r"[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+")
 # Routes of user-service. The gateway admits a visitor to the first two only.
 HEALTH, VERSION, PRIVATE = "/api/health", "/version.json", "/api/users"
 UNKNOWN = "/verify/no-such-route"
-# Hosts whose gateway has no routes yet. Every path must answer 404 there, so a route
-# that comes too early is found as well. Take a host out when user-service may register
-# its routes (docs/backend-launch.md, "The name before the routes").
-WITHOUT_ROUTES = frozenset({"api.vilnacrm.com"})
 # A documentation address (RFC 5737), which no visitor has.
 FORGED = "198.51.100.66"
 FORGED_PROXY = {
@@ -66,11 +62,6 @@ CHECKS: Sequence[Check] = (
 )
 
 
-def expected(host: str, status: int) -> int:
-    """Return the status that is right for this host: 404 while it has no routes."""
-    return 404 if host in WITHOUT_ROUTES else status
-
-
 def _wrong(check: Check, status: int, headers: Mapping[str, str]) -> str | None:
     """Return why this is not the expected answer of the gateway, or None."""
     own, cloudflare = headers.get(MARKER), headers.get("CF-Ray")
@@ -100,7 +91,6 @@ def _ask(
     if login:
         headers["cf-access-token"] = login
     call = urllib.request.Request(f"https://{host}{check.path}", headers=headers)
-    check = replace(check, status=expected(host, check.status))
     try:
         with opener(call, timeout=TIMEOUT) as got:
             return _wrong(check, got.status, got.headers), True
