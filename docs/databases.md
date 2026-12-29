@@ -570,18 +570,18 @@ tries again every 30 seconds; the message goes away when the login is there.
 
 ## What prod still needs
 
-State of 2026-12-27. The merge that switches the databases of prod on needs the rows 2 and 4 done. The owner decides about the open rows 5 to 8 before it, and all of them are done before the first real data. Test runs first, through step 5.
+State of 2026-12-29. The databases of prod are on since 2026-12-28 ([980](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/980)). All open rows are done before the first real data.
 
 | # | What | Who | State |
 | --- | --- | --- | --- |
 | 1 | The namespaces `sealed-secrets`, `cert-manager` and `databases` in `platform/addons/namespaces/values-prod.yaml` | Claude, owner merges | Done. The tenancy has already made those of the services |
 | 2 | Sealed Secrets on in prod, only after `make cluster-secrets-verify-escrow ENV=prod` and the prod row of the [custody record](cluster-secrets.md#custody-record) | Owner, Claude | Done. The copy was opened and its key compared on 2026-12-27. An offline copy and a second custodian are open |
 | 3 | `databases` in `additionalNamespaces` of prod, with its pins | Claude, owner merges | Done |
-| 4 | Own values for prod: [owner steps](#owner-steps) 1 to 4 with `sealing-prod.crt`, the bucket `backups-pg`, an own `sse-key` and the namespaces without `-test` | Owner | Open |
+| 4 | Own values for prod: [owner steps](#owner-steps) 1 to 4 with `sealing-prod.crt`, the bucket `backups-pg`, an own `sse-key` and the namespaces without `-test` | Owner | Done. The sealed values are in `platform/addons/databases/values-prod.yaml` |
 | 5 | A second CoreDNS pod. Without it the loss of one server can stop the failover ([Failure behaviour](#failure-behaviour)) | Claude, owner merges | Done with the add-on [`cluster-dns`](cluster-dns.md) |
 | 6 | The locked copy of the databases: the bucket `backups-pg-locked`, two tokens and five sealed values for the add-on `backup-copy` ([owner steps](backup-copy.md#owner-steps)) | Owner, Claude | Open. The add-on is ready, off |
 | 7 | `scripts/r2_backup_inventory.py` and `scripts/r2_backup_rules.py` read the layout of Barman. Today they look for pgBackRest, so the daily check would not see these backups | Claude, owner merges | Open |
-| 8 | In test: a [restore drill](runbooks/postgres-restore.md) with the key from the escrow, and [`locked-restore`](runbooks/live-drills.md#locked-restore) | Owner | Open. Needs the databases on in test |
+| 8 | In test: a [restore drill](runbooks/postgres-restore.md) with the key from the escrow, and [`locked-restore`](runbooks/live-drills.md#locked-restore) | Owner | Open. The databases are on in test, and the [weekly drill](runbooks/postgres-restore-drill.md) is on there too |
 | 9 | The alerts: `{namespace: databases, ports: [9187]}` in `targets` of `observability` in prod, with its pins, together with the cluster. Before that a test alert arrives in Slack | Claude, owner | The target is on. The test alert is open |
 | 10 | The owner accepts the [open risk](#open-risk) and the backup plugin | Owner | Open |
 | 11 | The version of PostgreSQL | Owner | Decided on 2026-12-27: 19.0 now, 19.1 when it is out ([PostgreSQL 19 in prod](#postgresql-19-in-prod)) |
