@@ -68,6 +68,8 @@ CASES: dict[str, tuple[str, ...]] = {
     "open-method": ("method outside the list",),
     "error-without-status": ("injection in GraphQL",),
     "error-with-text": ("injection in GraphQL",),
+    # The sign-out works, but its answer gets lost. The removal must sign in again.
+    "lost-sign-out": ("sign-out",),
     "wide-cors": ("preflight of a foreign origin",),
     "no-limit": ("request limit",),
     "lost-address": ("request limit spares others",),
@@ -95,6 +97,7 @@ class Stack:
 
     def __init__(self, users: Path, gateway: Path, state: Path) -> None:
         self.users, self.gateway, self.state = users, gateway, state
+        self.ours = False
         self.env = {
             **os.environ,
             "CHECK_STATE": str(state),
@@ -120,6 +123,9 @@ class Stack:
 
     def up(self) -> None:
         """Start everything with new keys and empty stores."""
+        # First, because it fails when another run has its stack up.
+        run("docker", "network", "create", NETWORK)
+        self.ours = True
         keys = self.state / "keys"
         keys.mkdir(parents=True, exist_ok=True)
         run("openssl", "genrsa", "-out", str(keys / "jwt.key"), "2048")
@@ -137,7 +143,6 @@ class Stack:
             "wrong-answers": [{"address": "wrong-answers", "pod": "w", **endpoint}],
         }
         (self.state / "endpoints.json").write_text(json.dumps(endpoints))
-        run("docker", "network", "create", NETWORK)
         start = ("up", "--detach", "--no-build", "--quiet-pull")
         self.compose(
             "users", *start, "app", "outbox-relay", "mail-relay", "wrong-answers"
@@ -148,7 +153,9 @@ class Stack:
         self.compose("gateway", *start, "--wait", "iam-gateway")
 
     def down(self) -> None:
-        """Remove the containers, their data and the network."""
+        """Remove the containers, their data and the network, if this run made them."""
+        if not self.ours:
+            return
         for name in ("gateway", "users"):
             self.compose(name, "--profile", "*", "down", "--volumes")
         run("docker", "network", "rm", NETWORK)
@@ -261,14 +268,15 @@ class Policy:
         return str(made["id"])
 
     def answers(self, case: str, routes: list[dict[str, Any]]) -> None:
-        """Send GraphQL to the stand-in in the cases that need a wrong answer."""
-        if case not in ANSWERS:
-            return
-        error = {"message": "Internal server error", "extensions": ANSWERS[case]}
-        answer = json.dumps({"data": None, "errors": [error]})
-        (self.stack.state / "answer.json").write_text(answer)
+        """Send one route to the stand-in in the cases that need a wrong answer."""
+        path = "/api/signout" if case == "lost-sign-out" else None
+        if case in ANSWERS:
+            path = "/api/graphql"
+            error = {"message": "Internal server error", "extensions": ANSWERS[case]}
+            answer = json.dumps({"data": None, "errors": [error]})
+            (self.stack.state / "answer.json").write_text(answer)
         for route in routes:
-            if route["pathPattern"] == "/api/graphql" and "POST" in route["methods"]:
+            if route["pathPattern"] == path and "POST" in route["methods"]:
                 route["upstreamId"] = self.wrong
 
     def write(self, routes: list[dict[str, Any]]) -> None:

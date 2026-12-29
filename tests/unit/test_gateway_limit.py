@@ -86,7 +86,7 @@ def test_both_files_know_the_same_kinds() -> None:
 
 
 def test_the_token_is_not_in_the_call() -> None:
-    call = limit.command()
+    call = limit.command("k6-1")
     assert call[call.index("-e") + 1] == "CF_ACCESS_TOKEN"
     (image,) = (part for part in call if "@" in part)
     assert re.fullmatch(r"docker\.io/grafana/k6@sha256:[0-9a-f]{64}", image)
@@ -96,15 +96,20 @@ class Docker:
     """Stands for the calls of Docker."""
 
     def __init__(self, answer: str | None) -> None:
-        self.answer, self.calls = answer, []  # type: ignore[var-annotated]
+        self.answer = answer
+        self.calls: list[str] = []
+        self.names: list[str] = []
 
     def __call__(self, call: list[str], **given: Any) -> Any:
         self.calls.append(call[1])
         if call[1] == "run":
             assert given["env"]["CF_ACCESS_TOKEN"] == "a.b.c"
             assert "a.b.c" not in call
+            self.names.append(call[call.index("--name") + 1])
             if self.answer is None:
                 raise subprocess.TimeoutExpired(call, given["timeout"])
+        if call[1] == "rm":
+            self.names.append(call[-1])
         return subprocess.CompletedProcess(call, 0, self.answer, "")
 
 
@@ -133,6 +138,17 @@ def test_a_run_prints_the_numbers_and_always_cleans_up(
     assert text in out
     assert "a.b.c" not in out
     assert docker.calls == ["pull", "run", "rm"]
+
+
+def test_a_run_removes_only_its_own_container(monkeypatch: pytest.MonkeyPatch) -> None:
+    docker = Docker("")
+    monkeypatch.setattr(limit.subprocess, "run", docker)
+    limit.measure("a.b.c")
+    limit.measure("a.b.c")
+    first, first_end, second, second_end = docker.names
+    assert first == first_end
+    assert second == second_end
+    assert first != second
 
 
 @pytest.mark.parametrize(

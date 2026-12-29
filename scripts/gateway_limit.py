@@ -17,6 +17,7 @@ import json
 import os
 import subprocess  # nosec B404
 import sys
+import uuid
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -31,7 +32,6 @@ LIMIT = 2000
 LOWEST, HIGHEST = LIMIT * 0.9, LIMIT * 1.1
 # With fewer requests than HIGHEST: more 429 than a burst of a stalled sender explains.
 MANY = 0.1
-CONTAINER = "vilna-gateway-limit"
 # 40 seconds of load, one request before it and the last answers after it.
 LONGEST = 70
 PROVEN, WRONG, OTHER_LIMIT = 0, 1, 3
@@ -46,13 +46,13 @@ ERRORS = {
 }
 
 
-def command() -> list[str]:
+def command(name: str) -> list[str]:
     """Return the call of k6, with the image that the library chart pins."""
     values = yaml.safe_load((ROOT / "charts/vilna-service/values.yaml").read_text())
     image = values["syntheticLoad"]["image"]
     script = f"{ROOT / 'scripts/gateway_limit.js'}:/gateway_limit.js:ro"
     return [
-        *("docker", "run", "--rm", "--name", CONTAINER, "--read-only"),
+        *("docker", "run", "--rm", "--name", name, "--read-only"),
         *("--cap-drop", "ALL", "--tmpfs", "/tmp", "-v", script),  # nosec B108
         # Only the names: the token must not stand in the list of processes.
         *("-e", "CF_ACCESS_TOKEN", "-e", "K6_LOG_OUTPUT=none"),
@@ -63,7 +63,9 @@ def command() -> list[str]:
 
 def measure(token: str) -> dict[str, Any] | None:
     """Run the load and return its numbers, or None when there are none."""
-    call = command()
+    # Its own name, so that the end removes no container of another run.
+    name = f"vilna-gateway-limit-{uuid.uuid4().hex}"
+    call = command(name)
     image = next(part for part in call if "@sha256:" in part)
     # Before the clock starts.
     pull = ["docker", "pull", "--quiet", image]
@@ -83,7 +85,7 @@ def measure(token: str) -> dict[str, Any] | None:
     finally:
         # Also after Ctrl+C, so that no load goes on.
         subprocess.run(  # nosec
-            ["docker", "rm", "--force", CONTAINER], capture_output=True, check=False
+            ["docker", "rm", "--force", name], capture_output=True, check=False
         )
     return found if isinstance(found, dict) else None
 

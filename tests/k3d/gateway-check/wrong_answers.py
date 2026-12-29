@@ -1,6 +1,7 @@
-"""Stands before user-service and answers the injection over GraphQL as a broken one.
+"""Stands before user-service and gives wrong answers.
 
-The answer comes from ``/state/answer.json``, which ``prove.py`` writes for its case.
+The answer to a sign-out gets lost. The one to the injection over GraphQL comes from
+``/state/answer.json``, which ``prove.py`` writes for its case.
 """
 
 from __future__ import annotations
@@ -14,20 +15,23 @@ class Handler(BaseHTTPRequestHandler):
     """Passes every request on, but not the injection."""
 
     def do_POST(self) -> None:
-        """Answer one request."""
+        """Answer one request; only GraphQL and the sign-out come here."""
         body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
         if b"pg_sleep" in body:
-            self.reply(200, "application/json", Path("/state/answer.json").read_bytes())
+            self.reply(200, Path("/state/answer.json").read_bytes())
             return
+        path = "/api/signout" if self.path == "/api/signout" else "/api/graphql"
         service = HTTPConnection("user-service-web", 8081, timeout=15)
-        service.request("POST", self.path, body, dict(self.headers))
+        service.request("POST", path, body, dict(self.headers))
         got = service.getresponse()
-        self.reply(got.status, got.headers.get("Content-Type", ""), got.read())
+        answer = got.read()
+        lost = path == "/api/signout" and got.status == 204
+        self.reply(502 if lost else got.status, answer)
 
-    def reply(self, status: int, kind: str, body: bytes) -> None:
+    def reply(self, status: int, body: bytes) -> None:
         """Send an answer."""
         self.send_response(status)
-        self.send_header("Content-Type", kind)
+        self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)

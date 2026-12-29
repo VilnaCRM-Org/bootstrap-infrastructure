@@ -338,6 +338,12 @@ function limit() {
   judge('request limit spares others', other.status === 401 && health.status === 204, other.status);
 }
 
+function deleted(account) {
+  const mutation = 'mutation($id: ID!) { deleteUser(input: { id: $id }) { user { id } } }';
+  const answer = patient(() => graphql(mutation, { id: iri(account.id) }, account));
+  return answer.status === 200 && !member(answer, 'errors') && Boolean(member(answer, 'data.deleteUser'));
+}
+
 function remove(account) {
   if (!account.mayExist) {
     return true;
@@ -352,13 +358,13 @@ function remove(account) {
       return false;
     }
   }
-  const mutation = 'mutation($id: ID!) { deleteUser(input: { id: $id }) { user { id } } }';
-  const answer = patient(() => graphql(mutation, { id: iri(account.id) }, account));
-  if (answer.status === 200 && !member(answer, 'errors') && member(answer, 'data.deleteUser')) {
+  if (deleted(account)) {
     return true;
   }
-  // The answer to a removal can get lost; then the sign-in shows that the account is gone.
-  return signIn(account).status === 401;
+  // The answer to a removal can get lost; then the sign-in shows that the account is gone. Or
+  // the answer to the sign-out did, and the old login no longer works, but a new one does.
+  const again = patient(() => signIn(account));
+  return entered(account, again) ? deleted(account) : again.status === 401;
 }
 
 export default function run() {
