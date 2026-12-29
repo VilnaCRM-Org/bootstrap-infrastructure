@@ -64,11 +64,7 @@ alert:
       podLabels:
         app.kubernetes.io/name: status-page
 alertmanager:
-  receiver: slack
-  # Take it out when the message has arrived (docs/observability.md, "Turn on a receiver").
-  testAlert: true
-  slack:
-    channel: "#platform-events"
+  receiver: none
 dashboards:
   enabled: true
 view:

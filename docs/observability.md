@@ -200,7 +200,7 @@ are two more alerts: `ShadowTokenAging` (older than 23 days, warning) and `Shado
 critical).
 
 `local-path` does not enforce the size of a volume, and the alert about it only warns: it
-stops nothing, and [for prod nobody receives it yet](#who-sees-an-alert). What limits the store
+stops nothing, and [nobody receives it yet](#who-sees-an-alert). What limits the store
 is its retention and the number of its series. The kubelet of k3s evicts pods when less than
 5 percent of the disk is free, whatever filled it, so `NodeDiskLow` fires before that.
 Where `metrics.storageClass` puts the store on another volume, only `MetricsVolumeFilling` warns before it is full.
@@ -372,17 +372,17 @@ but fixed GET requests. The port also has `/flags`, `/metrics` and `/-/reload`, 
 the same rule files again; vmalert has no route that changes a rule and no secret in its flags.
 Somebody has to open the page.
 
-**In test, a message goes to Slack** ([how](#slack)). **For prod nobody gets one:** Alertmanager has the receiver `none`, which
-has no target. This does not affect the analysis of a canary, which reads the store. While it is so, the alert
+**Nobody gets a message.** Alertmanager has the receiver `none`, which has no target. This does not affect the
+analysis of a canary, which reads the store. While it is so, the alert
 `AlertsReachNobody` fires all the time. Setting `alertmanager.receiver` to nothing or
 to another name fails the render.
 
 Everything works without Slack: a canary is aborted or paused by the controller, and the
-release workflow sees a waiting canary from outside. Only no message is sent.
+release workflow sees a waiting canary from outside. Only nobody gets a message.
 
 ### Turn on a receiver
 
-Slack is on in test; everything else is prepared and off. Three are possible, together or alone:
+The receiver is prepared and off. Three are possible, together or alone:
 
 - **GitHub issues** (`alertmanager.issues.enabled: true`): see [Alert bridge](alert-bridge.md).
 - **Slack** (`alertmanager.receiver: slack` and `alertmanager.slack.channel`): one message for
@@ -398,8 +398,8 @@ values file or into `configRawYaml`: Git is public.
 #### Slack
 
 The messages go to `#platform-events`, for test and prod alike. The add-on `alert-receiver` carries the sealed address, one
-for each cluster. Steps 1 and 2 are done for both, steps 3 and 5 for test. When the test alert has arrived, prod follows: step 3 needs
-only `enabled: true` and the new digest there, then step 5.
+for each cluster. Steps 1 and 2 are done for both, step 3 for test. For prod it needs only `enabled: true` and the new digest.
+The receiver is still off. Do test completely before prod.
 
 1. **Owner:** open <https://api.slack.com/apps> and create one app for each cluster, named `VilnaCRM test` and
    `VilnaCRM prod`. Turn on "Incoming Webhooks" and add one webhook for `#platform-events`. The name of the app is the only
