@@ -234,8 +234,10 @@ def hook_applications(names: Sequence[str]) -> None:
         objects.append(app)
     argv = kubectl("argocd", "apply", "-f", "-")
     subprocess.run(argv, input=yaml.safe_dump_all(objects), text=True, check=True)
-    ready = str(FIXTURES / "hooks/ready.yaml")
-    subprocess.run(kubectl(HOOKS, "apply", "-f", ready), check=True)
+    ready = yaml.safe_load((FIXTURES / "hooks/ready.yaml").read_text())
+    ready["spec"]["template"]["spec"]["containers"][0]["image"] = f"{image}@{digest}"
+    argv = kubectl(HOOKS, "apply", "-f", "-")
+    subprocess.run(argv, input=yaml.safe_dump(ready), text=True, check=True)
 
 
 def slow_cache() -> None:
