@@ -15,9 +15,9 @@
 | --- | --- | --- |
 | Cloudflare Free Managed Ruleset | Blocks widespread known attacks, for all hosts of the zone | On for both zones in code ([edge TLS](../../docs/cloudflare-edge-tls.md)). It is much smaller than the Core Rule Set |
 | Country block | Blocks the countries the owner chose | On in both stacks |
-| Gateway | Passes on only the paths and methods of a reviewed list; its own request rules and limits per address | Written, not run on a cluster. Package 1 shows the evidence |
+| Gateway | Passes on only the paths and methods of a reviewed list; its own request rules and limits per address | Runs in test behind the login. In prod it has no public name yet |
 | user-service | Checks every input itself | Runs behind it |
-| Test | Only the team reaches the host | On in the stack of test |
+| Test | Only the team reaches the host | On in the stack of test. Prod has no login |
 
 **What is missing without it:** a second look at request bodies and parameters (injection, path traversal) that does not depend on the
 code of the gateway, and its log lines.
@@ -43,8 +43,23 @@ The first three must be seen before the public name, the last one directly after
    the route of the gateway is taken away and the host answers 404.
 4. In prod, the client address is proven from outside at once ([steps](../../docs/edge.md#prove-the-client-address-of-the-gateway)). If the proof fails, the route is taken away.
 
+**Changed by the owner on 2026-12-30, as the main session reports.** This goes before the text above:
+
+- Condition 2 may be met after the public name. So may the trial of the way back in condition 3.
+- The client address in the conditions 3 and 4 may be proven [by behaviour, without the log](../../docs/edge.md#without-the-log): one address reaches the
+  limit of 5 password resets in an hour, seven forged headers do not get around it, and a second network has a limit of its own. This also
+  shows the limit in condition 3. In prod it runs right after the apply, from three networks.
+
 The [gateway check](../../docs/gateway-check.md#the-conditions-before-the-public-name) proves condition 2 and one part of
 condition 3 once it has run in test, and names what proves the rest.
+
+**Accepted by the owner on 2026-12-30, as the main session reports.** In the conditions 3 and 4 the way back is to
+[close the host at the edge](../../docs/edge.md#close-the-host-api). The route cannot be taken away: the chart of the gateway always renders
+it, and Argo CD puts a deleted one back. This replaces the text above.
+
+**Open, waits for the owner:** a request to a path without a route has no limit in the gateway, because its limits start after a route
+matched. The limit of the gateway itself, 2,000 requests a second for each address, is not shown by the conditions; a
+[test by hand](../../docs/gateway-check.md#the-limit-of-the-gateway-itself) exists.
 
 Then S36.7 starts with the way of loading Coraza in k3d, runs in detection mode in test for 7 days, and blocks after that. Until it blocks,
 ADR-27 is not met for any host. The owner accepted this deviation on 2026-12-28.

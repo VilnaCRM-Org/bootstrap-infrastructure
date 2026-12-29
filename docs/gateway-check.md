@@ -79,7 +79,8 @@ through. A release that repairs one of them works, because the check runs after 
 
 ## The conditions before the public name
 
-The conditions are in [Must Coraza be on](../specs/issue-356-api-gateway-launch/coraza.md#conditions).
+The conditions are in [Must Coraza be on](../specs/issue-356-api-gateway-launch/coraza.md#conditions). Since 2026-12-30 condition 2 and the trial
+of the way back may follow the name.
 
 | Condition | Proven by | Not proven here |
 | --- | --- | --- |
