@@ -301,23 +301,32 @@ failure.
 
 ## api-gateway-service
 
-It has run in prod since 2026-12-29, and `release-pr.yml` and `promote.yml` look for it on schedules of their own. Read on
+It has run in prod since 2026-12-28, and `release-pr.yml` and `promote.yml` look for it on schedules of their own. Read on
 2026-12-29:
 
 - The ruleset `main: code needs a person` (30734439) is there, and `main reviewed source` (30713020) asks for no approval.
   The App is no exception of a ruleset of `main`. It merged its first release there on 2026-12-28 (pull request 99).
 - `main required checks` (30713018) asks for 17 checks and an up-to-date branch, as in `user-service`. So a push to `main`
   can end the merge in the same way.
-- The switch of the promotion is `API_GATEWAY_PROMOTION_AUTOMATION_ENABLED`. While it is not `true`, the schedule promotes
-  nothing, but prod is still watched. Its [other gates](service-release.md#a-service-without-a-public-page) stay as they are.
+- The switch of the promotion is `API_GATEWAY_PROMOTION_AUTOMATION_ENABLED`. With any text but `true`, such
+  as `false`, the schedule promotes nothing, but prod is still watched. Without the variable nothing runs. Its
+  [other gates](service-release.md#a-service-without-a-public-page) stay as they are.
 
-Way back for this service alone: set that switch to `false`. It stops the promotions. To stop the releases too, take the
-fourth cron out of `release-pr.yml`, because `RELEASE_AUTO_MERGE` counts for all services.
+Way back for this service alone: set that switch to `false`. It stops the promotions. To stop the releases too, because
+`RELEASE_AUTO_MERGE` counts for all services:
+
+1. Take the fourth cron out of `release-pr.yml` and out of its contract test, in one pull request.
+2. After the merge cancel every running and waiting run `Release PR api-gateway-service`. A run that looks goes on for hours
+   and can still merge.
+3. Close the open release pull request of the service.
 
 **A release that changes the reviewed routes must not meet a release of user-service.** Old and new pods of `iam-control`
-both answer the registration of the routes, and one refusal ends the release of user-service. The two schedules do not know
-each other. So before you merge such a change, set `USER_SERVICE_PROMOTION_AUTOMATION_ENABLED` to `false` and let no release
-of user-service start in test, until the gateway is healthy in both environments.
+both answer the registration of the routes, and refusals can end the release of user-service. The two schedules do not
+know each other. So before you merge such a change:
+
+1. Check that no release of user-service runs in test or prod, and that none is open.
+2. Set `USER_SERVICE_PROMOTION_AUTOMATION_ENABLED` to `false`, and merge no code of user-service.
+3. When the gateway is healthy in both environments, set the variable to `true` again.
 
 ## What the key of the App can do
 
