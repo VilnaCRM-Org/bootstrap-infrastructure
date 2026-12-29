@@ -579,7 +579,7 @@ State of 2026-12-27. The merge that switches the databases of prod on needs the 
 | 3 | `databases` in `additionalNamespaces` of prod, with its pins | Claude, owner merges | Done |
 | 4 | Own values for prod: [owner steps](#owner-steps) 1 to 4 with `sealing-prod.crt`, the bucket `backups-pg`, an own `sse-key` and the namespaces without `-test` | Owner | Open |
 | 5 | A second CoreDNS pod. Without it the loss of one server can stop the failover ([Failure behaviour](#failure-behaviour)) | Claude, owner merges | Done with the add-on [`cluster-dns`](cluster-dns.md) |
-| 6 | The locked copy of the databases: the bucket `backups-pg-locked`, two tokens and five sealed values for the add-on `backup-copy` ([owner steps](backup-copy.md#owner-steps)) | Owner, Claude | Open. The add-on is ready, off |
+| 6 | The locked copy of the databases: the bucket `backups-pg-locked`, two tokens and five sealed values for the add-on `backup-copy` ([owner steps](backup-copy.md#owner-steps)) | Owner, Claude | On in prod. Open: the first copy, its check and the [restore from it](runbooks/live-drills.md#locked-restore) |
 | 7 | `scripts/r2_backup_inventory.py` and `scripts/r2_backup_rules.py` read the layout of Barman. Today they look for pgBackRest, so the daily check would not see these backups | Claude, owner merges | Open |
 | 8 | In test: a [restore drill](runbooks/postgres-restore.md) with the key from the escrow, and [`locked-restore`](runbooks/live-drills.md#locked-restore) | Owner | Open. Needs the databases on in test |
 | 9 | The alerts: `{namespace: databases, ports: [9187]}` in `targets` of `observability` in prod, with its pins, together with the cluster. Before that a test alert arrives in Slack | Claude, owner | The target is on. The test alert is open |
