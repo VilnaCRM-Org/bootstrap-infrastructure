@@ -123,6 +123,8 @@ What a backend gets:
 
 The header check has not run in test or prod yet, so the last condition is open everywhere.
 
+In test the pods of the [gateway check](gateway-check.md#rights) may reach the gateway without the edge, with any address.
+
 The trust rests on the edge NetworkPolicy: in tunnel mode
 only pods labelled `app.kubernetes.io/name: cloudflared` in namespace
 `cloudflared` can reach Traefik.

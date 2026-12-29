@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import argparse
 import os
-import re
 import sys
 from collections.abc import Sequence
 
@@ -20,7 +19,6 @@ import _gateway_probe as gateway
 from _release_http import default_opener
 
 HOSTS = {"test": "api.vilnacrmtest.com", "prod": "api.vilnacrm.com"}
-TOKEN = re.compile(r"[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+")
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -31,7 +29,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     login = ""
     if args.environment == "test":
         login = os.environ.get("CF_ACCESS_TOKEN", "").strip()
-        if not TOKEN.fullmatch(login):
+        if not gateway.TOKEN.fullmatch(login):
             parser.error("CF_ACCESS_TOKEN must hold the token of your Access login")
     found = gateway.results(default_opener(), HOSTS[args.environment], login)
     for name, text in found:

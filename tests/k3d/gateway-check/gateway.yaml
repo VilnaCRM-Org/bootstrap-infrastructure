@@ -1,0 +1,27 @@
+# On top of docker-compose.yml of api-gateway-service: the public key of user-service, the
+# client address as in test, and only the control API on the host.
+services:
+  app:
+    image: ${CHECK_GATEWAY_IMAGE}
+    # A container in a sandbox may not raise the limit.
+    ulimits: !reset {}
+    ports: !override ["127.0.0.1:${CHECK_CONTROL_PORT}:8081"]
+  migrate: {image: "${CHECK_GATEWAY_IMAGE}"}
+  iam-gateway:
+    image: ${CHECK_GATEWAY_IMAGE}
+    ulimits: !reset {}
+    ports: !reset []
+    networks:
+      default: {}
+      check: {aliases: [iam-gateway]}
+    environment:
+      GATEWAY_LISTEN: 0.0.0.0:8080
+      GATEWAY_PLAIN_HTTP: "true"
+      GATEWAY_CLIENT_ADDRESS_HEADER: CF-Connecting-IP
+      GATEWAY_PROXY_TRUSTED_CIDRS: 172.16.0.0/12,192.168.0.0/16
+  database: {ports: !reset []}
+  valkey: {ports: !reset []}
+  kafka: {ports: !reset []}
+  loki: {ports: !reset []}
+networks:
+  check: {external: true, name: "${CHECK_NETWORK}"}

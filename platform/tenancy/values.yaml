@@ -49,6 +49,11 @@ classes:
   gateway-control:
     namespace: api-gateway
     ports: [8081]
+  # The check of the public API in test (docs/gateway-check.md). In prod the gateway does not
+  # let it in.
+  gateway-check:
+    namespace: api-gateway
+    ports: [8080]
   external:
     ports: [443, 587]
     except:
