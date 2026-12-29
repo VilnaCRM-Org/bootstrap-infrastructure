@@ -140,6 +140,31 @@ spec:
       ports:
         - protocol: TCP
           port: 8081
+{{- if eq $env "test" }}
+---
+# The check that asks the gateway as a visitor does (docs/gateway-check.md). Never in prod.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ingress-gateway-check
+  namespace: {{ $ns }}
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              vilna.io/tier: service
+              vilna.io/env: {{ $env | quote }}
+          podSelector:
+            matchLabels:
+              vilna.io/egress-gateway-check: "true"
+      ports:
+        - protocol: TCP
+          port: 8080
+{{- end }}
 ---
 # To the services of the same environment. Each of them decides with its own
 # ingress-api-gateway whether it lets the gateway in.

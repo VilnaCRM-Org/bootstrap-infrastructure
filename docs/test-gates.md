@@ -22,6 +22,9 @@ Repository variables. Without a value nothing changes for a running release.
 An unknown service name in a `_REQUIRED` variable stops the promotion with an error, so a
 typing mistake never switches a gate off. Correct it within an hour, or the soak starts again.
 
+The [gateway check](gateway-check.md) is another gate, in the charts of the API gateway and of
+user-service. It has no variable: the values of the chart switch it on.
+
 ## Quality target before the publish (S36.1)
 
 `service-publish.yml` has the input `quality-target`, one make target of the caller. It runs on
