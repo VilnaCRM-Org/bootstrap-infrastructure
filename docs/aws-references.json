@@ -65,6 +65,14 @@
   {
     "kind": "in use",
     "paths": [
+      "platform/addons/logs/files/names.csv"
+    ],
+    "lines": "^(file|module|crate),[a-z0-9_:/-]*(?<![a-z])iam(?![a-z])[a-z0-9_:/.-]*$|^crate,aws_lc_(rs|sys)$",
+    "reason": "Names of source files, modules and libraries of our own services. `iam` is the identity part of the API gateway, and AWS-LC is an open-source library for cryptography that needs no account."
+  },
+  {
+    "kind": "in use",
+    "paths": [
       "tests/fixtures/cloudflare/audit.json"
     ],
     "lines": "\"product\": \"iam\"",
