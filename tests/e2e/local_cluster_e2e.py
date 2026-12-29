@@ -234,6 +234,8 @@ def hook_applications(names: Sequence[str]) -> None:
         objects.append(app)
     argv = kubectl("argocd", "apply", "-f", "-")
     subprocess.run(argv, input=yaml.safe_dump_all(objects), text=True, check=True)
+    ready = str(FIXTURES / "hooks/ready.yaml")
+    subprocess.run(kubectl(HOOKS, "apply", "-f", ready), check=True)
 
 
 def slow_cache() -> None:
@@ -269,6 +271,16 @@ def seen(kind: str) -> list[list[str]]:
     return [line.split() for line in text.splitlines()]
 
 
+def wait_for_watches(**expected: set[str]) -> None:
+    """Wait until each watch has listed what exists; then it misses no later event."""
+    until = time.monotonic() + 60
+    for kind, names in expected.items():
+        while not names <= {word for row in seen(kind) for word in row}:
+            if time.monotonic() > until:
+                raise SystemExit(f"FAILED: the watch of the {kind} is not ready")
+            time.sleep(0.2)
+
+
 def verdicts() -> dict[tuple[str, str], str]:
     """How Argo CD judged each release of each Application."""
     rows = [row for row in seen("applications") if len(row) == 3]
@@ -295,6 +307,12 @@ def release_in_turn(name: str, until: float) -> None:
             return
         # Without chance the syncs would follow the ticks of the cache.
         time.sleep(random.uniform(0, 5))
+
+
+def failed_jobs() -> set[tuple[str, str]]:
+    """The Application and the release of each Job that the watch saw fail."""
+    rows = seen("jobs")
+    return {(name, release) for _, name, release, *ends in rows if "Failed" in ends}
 
 
 def wrong_verdicts(kind: str) -> list[str]:
@@ -328,6 +346,7 @@ def hooks(_services: Sequence[str]) -> None:
     syncs = (".metadata.name", f"{state}.operation.info[0].value", f"{state}.phase")
     jobs = (".metadata.uid", app, release, ".status.conditions[*].type")
     watches = [follow("argocd", "applications", *syncs), follow(HOOKS, "jobs", *jobs)]
+    wait_for_watches(applications=set(names), jobs={"ready"})
     until = time.monotonic() + HOOK_SECONDS
     with ThreadPoolExecutor(len(names)) as pool:
         list(pool.map(release_in_turn, names, itertools.repeat(until)))
@@ -342,6 +361,18 @@ def hooks(_services: Sequence[str]) -> None:
         print("\n  ".join([f"{kind}: {tries} releases with a broken hook", *lines]))
     # Without a broken release of each Application the last check would prove nothing.
     expect(set(broken) == set(names), "every Application had a release that must fail")
+    failed = failed_jobs()
+    unseen = set(names) - {name for name, _ in failed}
+    expect(
+        not unseen,
+        f"every Application had a Job that failed; without one: {len(unseen)}",
+    )
+    ended = verdicts().items()
+    refused = {key[0] for key, end in ended if end != "Succeeded" and key in failed}
+    library = {name for name in names if name.startswith("library")}
+    expect(
+        library <= refused, "each Application with the library chart had a failed sync"
+    )
     missed = [line for line in wrong["fixed"] if line.startswith("Succeeded")]
     text = f"with a fixed name {len(missed)} syncs Succeeded, but their Job did not"
     expect(bool(missed), text)

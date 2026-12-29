@@ -1,0 +1,14 @@
+# This Job never starts a pod. When the watch of the Jobs has written it down, the scenario
+# `hooks` starts its releases: from then on the watch misses no event.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: ready
+  labels: {app.kubernetes.io/instance: ready}
+spec:
+  suspend: true
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - {name: ready, image: invalid.invalid/ready, env: [{name: RELEASE, value: none}]}
