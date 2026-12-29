@@ -243,7 +243,7 @@ Pods opt in with labels; the platform keeps the only copy of the rules.
 | `mail` | `vilna.io/egress-mail: "true"` | `mail-test` 1025, 8025: the [mail catcher](backend-launch.md#the-mail-catcher). In prod `mail`, which does not exist |
 | `logs` | `vilna.io/egress-logs: "true"` | `logs` 9428, the [log store](backend-launch.md#the-log-store) of the cluster, shared by both environments as `observability` is. Only `api-gateway` has it |
 | `gateway-control` | `vilna.io/egress-gateway-control: "true"` | `api-gateway[-test]` 8081 (route-register Job) |
-| `gateway-check` | `vilna.io/egress-gateway-check: "true"` | `api-gateway[-test]` 8080 (Job of the [gateway check](gateway-check.md)). Only the gateway of test admits it, with `ingress-gateway-check` |
+| `gateway-check` | `vilna.io/egress-gateway-check: "true"` | `api-gateway[-test]` 8080 (Job of the [gateway check](gateway-check.md)). Only the gateway of test admits it, with `ingress-gateway-check`. `user-service` and `api-gateway` have it |
 | `external` | `vilna.io/egress: external` | `0.0.0.0/0` on TCP 443 and 587, except `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16`, `100.64.0.0/10` (CGNAT) and the node CIDRs |
 
 `169.254.0.0/16` (including the metadata address `169.254.169.254`) is denied
