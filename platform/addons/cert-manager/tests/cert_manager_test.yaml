@@ -24,6 +24,25 @@ tests:
     template: templates/networkpolicies.yaml
     asserts:
       - hasDocuments: {count: 3}
+  - it: only vmagent reads the metrics of the controller and the cainjector
+    values: [../values.yaml, ../values-prod.yaml]
+    template: templates/networkpolicies.yaml
+    documentSelector: {path: metadata.name, value: cert-manager-metrics}
+    asserts:
+      - equal:
+          path: spec.podSelector.matchExpressions
+          value:
+            - {key: app.kubernetes.io/component, operator: In, values: [controller, cainjector]}
+      - equal:
+          path: spec.ingress
+          value:
+            - from:
+                - namespaceSelector:
+                    matchLabels: {kubernetes.io/metadata.name: observability}
+                  podSelector:
+                    matchLabels: {app.kubernetes.io/name: vmagent}
+              ports:
+                - {protocol: TCP, port: 9402}
   - it: every pod reaches only DNS and the test API server
     values: [../values.yaml, ../values-test.yaml]
     set: {enabled: true}

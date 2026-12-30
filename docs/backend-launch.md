@@ -30,7 +30,7 @@ them still needs and from whom, and the order in which they are switched on in t
 | Seven add-ons: `argo-rollouts-<service>`, `mail-test`, `api-gateway-access` and `api-gateway-secrets` | Applications without objects. Those of the gateway are on [in test](#the-gateway-in-test) and [in prod](#the-gateway-in-prod) |
 | Sealed Secrets | The namespaces of three services are listed. The add-on is on in test and prod |
 | Observability, edge | They render the same objects as before |
-| Library chart `vilna-service` | Version 0.12.0 with the egress classes `mail` and `logs` is published and signed, 0.13.0 too. 0.14.0 follows with the merge that adds it. No service uses one of them before its own pull request |
+| Library chart `vilna-service` | Version 0.12.0 with the egress classes `mail` and `logs` is published and signed, 0.13.0 too. 0.14.0 follows with the merge that adds it, 0.15.0 likewise. No service uses one of them before its own pull request |
 | `release-pr.yml` | A manual run may name the four repositories. It refuses each one until its reviewed baseline is set. user-service and api-gateway-service have one; only user-service has a schedule. The check also knows the version lines of `Cargo.toml` and `Cargo.lock`, for every service |
 
 **The gateway has two names.** Its tenant, namespace and Application are `api-gateway`, because the plan, the chart
@@ -140,7 +140,7 @@ State: **ready** = in this repository, off; **ready, off** = the same, and it ne
 | Routes in the gateway: the Job `route-register` (S7.7 of the plan) applies `deploy/routes/<service>.json` | Platform, in the library chart. The gateway admits its account with `serviceAccounts` | ready in the library chart, and admitted in test and prod ([Route registration](route-registration.md)). The gateway has no route to a service until user-service switches its Job on. core-service only after its issues are closed |
 | Time of the arm64 build: emulated, with a limit of 60 minutes, never timed | Each service times it. Platform offers a native runner if it is too slow | open |
 | Tests against the deployed service and the status `deploy/verify` | Platform: [Test gates](test-gates.md). The service adds the caller and its suites | ready, off; not needed for the first deploy |
-| Somebody who gets the alerts. Today nobody does ([who sees an alert](observability.md#who-sees-an-alert)) | Owner | open |
+| Somebody who gets the alerts of prod ([who sees an alert](observability.md#who-sees-an-alert)) | Owner | open |
 | The release check accepts the version commits of a Rust repository | Platform | ready: `Cargo.toml` and `Cargo.lock` |
 
 ### user-service
@@ -160,7 +160,7 @@ State: **ready** = in this repository, off; **ready, off** = the same, and it ne
 | R2 bucket `user-service-avatars-test` and its token | Owner | open |
 | Mail relay `smtp-relay.brevo.com:587` | Owner, only for prod | open |
 | It may render no NetworkPolicy: the platform refuses one of a service | user-service | done in its pull request with `networkPolicy.enabled: false`. The name `networkpolicy.yaml.txt` does not keep it off |
-| Host `api`, so that a client reaches it | Platform, [with the gateway](#the-host-api) | ready, not published |
+| Host `api`, so that a client reaches it | Platform, [with the gateway](#the-host-api) | published in test for the team and in prod |
 | OAuth client for the smoke test, after the first migration made the tables | user-service: in test a Job of its chart registers it after each sync (`registerClient: true`) | ready, checked in [step 10](#order-in-test) |
 | Archive of the audit log for 400 days | Not planned | open |
 | CronJob `user-service-reap`, every 5 minutes | Platform | ready: the policy `vilna-tenancy-load-cronjobs` [excepts exactly this one](admission-policies.md#the-cronjob-of-user-service) |
@@ -186,11 +186,11 @@ State: **ready** = in this repository, off; **ready, off** = the same, and it ne
 | Where its secrets live: [option 1](#decision-secrets-of-the-gateway) | api-gateway-service reads them through the API | open; the platform side is ready |
 | Tenant name and repository name told apart, or no release is possible | Platform | ready |
 | Way to the services on 8080 and back | Platform | ready, `egress-services`. The pods of the load do not have it |
-| Host `api` on the edge | Platform | ready, [not published](#the-host-api) |
+| Host `api` on the edge | Platform | [published in test for the team and in prod](#the-host-api) |
 | The load of a canary: `api-gateway-test` in `loadNamespaces`, Jobs with the name `iam-gateway-load` | Platform | ready. The checks add the gateway to the load together with its host |
 | Recording rules `service:*` for `iam-gateway` | Platform | ready, [step 5 of the metrics](#switch-on-the-metrics) |
 | Plain HTTP on 8080 between edge and gateway | Both | ready. The [owner](#owner-decisions) accepts its ADR 0040 |
-| Header with the address of the client | Platform: `CF-Connecting-IP` of the tunnel, and no other header ([Edge](edge.md#client-address)). All clients of the synthetic load share one limit | ready. The [proof from outside](edge.md#prove-the-client-address-of-the-gateway) is open and comes with the public name |
+| Header with the address of the client | Platform: `CF-Connecting-IP` of the tunnel, and no other header ([Edge](edge.md#client-address)). All clients of the synthetic load share one limit | ready. The [proof from outside](edge.md#prove-the-client-address-of-the-gateway) is open: in test before the public name of prod, and in prod right after its apply, before the merge |
 | Its project may write Job, ServiceMonitor and PrometheusRule, still no Secret, Role or RoleBinding | Platform | ready. Then the chart sets `platformGrants.monitoring`, `migrate.enabled` and `bootstrap.enabled` |
 | A restart without a release (`spec.restartAt`), because the gateway reads its passwords once at its start | Platform | ready. The controller of the gateway, and no other, may `create` on `pods/eviction` in the namespace of the gateway. An eviction respects its PodDisruptionBudget |
 | Its Jobs `iam-migrate` and `iam-bootstrap` are admitted | Platform | ready, nothing to change: they run the image of the gateway, and the policy of the load judges only Jobs of Argo Rollouts or with the label of the load. Tried on a k3d cluster with the policies of test, as Jobs and as pods |
@@ -306,7 +306,7 @@ Steps 1 and 2 stand alone. The release (step 5) waits for the open rows of the t
    **Then look at the status page of test:** `root`, `sealed-secrets`, `observability` and `status-page` must be Synced at the merged commit.
    The merge changes their projects too, and an add-on that comes before its project waits for the next commit on `main`
    ([why](observability.md#after-a-merge-that-also-changes-a-project)). Any merge that is due anyway starts it again.
-   Valkey does not restart: the CronJob `gateway-login` gives the running cache the new login of the gateway
+   Valkey does not restart: the CronJob `gateway-login-sync` gives the running cache the new login of the gateway
    ([how](valkey.md#the-login-of-the-gateway)). Before step 5, its newest Job in `valkey-test` must be complete and younger than the sync,
    at most 20 minutes after the merge. Until then no pod of the gateway becomes ready.
 5. The first release.
@@ -323,10 +323,10 @@ run there meanwhile. The promotion (row 4) still needs the second release, healt
 | 1 | Nobody | The namespaces `api-gateway-secrets` and `argo-rollouts-api-gateway` came with the switch in test | Both exist in prod | |
 | 2 | Owner | The values of prod sealed with the certificate of prod, in the pull request of row 3 | The offline checks pass | Revert |
 | 3 | Claude, owner merges | The platform parts in prod, one merge. **It restarts the monitoring and Traefik of prod**, so no canary may run there at the merge and for 20 minutes after it. It also restarts Sealed Secrets. PostgreSQL, Kafka and Valkey do not restart. The Pooler does, one pod after the other, so user-service may see refused connections for a few seconds ([the switch](databases.md#the-switch-in-prod)). It also creates the empty namespace `logs` and lets the project of Sealed Secrets use it, so that row 5 does not depend on the order of the syncs | All Applications of prod are Healthy, `root` and every changed add-on are Synced at the merged commit ([why](observability.md#after-a-merge-that-also-changes-a-project)), and user-service answers | Revert single parts, never the whole merge. Keep every namespace of `additionalNamespaces` that holds an opened value, and the [two database logins](databases.md#the-two-logins-of-the-gateway): they go forward only. Leave `gatewayLogin.enabled` on until its Job has set the old login ([order](valkey.md#the-login-of-the-gateway)) |
-| 3a | Nobody | Nothing to do and no restart: the CronJob `gateway-login` gives the running cache and its Sentinels the new login of the gateway ([how](valkey.md#the-login-of-the-gateway)). The other services keep their connections. Row 5 waits for it, or no pod of the gateway becomes ready | At most 20 minutes after row 3: the newest Job `gateway-login-…` in `valkey` is complete and younger than the sync, and the pods of `valkey` have the same age as before | Revert the value; the next Job sets the old login |
+| 3a | Nobody | Nothing to do and no restart: the CronJob `gateway-login-sync` gives the running cache and its Sentinels the new login of the gateway ([how](valkey.md#the-login-of-the-gateway)). The other services keep their connections. Row 5 waits for it, or no pod of the gateway becomes ready | At most 20 minutes after row 3: the newest Job `gateway-login-…` in `valkey` is complete and younger than the sync, and the pods of `valkey` have the same age as before | Revert the value; the next Job sets the old login |
 | 4 | Owner | Promote the release. The branch `deploy/prod` of api-gateway-service appears | `git ls-remote https://github.com/VilnaCRM-Org/api-gateway-service deploy/prod` shows one line | |
 | 5 | Claude, owner merges | `deploy.prod: true` in the tenant, with the [log store](edge-and-logs.md#turn-on-the-log-store) of prod, its proxy and its metrics. **Never before step 4:** without the branch the updates of every service stop, the website too ([why](platform-tenancy.md#switching-a-service-on-and-off)). **Never in one merge with row 3:** Sealed Secrets starts only when the namespace `logs` exists. It restarts Sealed Secrets, the operator of the monitoring and probably vmagent of prod, so no canary may run there at the merge and for 20 minutes after it. No store restarts | `root`, `sealed-secrets` and `observability` are Synced at the merged commit; if one is not, the next commit on `main` starts it again ([why](observability.md#after-a-merge-that-also-changes-a-project)). The Application `logs` is Healthy, then `api-gateway-prod` and `api-gateway-service-kafka` too, and the pods run the promoted digest. `iam-control` becomes ready only after the proxy. A request to the proxy without a login gets a 401 | `deploy.prod: false` stops the updates and keeps what runs. Only after the gateway is off: [remove the log store](edge-and-logs.md#remove-the-log-store). Never take `logs` out of `additionalNamespaces` before |
-| 6 | Claude, owner merges | The public host, first in test, then in prod, each in a pull request of its own ([the host api](#the-host-api)) | The probe from outside passes | Take away the route of the gateway: the host answers 404. The record of the host is protected, so it cannot simply leave the stack file ([the way back](cloudflare-access.md#the-host-api)) |
+| 6 | Claude, owner merges | The public host, first in test, then in prod, each in a pull request of its own ([the host api](#the-host-api)) | The probe from outside passes | [Close the host](edge.md#close-the-host-api) at the edge: it answers 404, and Traefik restarts once. The record of the host is protected, so it cannot simply leave the stack file ([the way back](cloudflare-access.md#the-host-api)) |
 
 ### The log store
 
@@ -424,7 +424,7 @@ Step 5 needs only the certificate from the escrow file, so it can run beside ste
 | e | A week of Kafka and Valkey in test, exporters for their metrics (both are built, off), and more than 100 MB for Valkey. [Kafka](kafka.md) and [Valkey](valkey.md) ask for the exporters before prod, so this needs a yes of the owner | The same |
 | f | The account at `smtp-relay.brevo.com` with SPF, DKIM and DMARC | The service starts without a login when `SMTP_USERNAME` and the sealed `SMTP_PASSWORD` are both left out. The values of prod still name a placeholder for the first: remove it. No mail arrives then. For more than 300 mails a day it needs a paid plan |
 | g | The flag relay in prod. The owner keeps it off until a second way to stop a flag exists. Then `deploy/flags/prod.yaml`, a token of the relay and the steps QA, 1, 5, 25, 50 and 100 % (`docs/exposure-ladder.md` in user-service) | Every flag has its default, which is off |
-| h | A narrow `GATEWAY_TRUSTED_CIDRS`; today it is the whole pod network | Only the gateway may connect, and it does not run in prod |
+| h | A narrow `GATEWAY_TRUSTED_CIDRS`; today it is the whole pod network | The platform lets only the pods of the gateway connect to its API (`ingress-api-gateway`, [Platform tenancy](platform-tenancy.md)). They get a new address at each restart, so a narrower network needs a fixed one first |
 | i | The public host: the gateway in prod with its routes to user-service, the host `api`, the [client address](#owner-decisions) and an anonymous, uncached `GET /version.json` | This is the exposure itself |
 | j | The suites after a deploy ([Test gates](test-gates.md)) | They need the public host |
 | k | The archive of the audit log for 400 days. Nobody has planned it | There are no events of users |
@@ -434,21 +434,40 @@ Step 5 needs only the certificate from the escrow file, so it can run beside ste
 
 ## The host api
 
-The edge has the listener for `api.vilnacrmtest.com` and, in prod, `api.vilnacrm.com`. Only the gateway may own the host. The names
-do not resolve: no stack file lists the host. [Edge](edge.md#the-host-api) says what must exist before a listener, and
+The edge has the listener for `api.vilnacrmtest.com` and, in prod, `api.vilnacrm.com`. Only the gateway may own the host. Both stack
+files list the host. [Edge](edge.md#the-host-api) says what must exist before a listener, and
 [Cloudflare Access](cloudflare-access.md#the-host-api) how the name is opened: in test for the team only, in prod only after the yes
 of the owner.
 
 The apply publishes the name, and it runs before the merge. So before the apply of the name in prod:
 
 - the gateway runs there, and in test the name has worked;
+- user-service runs there and has registered its routes: the AnalysisRun `route-register` of its release is Successful;
 - somebody gets the [alerts of prod](observability.md#slack), and package 7 of the [plan](../specs/issue-356-api-gateway-launch/plan.md)
   (locked copy, tried restore, second CoreDNS pod) is there;
-- the exporters of [Kafka](kafka.md#alerts) and [Valkey](valkey.md) run in prod, or the owner has written here that the name opens without them;
-- in test, an administrator signs in through `api.vilnacrmtest.com` with `POST /api/signin` and `POST /api/signin/2fa`, and
-  `GET /api/auth/social/github`, the sign-in that the reviewed list does not open, answers 401 without a login;
-- conditions 1 to 3 of the [decision on Coraza](../specs/issue-356-api-gateway-launch/coraza.md#conditions) are met;
-- a baseline of the gateway is written down here: p95 and error ratio under the synthetic load, with the date and the digest.
+- in test, a made-up ordinary account signs up, signs in, reads its own account over GraphQL, signs out and is removed, all through
+  `api.vilnacrmtest.com`. An invented code at `POST /api/signin/2fa` and `GET /api/auth/social/github`, the sign-in that the reviewed list does not
+  open, are refused with 401. The owner accepted this on 2026-12-30 in place of the sign-in of an administrator, as the main session reports;
+- conditions 1 and 3 of the [decision on Coraza](../specs/issue-356-api-gateway-launch/coraza.md#conditions) are met, as changed on 2026-12-30;
+- a baseline of the gateway is written down here: p95 and error ratio under the synthetic load, with the date and the digest;
+- the pull request that [closes the host](edge.md#close-the-host-api) is ready, green and approved;
+- the [promotions of both services are stopped](service-release.md#before-the-api-is-public).
+
+**These may follow the name:** the trial closing of the host in test, the [gateway check](gateway-check.md) with its injection probe, the exporters
+of [Kafka](kafka.md#alerts) and [Valkey](valkey.md), and a real sign-in with a second factor. The owner decided this on 2026-12-30, as the main session
+reports. Until then nobody has tried the way back on a cluster or a sign-in with a second factor through the public name, and no alert watches Kafka
+and Valkey from inside.
+
+**Baseline of the gateway**, measured in prod by the main session on 2026-12-29 from 18:55 to 19:15 UTC, under the synthetic load of the canary, about 4
+requests a second. Image `sha256:e93d58a664ed…`:
+
+| | p95 over 5 minutes | Error ratio |
+| --- | --- | --- |
+| All pods | 47 to 97 ms | 0 |
+| Canary | at most 86 ms | 0 |
+| Stable | at most 131 ms | 0 |
+
+The load asks only the gateway itself. So this says nothing about the time of a request that goes on to user-service.
 
 After each apply, run the [checks of the gateway](cloudflare-access.md#api-gateway). They need `GET /api/health` and
 `GET /version.json` as anonymous routes and `GET /api/users` as a route with a login.
@@ -460,7 +479,8 @@ policy allows no way out. A service reaches it with the egress class `mail`. In 
 not exist, and PT017 refuses the add-on there.
 
 - The mails are in memory: at most 500, for 24 hours, and none after a restart.
-- **Every service with the class reads the mails of all services.** Use only made-up people in test.
+- **Every service with the class reads the mails of all services.** Use only made-up people in test. `user-service` and `api-gateway`
+  have it, the second for the [gateway check](gateway-check.md).
 - Any login is accepted, without TLS. Never give a real password to it.
 - It has no page for people. To look at a mail, use a port-forward.
 

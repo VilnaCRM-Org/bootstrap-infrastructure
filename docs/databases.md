@@ -279,6 +279,42 @@ reconciliation and does nothing without an answer.
 The same happens when the only CoreDNS pod is on the lost node: the operator cannot resolve
 the plugin. So prod keeps two of them ([Second CoreDNS pod](cluster-dns.md)).
 
+### A standby does not come back
+
+`DatabaseStandbyNotStreaming` fires, or the cluster stays in the phase *Waiting for the
+instances to become active*, while the primary and the other standby are healthy. Writes go
+on, but with one more loss they stop. First give the standby 30 minutes: it may still replay.
+Also check that no older sync of the Application `databases` is still running: no newer commit
+starts before it ends. If one is, end it as described under
+[It never ends](runbooks/stuck-application.md#it-never-ends).
+
+Then rebuild it through git, in `values-prod.yaml`:
+
+```yaml
+standbyRepair:
+  instance: pg-1
+  # metadata.uid of the PersistentVolumeClaim pg-1, from the cluster view
+  volumeUid: 00000000-0000-0000-0000-000000000000
+```
+
+1. Give `prod` in `platform/rbac/databases.yaml` its own list with the `Role` and `RoleBinding`
+   `standby-repair` of that instance (`git show 60680670a -- platform/rbac/databases.yaml` shows
+   them), open a pull request and merge it. **This deletes the data of that instance.**
+2. The Job `standby-repair` stops with an error unless the instance is not a primary and has
+   not been ready for 30 minutes, all others are healthy, and archive and last backup are good.
+3. It then sets `alpha.cnpg.io/unrecoverable` on the Pod. The operator deletes the Pod and its
+   volume, which can take up to 30 minutes, and clones a new standby from the primary.
+4. When all three instances are healthy, take the values and the two pins out again.
+
+The new instance has the old name but a new volume. So the Job, which runs in every sync, does
+nothing to it. If the Job fails, the sync stops before the cluster: correct or remove the values.
+
+The annotation is documented by CloudNativePG as experimental. Do not lower `instances`
+instead: the operator chooses which instance goes.
+
+First real use: 2026-12-30, `pg-1` in prod. The clone took about 20 seconds, and at 11:32 UTC
+both standbys streamed.
+
 ## Backups and point-in-time restore
 
 The Barman Cloud plugin (open source, and [the owner's choice](../specs/issue-307-k8s-native-platform/owner-decisions.md#backups-of-the-databases)) archives every WAL segment, at least one per minute while something
@@ -343,6 +379,7 @@ In test the [log store](edge-and-logs.md) keeps these lines for 48 hours, in pro
 | `DatabaseBackupFailed` | The newest failed base backup is newer than the newest good one |
 | `DatabaseBackupTooOld` | The newest base backup is older than 26 hours |
 | `DatabaseStandbyMissing` | Fewer synchronous standbys than a commit waits for |
+| `DatabaseStandbyNotStreaming` | One standby has not followed the primary for 15 minutes |
 | `MetricsSourceMissing` | No instance reports that it is up |
 
 `DatabaseArchiveLag` counts the waiting segments. When the object store does not answer, the
@@ -579,7 +616,7 @@ State of 2026-12-27. The merge that switches the databases of prod on needs the 
 | 3 | `databases` in `additionalNamespaces` of prod, with its pins | Claude, owner merges | Done |
 | 4 | Own values for prod: [owner steps](#owner-steps) 1 to 4 with `sealing-prod.crt`, the bucket `backups-pg`, an own `sse-key` and the namespaces without `-test` | Owner | Open |
 | 5 | A second CoreDNS pod. Without it the loss of one server can stop the failover ([Failure behaviour](#failure-behaviour)) | Claude, owner merges | Done with the add-on [`cluster-dns`](cluster-dns.md) |
-| 6 | The locked copy of the databases: the bucket `backups-pg-locked`, two tokens and five sealed values for the add-on `backup-copy` ([owner steps](backup-copy.md#owner-steps)) | Owner, Claude | Open. The add-on is ready, off |
+| 6 | The locked copy of the databases: the bucket `backups-pg-locked`, two tokens and five sealed values for the add-on `backup-copy` ([owner steps](backup-copy.md#owner-steps)) | Owner, Claude | On in prod. Open: the first copy, its check and the [restore from it](runbooks/live-drills.md#locked-restore) |
 | 7 | `scripts/r2_backup_inventory.py` and `scripts/r2_backup_rules.py` read the layout of Barman. Today they look for pgBackRest, so the daily check would not see these backups | Claude, owner merges | Open |
 | 8 | In test: a [restore drill](runbooks/postgres-restore.md) with the key from the escrow, and [`locked-restore`](runbooks/live-drills.md#locked-restore) | Owner | Open. Needs the databases on in test |
 | 9 | The alerts: `{namespace: databases, ports: [9187]}` in `targets` of `observability` in prod, with its pins, together with the cluster. Before that a test alert arrives in Slack | Claude, owner | The target is on. The test alert is open |

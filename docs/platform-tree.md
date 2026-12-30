@@ -829,8 +829,8 @@ NetworkPolicy and PersistentVolumeClaim in its own namespace, and no RBAC; see
 Access, on in test and in prod. Its project allows Deployment, Service, ServiceAccount and NetworkPolicy in its own
 namespace, and one ClusterRole with its binding, which PT015 pins; see [looking into the clusters](kube-access.md).
 
-Three more belong to recovery (issue 356). `platform/addons/backup-copy` copies the database backups into a locked bucket, off;
-it writes only in its own namespace ([backup copy](backup-copy.md)). `platform/addons/restore-drill`, off, works in the namespace `databases`, and
+Three more belong to recovery (issue 356). `platform/addons/backup-copy` copies the database backups into a locked bucket, on in prod;
+it writes only in its own namespace ([backup copy](backup-copy.md)). `platform/addons/restore-drill`, on in test and off in prod, works in the namespace `databases`, and
 `platform/addons/cluster-dns`, on in prod, in `kube-system`. Both may write only the objects that `ADDON_FOREIGN_OBJECTS` names
 ([restore drill](runbooks/postgres-restore-drill.md), [second CoreDNS pod](cluster-dns.md)).
 

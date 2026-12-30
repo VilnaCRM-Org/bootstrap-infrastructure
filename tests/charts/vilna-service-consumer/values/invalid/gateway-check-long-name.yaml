@@ -1,0 +1,10 @@
+# expect-error: vilna-service: name "a-service-with-a-name-of-39-characterss" is too long for the Job <name>-gateway-check
+vilna-service:
+  name: a-service-with-a-name-of-39-characterss
+  image:
+    repository: ghcr.io/vilnacrm-org/user-service
+    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  gatewayCheck:
+    enabled: true
+    host: api.example.com
+    origin: https://app.example.com

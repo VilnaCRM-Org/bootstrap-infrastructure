@@ -61,6 +61,7 @@ CONTROL_PORT = 8081
 SERVICE_PORT = 8080
 GATEWAY_NAME = ps.GATEWAY_NAME
 GATEWAY_CONTROL = "ingress-gateway-control"
+GATEWAY_CHECK = "ingress-gateway-check"
 GATEWAY_SERVICES = "egress-services"
 # The policies that may open CONTROL_PORT; the second one only for the metrics.
 CONTROL_POLICIES = (GATEWAY_CONTROL, "ingress-observability")
@@ -241,6 +242,7 @@ CLASSES: dict[str, dict[str, Any]] = {
     "mail": {"namespace": "mail", "ports": [1025, 8025]},
     "logs": {"namespace": "logs", "shared": True, "ports": [9428]},
     "gateway-control": {"namespace": GATEWAY_NAME, "ports": [CONTROL_PORT]},
+    "gateway-check": {"namespace": GATEWAY_NAME, "ports": [SERVICE_PORT]},
     "external": {
         "ports": [443, 587],
         "except": [
@@ -756,6 +758,10 @@ def _ingress_policies(tenant: Mapping[str, Any], env: str) -> list[dict[str, Any
         labels = {"matchLabels": {"vilna.io/egress-gateway-control": "true"}}
         peer = {"namespaceSelector": selector, "podSelector": labels}
         out.append(_ingress_policy(GATEWAY_CONTROL, namespace, peer, [CONTROL_PORT]))
+        if env == "test":
+            labels = {"matchLabels": {"vilna.io/egress-gateway-check": "true"}}
+            peer = {"namespaceSelector": selector, "podSelector": labels}
+            out.append(_ingress_policy(GATEWAY_CHECK, namespace, peer, [SERVICE_PORT]))
         to_services = {
             "to": [{"namespaceSelector": selector}],
             "ports": _ports([SERVICE_PORT]),
@@ -2198,6 +2204,8 @@ def _classes(*names: str) -> dict[str, str]:
 
 
 GATEWAY_CONTROL_LABEL = _classes("gateway-control")
+GATEWAY_CHECK_LABEL = _classes("gateway-check")
+NOT_IN_MULTI = ("external", "gateway-control", "gateway-check")
 PODS: dict[str, Pod] = {
     key: Pod(ns, f"np-{name}", labels, ports)
     for key, ns, name, labels, ports in (
@@ -2219,11 +2227,13 @@ PODS: dict[str, Pod] = {
             "multi",
             "probe-svc-test",
             "multi",
-            _classes(*(n for n in CLASSES if n not in ("external", "gateway-control"))),
+            _classes(*(n for n in CLASSES if n not in NOT_IN_MULTI)),
             (8080,),
         ),
         ("ext", "probe-svc-test", "ext", {"vilna.io/egress": "external"}, (8080,)),
         ("route", "probe-svc-test", "route", GATEWAY_CONTROL_LABEL, (8080,)),
+        ("check", "probe-svc-test", "check", GATEWAY_CHECK_LABEL, (8080,)),
+        ("check-p", "probe-svc", "check", GATEWAY_CHECK_LABEL, (8080,)),
         ("prod-a", "probe-svc", "prod-a", {}, (8080,)),
         ("prod-b", "probe-svc", "prod-b", {}, (8080,)),
         ("route-p", "probe-svc", "route", GATEWAY_CONTROL_LABEL, (8080,)),
@@ -2396,6 +2406,8 @@ MATRIX = tuple(
         ("T7", "open", "kafka-p", 9093, OPEN),
         ("T8", "open", "obs", 9999, OPEN),
         ("T7", "route-p", "gw-p", 8081, OPEN),
+        ("T7", "edge", "gw-p", 8080, OPEN),
+        ("T9", "check-p", "prod-a", 8080, OPEN),
         ("T10", "edge", "gw-t", 8080, OPEN),
         ("T10", "edge", "web", 8080, OPEN),
         ("T10", "gw-t", "multi", 8080, OPEN),
@@ -2413,6 +2425,7 @@ MATRIX = tuple(
         ("T9", "ext", EXTERNAL_KEY, 587, OPEN),
         ("T9", "ext", EXTERNAL_KEY, 443, OPEN),
         ("T9", "route", "gw-t", 8081, OPEN),
+        ("T9", "check", "gw-t", 8080, OPEN),
         ("T2", "none", "obs", 8428, BLOCKED),
         ("T2", "none", "flags", 1031, BLOCKED),
         ("T2", "none", "kafka-t", 9093, BLOCKED),
@@ -2431,6 +2444,10 @@ MATRIX = tuple(
         ("T6", "prod-a", "none", 8080, BLOCKED),
         ("T7", "multi", "kafka-p", 9093, BLOCKED),
         ("T7", "route", "gw-p", 8081, BLOCKED),
+        ("T7", "check", "gw-p", 8080, BLOCKED),
+        ("T9", "check-p", "gw-p", 8080, BLOCKED),
+        ("T11", "check", "gw-t", 8081, BLOCKED),
+        ("T11", "route", "gw-t", 8080, BLOCKED),
         ("T8", "multi", "obs", 9999, BLOCKED),
         ("T11", "open", "gw-t", 8080, BLOCKED),
         ("T11", "none", "gw-t", 8080, BLOCKED),

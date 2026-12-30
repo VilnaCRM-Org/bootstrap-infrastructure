@@ -200,7 +200,7 @@ are two more alerts: `ShadowTokenAging` (older than 23 days, warning) and `Shado
 critical).
 
 `local-path` does not enforce the size of a volume, and the alert about it only warns: it
-stops nothing, and [nobody receives it yet](#who-sees-an-alert). What limits the store
+stops nothing ([who sees it](#who-sees-an-alert)). What limits the store
 is its retention and the number of its series. The kubelet of k3s evicts pods when less than
 5 percent of the disk is free, whatever filled it, so `NodeDiskLow` fires before that.
 Where `metrics.storageClass` puts the store on another volume, only `MetricsVolumeFilling` warns before it is full.
@@ -335,7 +335,9 @@ The target `{namespace: valkey, ports: [9121]}` (`valkey-test` in test) reads th
 ### Certificates
 
 The group `certificates` and the ServiceMonitor of cert-manager exist only while `targets` has
-the namespace `cert-manager` (now only `local`). It needs no switch of its own.
+the namespace `cert-manager`: `local` and test, prod follows. It needs no switch of its own.
+They watch the certificates of the stores, which cert-manager issues. The public certificates are
+those of Cloudflare, which renews them itself.
 
 | Alert | Fires when |
 | --- | --- |
@@ -372,8 +374,10 @@ but fixed GET requests. The port also has `/flags`, `/metrics` and `/-/reload`, 
 the same rule files again; vmalert has no route that changes a rule and no secret in its flags.
 Somebody has to open the page.
 
-**Nobody gets a message.** Alertmanager has the receiver `none`, which has no target. This does not affect the
-analysis of a canary, which reads the store. While it is so, the alert
+**In test and prod also a message in Slack** ([below](#slack)).
+
+Where Alertmanager has the receiver `none` (the local cluster), which has no target, nobody gets a message. This does not
+affect the analysis of a canary, which reads the store. While it is so, the alert
 `AlertsReachNobody` fires all the time. Setting `alertmanager.receiver` to nothing or
 to another name fails the render.
 
@@ -382,7 +386,7 @@ release workflow sees a waiting canary from outside. Only nobody gets a message.
 
 ### Turn on a receiver
 
-The receiver is prepared and off. Three are possible, together or alone:
+Slack is on in test and prod, everything else is prepared and off. Three are possible, together or alone:
 
 - **GitHub issues** (`alertmanager.issues.enabled: true`): see [Alert bridge](alert-bridge.md).
 - **Slack** (`alertmanager.receiver: slack` and `alertmanager.slack.channel`): one message for
@@ -398,8 +402,18 @@ values file or into `configRawYaml`: Git is public.
 #### Slack
 
 The messages go to `#platform-events`, for test and prod alike. The add-on `alert-receiver` carries the sealed address, one
-for each cluster. Steps 1 and 2 are done for both, step 3 for test. For prod it needs only `enabled: true` and the new digest.
-The receiver is still off. Do test completely before prod.
+for each cluster. Steps 1 to 6 are done for both, and `testAlert` is off.
+To test a receiver again, set it to `true` as in step 5 and take it out as in step 6. That changes only a rule and
+restarts no pod, so the age of the Alertmanager pod says nothing. If the message does not arrive in 10 minutes, check in
+this order:
+
+1. The Application `observability` is `Synced` to the commit with `testAlert: true`.
+2. The store answers the query `ALERTS{alertname="TestAlert"}` with `alertstate="firing"`. No answer means that vmalert
+   has not read or cannot evaluate the rule: look at the alert `RulesFail` and the pod of vmalert.
+3. The alert `NotificationsFail` does not fire. If it does, vmalert does not reach Alertmanager or Slack refuses the message.
+
+**What restarts:** only the pod of Alertmanager, once, at step 5. Rules are read again without a restart, so step 6 restarts
+nothing. While the pod starts, no message goes out, not even about a canary that waits. So start step 5 when no canary runs.
 
 1. **Owner:** open <https://api.slack.com/apps> and create one app for each cluster, named `VilnaCRM test` and
    `VilnaCRM prod`. Turn on "Incoming Webhooks" and add one webhook for `#platform-events`. The name of the app is the only
@@ -440,9 +454,16 @@ The receiver is still off. Do test completely before prod.
    The render then opens HTTPS to public addresses in the NetworkPolicy of Alertmanager. A NetworkPolicy knows no host
    names, so this is every public address.
 6. `TestAlert` arrives a few minutes after the sync, and `AlertsReachNobody` ends. Take `testAlert` out again, and the message
-   that it is resolved arrives too.
+   that it is resolved arrives too, about 5 minutes later. If `TestAlert` does not arrive in 10 minutes, look at the pod
+   `vmalertmanager-metrics-0` in `observability`. An old age means that it was not replaced. `Pending` with the event
+   `FailedMount` means that the Secret is missing.
 
-**The way back:** `receiver: none` stops the messages. Leave `alert-receiver` on. When the webhook has leaked, revoke it in
+**What a message holds:** the status and the name of the alert, and for each alert its severity and its `summary`. No other
+label and no address of the cluster. A service writes the `summary` of its own rules, so any text in it reaches Slack: never
+put a secret or personal data there.
+
+**The way back:** `receiver: none` stops the messages. It does not help a new pod that waits for a missing Secret: that pod
+starts only when the Secret exists. Leave `alert-receiver` on. When the webhook has leaked, revoke it in
 the settings of the app first, then repeat steps 1 to 3 and restart nothing: Alertmanager reads the file again.
 
 **Why an add-on of its own.** The project `addon-observability` reaches the namespaces of the website, where Traefik can read
@@ -453,7 +474,7 @@ admit one object of it: `alertmanager-slack` in `observability` (PT015, PT019).
 
 It needs a monitor outside the cluster, which is not chosen yet. Then add its Secret `alertmanager-heartbeat` to `alert-receiver`
 and to `ADDON_FOREIGN_OBJECTS` and `SEALED_OPAQUE` in `scripts/platform_tree.py`, a change with a security review. Let the
-monitor wait 10 minutes. `AlertsReachNobody` stops only with Slack.
+monitor wait 10 minutes. `AlertsReachNobody` stops with Slack or with `alertmanager.issues.enabled`.
 
 ## No data is never success
 

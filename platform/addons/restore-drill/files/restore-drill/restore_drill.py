@@ -14,12 +14,15 @@ and neither a password nor a row is printed.
 
 With ``--report`` the verdict also goes to alert-bridge, which writes it into a public
 issue (docs/alert-bridge.md). So the report names each database and whether it passed;
-how many rows it has, and what is wrong, stays in the log of the Job.
+how many rows it has, and what is wrong, stays in the log of the Job. The same lines and
+the seconds of the restore become the last message of the pod, because the cluster view
+shows that and no log (docs/kube-access.md).
 """
 
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import os
 import ssl
@@ -63,6 +66,7 @@ class State:
     smoke: bool = False
     lsn: int = 0
     tables: dict[str, tuple[int, int]] = field(default_factory=dict)
+    writes: dict[str, int] = field(default_factory=dict)
     unreadable: list[str] = field(default_factory=list)
 
 
@@ -78,6 +82,7 @@ def read_state(path: Path) -> State:
             state.smoke = rest == ["t"]
         elif kind == "table":
             state.tables[rest[0]] = (int(rest[1]), int(rest[2]))
+            state.writes[rest[0]] = int(rest[3])
         elif kind == "unreadable":
             state.unreadable.append(rest[0])
     state.done = text.endswith("\ndone\n")
@@ -94,6 +99,30 @@ def restored_problems(state: State) -> list[str]:
     return problems
 
 
+def compare_tables(
+    before: State, restored: State, after: State
+) -> tuple[list[str], int]:
+    """Compare each table that has a fixed value, as `compare` returns it."""
+    problems = []
+    equal = 0
+    for name, wanted in before.tables.items():
+        found = restored.tables.get(name)
+        if found is None and name in after.tables:
+            problems.append(f"{name} is missing")
+        elif after.tables.get(name) != wanted:
+            continue  # it changed during the drill, so there is no fixed value
+        elif found == wanted:
+            equal += 1
+        elif found != (0, 0) and after.writes[name] != before.writes[name]:
+            continue  # a row came and went; no reason for an empty copy
+        else:
+            problems.append(
+                f"{name} differs: {found[0] if found else 0} rows, "
+                f"the source has {wanted[0]}"
+            )
+    return problems, equal
+
+
 def compare(before: State, restored: State, after: State) -> tuple[list[str], int]:
     """Return the problems of one database and the number of tables that were equal."""
     problems = restored_problems(restored)
@@ -104,20 +133,8 @@ def compare(before: State, restored: State, after: State) -> tuple[list[str], in
     behind = before.lsn - restored.lsn
     if behind > SEGMENT:
         problems.append(f"the restored state is {behind} bytes of WAL behind")
-    equal = 0
-    for name, wanted in before.tables.items():
-        found = restored.tables.get(name)
-        if found is None and name in after.tables:
-            problems.append(f"{name} is missing")
-        elif after.tables.get(name) != wanted:
-            continue  # it changed during the drill, so there is no fixed value
-        elif found != wanted:
-            problems.append(
-                f"{name} differs: {found[0] if found else 0} rows, "
-                f"the source has {wanted[0]}"
-            )
-        else:
-            equal += 1
+    different, equal = compare_tables(before, restored, after)
+    problems += different
     emptied = came_back_empty(before, restored, after)
     if equal:  # a queue can be empty for a moment
         for problem in emptied:
@@ -198,7 +215,7 @@ def cluster_api() -> Api:
                     return response.status, json.load(response)
             except urllib.error.HTTPError as error:
                 return error.code, {}
-            except (OSError, ValueError):
+            except (OSError, ValueError, http.client.HTTPException):
                 # The network policy opens for a new pod only after some seconds.
                 time.sleep(POLL_SECONDS)
         return 0, {}
@@ -246,7 +263,8 @@ def restore(drill: Drill, cluster: dict[str, Any], args: argparse.Namespace) -> 
         }
     else:
         drill.sleep(args.settle_seconds)
-    # The scratch cluster goes with this pod, also when the Job is killed.
+    # The scratch cluster goes with this pod: at once when the Job runs out of time, and
+    # for a pod that was evicted or crashed when the Job itself is deleted a day later.
     metadata["ownerReferences"] = [
         {
             "apiVersion": "v1",
@@ -277,6 +295,8 @@ def run_restore(drill: Drill, args: argparse.Namespace) -> bool:
         result = {"seconds": restore(drill, cluster, args)}
     except DrillError as error:
         result = {"error": str(error)}
+    except Exception as error:  # noqa: BLE001 - else nothing deletes the scratch cluster
+        result = {"error": f"the restore step broke ({type(error).__name__})"}
     (args.work / "restore.json").write_text(json.dumps(result), encoding="utf-8")
     print(f"restore: {result}")
     return True
@@ -299,6 +319,14 @@ def send(drill: Drill, address: str, report: dict[str, Any]) -> None:
             reason = type(error).__name__
             drill.sleep(POLL_SECONDS)
     print(f"note: the report was not sent ({reason})")
+
+
+def leave(path: Path, text: str) -> None:
+    """Write the last message of the container. Without it the verdict still counts."""
+    try:
+        path.write_text(text, encoding="utf-8")
+    except OSError as error:
+        print(f"note: the message was not written ({type(error).__name__})")
 
 
 def run_verdict(drill: Drill, args: argparse.Namespace) -> bool:
@@ -324,7 +352,11 @@ def run_verdict(drill: Drill, args: argparse.Namespace) -> bool:
         if "seconds" in result:
             report["seconds"] = result["seconds"]
         send(drill, args.report, report)
-    print("restore drill passed" if passed else "restore drill FAILED")
+    end = "restore drill passed" if passed else "restore drill FAILED"
+    if args.message:
+        first = result.get("error") or f"restored in {result['seconds']} seconds"
+        leave(args.message, "\n".join([first, *lines, end]))
+    print(end)
     return passed
 
 
@@ -355,6 +387,7 @@ def build_parser() -> argparse.ArgumentParser:
         item.add_argument("--cluster", type=Path, required=True)
     item.add_argument("--alone", action="store_true", help="there is no source")
     item.add_argument("--report", default="", help="address of alert-bridge")
+    item.add_argument("--message", type=Path, help="file of the last message")
     item.add_argument("--drill", default="", help="the name in the report")
     item.add_argument("databases", nargs="+")
     item = commands.choices["restore"]

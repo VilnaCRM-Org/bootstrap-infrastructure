@@ -34,6 +34,9 @@ logs:
 gateway-control:
   namespace: api-gateway
   ports: [8081]
+gateway-check:
+  namespace: api-gateway
+  ports: [8080]
 external:
   ports: [443, 587]
   except:

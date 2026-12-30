@@ -32,6 +32,7 @@
     "workers",
     "flagsConfigMap",
     "routeRegister",
+    "gatewayCheck",
     "kafka"
   ],
   "properties": {
@@ -953,7 +954,7 @@
       "properties": {
         "classes": {
           "type": "array",
-          "maxItems": 9,
+          "maxItems": 10,
           "uniqueItems": true,
           "items": {
             "type": "string",
@@ -966,7 +967,8 @@
               "databases",
               "mail",
               "logs",
-              "gateway-control"
+              "gateway-control",
+              "gateway-check"
             ]
           }
         },
@@ -1600,7 +1602,7 @@
           "properties": {
             "classes": {
               "type": "array",
-              "maxItems": 9,
+              "maxItems": 10,
               "uniqueItems": true,
               "items": {
                 "type": "string",
@@ -1613,7 +1615,8 @@
                   "databases",
                   "mail",
                   "logs",
-                  "gateway-control"
+                  "gateway-control",
+                  "gateway-check"
                 ]
               }
             },
@@ -1758,7 +1761,7 @@
             "properties": {
               "classes": {
                 "type": "array",
-                "maxItems": 9,
+                "maxItems": 10,
                 "uniqueItems": true,
                 "items": {
                   "type": "string",
@@ -1771,7 +1774,8 @@
                     "databases",
                     "mail",
                     "logs",
-                    "gateway-control"
+                    "gateway-control",
+                    "gateway-check"
                   ]
                 }
               },
@@ -1943,6 +1947,88 @@
           "type": "integer",
           "minimum": 30,
           "maximum": 1800
+        },
+        "resources": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "requests",
+            "limits"
+          ],
+          "properties": {
+            "requests": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "cpu",
+                "memory"
+              ],
+              "properties": {
+                "cpu": {
+                  "type": "string",
+                  "pattern": "^([1-9][0-9]{0,5}m|[1-9][0-9]{0,2}(\\.[0-9]{1,3})?|0\\.[0-9]{1,3})$"
+                },
+                "memory": {
+                  "type": "string",
+                  "pattern": "^[1-9][0-9]{0,5}(Ki|Mi|Gi)$"
+                }
+              }
+            },
+            "limits": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "cpu": {
+                  "type": "string",
+                  "pattern": "^([1-9][0-9]{0,5}m|[1-9][0-9]{0,2}(\\.[0-9]{1,3})?|0\\.[0-9]{1,3})$"
+                },
+                "memory": {
+                  "type": "string",
+                  "pattern": "^[1-9][0-9]{0,5}(Ki|Mi|Gi)$"
+                }
+              },
+              "required": [
+                "memory"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "gatewayCheck": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "enabled",
+        "gatewayUrl",
+        "mailCatcherUrl",
+        "host",
+        "origin",
+        "resources"
+      ],
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "gatewayUrl": {
+          "type": "string",
+          "maxLength": 253,
+          "pattern": "^http://[a-z0-9]([-a-z0-9]*[a-z0-9])?\\.api-gateway-test\\.svc\\.cluster\\.local(:[1-9][0-9]{0,4})?$"
+        },
+        "mailCatcherUrl": {
+          "type": "string",
+          "maxLength": 253,
+          "pattern": "^http://[a-z0-9]([-a-z0-9]*[a-z0-9])?\\.mail-test\\.svc\\.cluster\\.local(:[1-9][0-9]{0,4})?$"
+        },
+        "host": {
+          "type": "string",
+          "maxLength": 253,
+          "pattern": "^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)+)?$"
+        },
+        "origin": {
+          "type": "string",
+          "maxLength": 261,
+          "pattern": "^(https://[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)+)?$"
         },
         "resources": {
           "type": "object",

@@ -3533,8 +3533,8 @@ def test_public_hosts_all_four_in_program_order_when_listed() -> None:
     }
 
 
-def test_public_hosts_without_a_backend_are_ready_but_in_no_stack_file() -> None:
-    """S3.7: one record per host and one tunnel config; both stacks leave them out."""
+def test_public_hosts_without_a_backend_are_ready_but_not_in_use() -> None:
+    """S3.7: one record per host and one tunnel config; both name api."""
     later = ("api", "shadow-api", "flags")
     everything = _public_config(
         serve=True, edgeService=PUBLIC_EDGE, hosts=["apex", "www", "app", *later]
@@ -3561,7 +3561,7 @@ def test_public_hosts_without_a_backend_are_ready_but_in_no_stack_file() -> None
     for name in ("main", "rehearsal"):
         text = (root / f"Pulumi.{name}.yaml").read_text(encoding="utf-8")
         zone = yaml.safe_load(text)["config"]["contabo-clusters:zeroTrust"]
-        assert not set(zone["publicHosts"]["hosts"]) & set(later)
+        assert set(zone["publicHosts"]["hosts"]) & set(later) == {"api"}
         # The login of the host api comes first in test, and prod has none.
         login = zone["publicHosts"].get("apiLogin")
         assert login == (
@@ -3968,12 +3968,12 @@ def test_committed_uptime_page_names_one_tunnel_in_both_stacks() -> None:
 
 
 def test_committed_public_hosts_follow_enable_order_and_survive_rewrite() -> None:
-    """Both stacks publish the M-WEB set (S3.10)."""
+    """Both stacks publish the M-WEB set (S3.10) and the gateway (S16.11)."""
     root = Path(__file__).resolve().parents[2] / "pulumi" / "clusters"
     for name, zone in (("main", "vilnacrm.com"), ("rehearsal", "vilnacrmtest.com")):
         text = (root / f"Pulumi.{name}.yaml").read_text(encoding="utf-8")
         committed = guard.parse_stack_config(text, name)
-        everything = ("apex", "www", "app")
+        everything = ("apex", "www", "app", "api")
         assert committed.public_hosts == everything
         # Prod may go back with serve: false; the records stay (step 18, way back).
         assert committed.public_serve or name == "main"
@@ -3982,18 +3982,18 @@ def test_committed_public_hosts_follow_enable_order_and_survive_rewrite() -> Non
         } == {f"zt-dns-public-{key}" for key in committed.public_hosts}
         # Pulumi rewrites the file during a preview (top-level values become
         # strings, comments are lost); the switches live below zeroTrust and
-        # stay booleans, so the flipped file parses to the same M-WEB set.
+        # stay booleans, so the flipped file parses to the same set.
         document = yaml.safe_load(text)
         public = document["config"]["contabo-clusters:zeroTrust"]["publicHosts"]
         public.update(hosts=list(everything), serve=True)
         if "contabo-clusters:clusterRebuild" in document["config"]:
             document["config"]["contabo-clusters:clusterRebuild"] = "1"
         flipped = guard.parse_stack_config(yaml.safe_dump(document), name)
-        assert flipped.public_hosts == ("apex", "www", "app")
+        assert flipped.public_hosts == everything
         assert flipped.zone_name == zone
         names = _expected_names(flipped)
         assert "zt-dns-public-flags" not in names
-        assert {"zt-dns-public-apex", "zt-dns-public-www", "zt-dns-public-app"} <= names
+        assert {f"zt-dns-public-{key}" for key in everything} <= names
 
 
 def test_committed_status_page_is_on_only_for_test() -> None:
