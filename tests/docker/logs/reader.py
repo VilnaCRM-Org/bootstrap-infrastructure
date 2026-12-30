@@ -32,6 +32,7 @@ LINES = [
     {"kind": "safe", "namespace": "website", "mask": "3", "message": "open-website"},
     {"kind": "safe", "namespace": "crm", "mask": "3", "message": "open-crm"},
     {"kind": "safe", "namespace": "user-service", "mask": "1", "message": "closed-old"},
+    {"kind": "safe", "namespace": "api-gateway", "mask": "2", "message": "closed-two"},
     {"kind": "safe", "namespace": "kafka", "mask": "3", "message": "closed-kafka"},
     {"kind": "safe", "namespace": "crm-test", "mask": "3", "message": "closed-test"},
     {

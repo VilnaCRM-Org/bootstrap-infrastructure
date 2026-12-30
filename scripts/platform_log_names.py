@@ -9,7 +9,7 @@ For the services in ``MESSAGES`` it also lists the constant texts of ``error!``,
 ``warn!`` and ``log_failure!``, also when the call names a constant of the same file. A
 text with a placeholder is left out, because a value stands in it. The collector writes
 such a text only when the message of a line is exactly the same. An operation, such as
-``kafka.metadata``, is listed from the files that log a failure.
+``kafka.metadata``, is listed only from the gateway, where a call makes a failure.
 
 ``make platform-log-names`` fetches the public repositories and writes the list.
 """
@@ -49,7 +49,14 @@ NEXT = re.compile(
 PIECE = re.compile(rf"{QUOTED}|//[^\n]*|/\*.*?\*/|.", re.DOTALL)
 # A text that is the name of a constant or of a variable, alone or in a string.
 NAMED = re.compile(r'(?P<quote>"\{)?(?P<name>[A-Za-z_]\w*)(?(quote)\}")')
-OPERATION = re.compile(r'"([a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+)"')
+# The only service that writes why a call failed.
+FAILURES = "api-gateway-service"
+OPERATION = r'"([a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+)"'
+# An operation in a call that makes or logs a failure, and one that has a name.
+FAILED = re.compile(
+    rf"\b(?:caused_by|of_kind|failure|log_call_failed)\(\s*(?:\w+,\s*)?{OPERATION}"
+)
+GIVEN = re.compile(rf"\b(?:const|let)\s+(\w+)(?:: &str)? = {OPERATION};")
 TEXT = re.compile(r"[A-Za-z][A-Za-z0-9 ,.:;/()'-]{3,199}")
 
 Row = tuple[str, str]
@@ -152,13 +159,20 @@ def messages_of(source: str) -> set[str]:
 
 
 def operations_of(source: str) -> set[str]:
-    """The names of operations in one file that logs failures."""
-    if not re.search(r"\bDependencyFailure\b|\blog_failure!", source):
-        return set()
-    return set(OPERATION.findall(source))
+    """The operations of the failures in one file. A comment does not count."""
+    code = re.sub(r"^\s*//.*$", "", source, flags=re.MULTILINE)
+    used = set(re.findall(r"\b(?:caused_by|of_kind)\(\s*(\w+),", code))
+    named = {
+        text
+        for name, text in GIVEN.findall(code)
+        if name in used or name.lower() == "operation"
+    }
+    return named | set(FAILED.findall(code))
 
 
-def names_of(repository: Path, ref: str, messages: bool = False) -> set[Row]:
+def names_of(
+    repository: Path, ref: str, messages: bool = False, failures: bool = False
+) -> set[Row]:
     """The rows of one service at one commit."""
     paths = git(repository, "ls-tree", "-r", "--name-only", ref).splitlines()
     crates: dict[str, str] = {}
@@ -177,7 +191,8 @@ def names_of(repository: Path, ref: str, messages: bool = False) -> set[Row]:
         if messages:
             source = git(repository, "show", f"{ref}:{path}")
             rows |= {("message", text) for text in messages_of(source)}
-            rows |= {("operation", name) for name in operations_of(source)}
+            if failures:
+                rows |= {("operation", name) for name in operations_of(source)}
     lock = tomllib.loads(git(repository, "show", f"{ref}:Cargo.lock"))
     found = {package["name"].replace("-", "_") for package in lock["package"]}
     return rows | {("crate", name) for name in found if CRATE.fullmatch(name)}
@@ -190,7 +205,7 @@ def render(repositories: dict[str, Path], ref: str) -> str:
     for name, folder in sorted(repositories.items()):
         commit = git(folder, "rev-parse", ref).strip()
         sources.append(("source", f"{name}@{commit}"))
-        rows |= names_of(folder, commit, name in MESSAGES)
+        rows |= names_of(folder, commit, name in MESSAGES, name == FAILURES)
     text = io.StringIO()
     writer = csv.writer(text, lineterminator="\n")
     writer.writerows([("kind", "name"), *sources, *sorted(rows)])

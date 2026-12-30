@@ -126,8 +126,8 @@ sign-in events or another namespace, such as those of test, and never a record f
 | `message` | put together from the fields above |
 
 `make platform-log-names` makes the list from the source of user-service and api-gateway on `main`: files, modules and the libraries of `Cargo.lock`, and the
-constant texts of `error!`, `warn!` and `log_failure!` of both, and the names of the operations that can fail. A text with a placeholder is left out, because a value stands in it. Its first rows name the commits.
-**Read every new `message` row in the review**: it is the only free text that readers get. Nothing updates it by itself: run it when records with `unlisted` show up, or after a large change of a service. An old list only leaves names out. When
+constant texts of `error!`, `warn!` and `log_failure!` of both, and the names of the operations in the failures of the gateway. A text with a placeholder is left out, because a value stands in it. Its first rows name the commits.
+**Read every new `message` and `operation` row in the review**: it is the only free text that readers get. Nothing updates it by itself: run it when records with `unlisted` show up, or after a large change of a service. An old list only leaves names out. When
 a name must go because nobody may see it, raise `mask` too. `make test-platform-logs-safe` sends every known way past the masking and 3000 random lines through the collector.
 
 What an agent can find with it:

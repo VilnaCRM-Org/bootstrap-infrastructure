@@ -131,9 +131,39 @@ def test_the_texts_of_failures_are_listed_also_behind_a_name() -> None:
     }
 
 
-def test_operations_come_from_files_that_log_a_failure() -> None:
+def test_operations_come_only_from_calls_that_make_a_failure() -> None:
     assert names.operations_of(FAILURES) == {"kafka.metadata"}
-    assert names.operations_of('let name = "kafka.metadata";') == set()
+    source = """
+        const FORWARD: &str = "upstream.forward";
+        const ACTION: &str = "audit.action";
+        // caused_by("in.a.comment", one)
+        let host = "db.internal.example";
+        let operation = "subscription.acknowledge";
+        info_span!("outbox.cleanup");
+        log_call_failed(target, "kubernetes.watch", &error);
+        DependencyFailure::of_kind(
+            FORWARD, Dependency::Upstream, kind);
+    """
+    assert names.operations_of(source) == {
+        "kubernetes.watch",
+        "subscription.acknowledge",
+        "upstream.forward",
+    }
+
+
+def test_only_the_gateway_has_operations(checkout: Path, tmp_path: Path) -> None:
+    made = 'fn f() { failure("kafka.metadata", one); }'
+    (checkout / "crates/user/domain/src/lib.rs").write_text(made, encoding="utf-8")
+    who = ["-c", "user.name=test", "-c", "user.email=test@example.test"]
+    commit = [*who, "-c", "commit.gpgsign=false", "commit", "--quiet", "-am", "test"]
+    subprocess.run(["git", "-C", str(checkout), *commit], check=True)  # nosec B603 B607
+    out = tmp_path / "names.csv"
+    row = "\noperation,kafka.metadata\n"
+    assert names.main(["--out", str(out), str(checkout)]) == 0
+    assert row not in out.read_text(encoding="utf-8")
+    gateway = checkout.rename(tmp_path / "api-gateway-service")
+    assert names.main(["--out", str(out), str(gateway)]) == 0
+    assert row in out.read_text(encoding="utf-8")
 
 
 def test_a_call_without_an_end_does_no_harm() -> None:
