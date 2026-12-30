@@ -61,11 +61,6 @@ spec:
         matchLabels:
           cnpg.io/cluster: pg
           cnpg.io/podRole: instance
-  {{- else }}
-  # No standby: the address `pg-ro` would lead nowhere.
-  managed:
-    services:
-      disabledDefaultServices: [ro]
   {{- end }}
   resources:
     {{- toYaml $cluster.resources | nindent 4 }}
