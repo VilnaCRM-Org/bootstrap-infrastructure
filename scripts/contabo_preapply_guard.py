@@ -231,7 +231,9 @@ ZT_STATUS_SETTING_KEYS = frozenset({"enabled", "teamDomain"})
 ZT_VIEW_KEY = "cluster-view"
 ZT_VIEW_LABEL = "cluster"
 ZT_VIEW_SERVICE = "http://cluster-view.cluster-view.svc.cluster.local:80"
-ZT_VIEW_SETTING_KEYS = frozenset({"enabled", "serve", "teamDomain"})
+ZT_VIEW_SETTING_KEYS = frozenset({"enabled", "logs", "serve", "teamDomain"})
+ZT_LOGS_PATH = "^/logs/"
+ZT_LOGS_SERVICE = "http://victoria-logs-reader.logs.svc.cluster.local:9428"
 ZT_VIEW_AGENT_LOGIN = {
     "enabled": True,
     "dynamicClientRegistration": {
@@ -1075,6 +1077,7 @@ class StackConfig:
     # off. ``view_serve`` adds its ingress rule.
     view_access_team: str | None = None
     view_serve: bool = False
+    view_logs: bool = False
     # ``zeroTrust.uptimePage`` (issue 475): the committed id of the tunnel of the test
     # stack, also while the page is off, and whether this stack declares its part.
     uptime_tunnel: str | None = None
@@ -1546,6 +1549,18 @@ def _parse_status_page(
     return {"status_page": True, "status_access_team": team}
 
 
+def _check_view_switches(raw: Mapping[str, Any], label: str) -> None:
+    """Refuse a switch of the cluster view without the one that it stands on."""
+    if raw.get("logs") is True and raw.get("serve") is not True:
+        raise GuardInputError(
+            f"{label} zeroTrust.clusterView.logs requires serve: true"
+        )
+    if raw.get("serve") is True and raw["enabled"] is not True:
+        raise GuardInputError(
+            f"{label} zeroTrust.clusterView.serve requires enabled: true"
+        )
+
+
 def _parse_cluster_view(config: Mapping[str, Any], label: str) -> dict[str, Any]:
     """Return the cluster view fields (issue 375).
 
@@ -1563,7 +1578,7 @@ def _parse_cluster_view(config: Mapping[str, Any], label: str) -> dict[str, Any]
     ):
         raise GuardInputError(
             f"{label} zeroTrust.clusterView must be an object with only enabled, "
-            "serve and teamDomain"
+            "logs, serve and teamDomain"
         )
     domain = raw.get("teamDomain")
     if not _is_team_domain(domain):
@@ -1571,16 +1586,16 @@ def _parse_cluster_view(config: Mapping[str, Any], label: str) -> dict[str, Any]
             f"{label} zeroTrust.clusterView.teamDomain must be "
             "<team>.cloudflareaccess.com"
         )
-    serve = raw.get("serve") is True
+    _check_view_switches(raw, label)
     if raw["enabled"] is not True:
-        if serve:
-            raise GuardInputError(
-                f"{label} zeroTrust.clusterView.serve requires enabled: true"
-            )
         return {}
     if domain is None:
         raise GuardInputError(f"{label} zeroTrust.clusterView requires teamDomain")
-    return {"view_access_team": domain.partition(".")[0], "view_serve": serve}
+    return {
+        "view_access_team": domain.partition(".")[0],
+        "view_serve": raw.get("serve") is True,
+        "view_logs": raw.get("logs") is True,
+    }
 
 
 def _uptime_object(config: Mapping[str, Any], label: str) -> Mapping[str, Any] | None:
@@ -2549,9 +2564,17 @@ ZT_METADATA_KEYS = frozenset({"__defaults", "__meta"})
 ZT_SLOT = "<reference slot>"
 ZT_AUDIENCE_SLOT = "<audience slot>"
 ZT_VIEW_AUDIENCE_SLOT = "<audience slot of the cluster view>"
+# A slot of its own, because a slot that stands twice keeps only its last value.
+ZT_LOGS_AUDIENCE_SLOT = "<audience slot of the log lines>"
 ZT_API_AUDIENCE_SLOT = "<audience slot of the host api>"
 ZT_SLOTS = frozenset(
-    {ZT_SLOT, ZT_AUDIENCE_SLOT, ZT_VIEW_AUDIENCE_SLOT, ZT_API_AUDIENCE_SLOT}
+    {
+        ZT_SLOT,
+        ZT_AUDIENCE_SLOT,
+        ZT_VIEW_AUDIENCE_SLOT,
+        ZT_LOGS_AUDIENCE_SLOT,
+        ZT_API_AUDIENCE_SLOT,
+    }
 )
 ZT_NOT_DECLARED = (
     "is not a Zero Trust resource declared by the committed config of stack "
@@ -2822,6 +2845,13 @@ def _zt_ingress_expected(config: StackConfig) -> dict[tuple[str, str], _Expected
         refs.extend(status_refs)
     if config.view_access_team and config.view_serve and _zt_access_ready(config):
         host = f"{ZT_VIEW_LABEL}.{config.zone_name}"
+        if config.view_logs:
+            check, ref = _zt_login_check(
+                config.view_access_team, ZT_VIEW_KEY, ZT_LOGS_AUDIENCE_SLOT
+            )
+            logs = {"path": ZT_LOGS_PATH, "service": ZT_LOGS_SERVICE}
+            rules.append({"hostname": host, **logs, **check})
+            refs.append(ref)
         check, ref = _zt_login_check(
             config.view_access_team, ZT_VIEW_KEY, ZT_VIEW_AUDIENCE_SLOT
         )

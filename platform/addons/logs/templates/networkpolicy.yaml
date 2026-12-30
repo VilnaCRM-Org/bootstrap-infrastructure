@@ -34,6 +34,11 @@ spec:
             matchLabels:
               {{- include "logs.proxyLabels" . | nindent 14 }}
         {{- end }}
+        {{- if .Values.reader.enabled }}
+        - podSelector:
+            matchLabels:
+              {{- include "logs.readerLabels" . | nindent 14 }}
+        {{- end }}
       ports:
         - protocol: TCP
           port: 9428

@@ -250,6 +250,73 @@ tests:
           value:
             to: [{podSelector: {matchLabels: {app.kubernetes.io/name: victoria-logs, app.kubernetes.io/instance: logs}}}]
             ports: [{protocol: TCP, port: 9428}]
+  - it: without its switch there is no way for readers, and with it the password must be sealed
+    template: templates/reader.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: the readers need their sealed password
+    template: templates/reader.yaml
+    set: {reader: {enabled: true}}
+    asserts:
+      - failedTemplate: {errorPattern: "reader.encryptedPassword is required"}
+  - it: the store admits the proxy of the readers, not the connector
+    template: templates/networkpolicy.yaml
+    documentSelector: {path: metadata.name, value: victoria-logs}
+    set: &reader {reader: {enabled: true, encryptedPassword: AgD}}
+    asserts:
+      - lengthEqual: {path: 'spec.ingress[0].from', count: 3}
+      - equal: {path: 'spec.ingress[0].from[2]', value: {podSelector: {matchLabels: {app.kubernetes.io/name: victoria-logs-reader, app.kubernetes.io/instance: logs}}}}
+  - it: only the connector reaches the proxy of the readers, and that one only the store
+    template: templates/reader.yaml
+    documentSelector: {path: kind, value: NetworkPolicy}
+    set: *reader
+    asserts:
+      - equal:
+          path: spec.ingress
+          value:
+            - from:
+                - namespaceSelector:
+                    matchLabels: {kubernetes.io/metadata.name: cloudflared}
+                  podSelector:
+                    matchLabels: {app.kubernetes.io/name: cloudflared}
+              ports: [{protocol: TCP, port: 9428}]
+      - lengthEqual: {path: spec.egress, count: 2}
+      - equal:
+          path: "spec.egress[1]"
+          value:
+            to: [{podSelector: {matchLabels: {app.kubernetes.io/name: victoria-logs, app.kubernetes.io/instance: logs}}}]
+            ports: [{protocol: TCP, port: 9428}]
+  - it: the proxy of the readers runs without root, a capability or a token
+    template: templates/reader.yaml
+    documentSelector: {path: kind, value: Deployment}
+    set: *reader
+    asserts:
+      - equal: {path: spec.template.spec.automountServiceAccountToken, value: false}
+      - equal: {path: spec.template.spec.securityContext.runAsNonRoot, value: true}
+      - equal:
+          path: "spec.template.spec.containers[0].securityContext"
+          value: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+      - equal:
+          path: "spec.template.spec.containers[0].env"
+          value: [{name: READER_PASSWORD, valueFrom: {secretKeyRef: {name: victoria-logs-reader-login-1, key: password}}}]
+  - it: a new password of the readers has a new Secret, and the pod starts anew with it
+    template: templates/reader.yaml
+    set: {reader: {enabled: true, encryptedPassword: AgE, secretName: victoria-logs-reader-login-2}}
+    asserts:
+      - equal: {path: metadata.name, value: victoria-logs-reader-login-2}
+        documentSelector: {path: kind, value: SealedSecret}
+      - equal: {path: spec.template.metadata.name, value: victoria-logs-reader-login-2}
+        documentSelector: {path: kind, value: SealedSecret}
+      - equal: {path: "spec.template.spec.containers[0].env[0].valueFrom.secretKeyRef.name", value: victoria-logs-reader-login-2}
+        documentSelector: {path: kind, value: Deployment}
+      # printf %s AgE | sha256sum
+      - equal: {path: 'spec.template.metadata.annotations["checksum/password"]', value: db191fffd2850e62c92c18ec9b05f7844471404d2a39960cf3968574349a7fbd}
+        documentSelector: {path: kind, value: Deployment}
+  - it: the Secret of the readers has a number, so that a new one is a new name
+    template: templates/reader.yaml
+    set: {reader: {enabled: true, encryptedPassword: AgE, secretName: victoria-logs-reader-login}}
+    asserts:
+      - failedTemplate: {errorPattern: "a new number for each password"}
   - it: with its switch only iam-control in test reaches the store
     template: templates/networkpolicy.yaml
     documentSelector: {path: metadata.name, value: victoria-logs-gateway}

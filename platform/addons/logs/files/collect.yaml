@@ -1,6 +1,14 @@
 # Vector configuration of the node collector. It reads the files of the node, so it needs
 # no access to the Kubernetes API. `vector test` runs it with tests/vector.yaml.
 data_dir: /vector-data-dir
+# Names of modules, files and crates of the services. `make platform-log-names` makes the list.
+enrichment_tables:
+  names:
+    type: file
+    file:
+      path: /etc/vector/names.csv
+      encoding:
+        type: csv
 sources:
   containers:
     type: file
@@ -16,6 +24,8 @@ sources:
     ignore_older_secs: 86400
     max_line_bytes: 65536
     max_read_bytes: 65536
+    # container_whole sees by it whether a line follows the one before it.
+    offset_key: offset
   audit:
     type: file
     # The current file and the rotated ones. A file is known by its first line, which holds
@@ -32,9 +42,62 @@ sources:
     type: internal_metrics
     scrape_interval_secs: 30
 transforms:
+  # Lets a line pass only when it is certainly whole. The container runtime cuts a line at
+  # 16 KiB and marks each piece but the last with P. A password on a cut would go through the
+  # rules below as two halves, so all pieces of such a line are withheld, and one marker
+  # stands for them. The first line that is read of each stream of a file can be the end of a
+  # line that nobody saw, so it is withheld too. The state holds only what the last piece of
+  # each stream was, and it counts only while the file is read on without a gap: a restart,
+  # a new file with the old name or a lost line clears it.
+  container_whole:
+    type: lua
+    version: "2"
+    inputs: [containers]
+    hooks:
+      process: process
+    source: |-
+      local files = {}
+      local count = 0
+
+      function process(event, emit)
+        local log = event.log
+        local file = files[log.file]
+        if file == nil or file.next ~= log.offset then
+          -- Files of old pods are never named again. Without them each file starts anew.
+          if file == nil then count = count + 1 end
+          if count > 10000 then files, count = {}, 1 end
+          file = {last = {}}
+          files[log.file] = file
+        end
+        file.next = log.offset + #log.message + 1
+        local time, stream, part = string.match(log.message, "^(%S+) (%S+) ([FP]) ")
+        if part == nil then
+          file.last = {}
+          return
+        end
+        local before = file.last[stream]
+        file.last[stream] = part
+        if before == "P" then
+          return
+        end
+        if before == nil then
+          log.withheld = "no start"
+        elseif part == "P" then
+          log.withheld = "too long"
+        end
+        if log.withheld then
+          log.message = time .. " " .. stream .. " F "
+        end
+        emit(event)
+      end
+  # Everything that a container wrote passes here, and nothing else reaches a sink
+  # (tests/unit/test_log_masking.py). `mask` is the version of the rules here and in
+  # safe_lines. A test holds a digest of the rules for each version, so a changed rule needs a
+  # new one, also in files/reader.yaml: older lines in the store are then closed to readers.
+  # Nobody may read the masked text of `app` lines either: the rules do not know every secret.
   container_lines:
     type: remap
-    inputs: [containers]
+    inputs: [container_whole]
     drop_on_error: true
     drop_on_abort: true
     source: |-
@@ -51,7 +114,10 @@ transforms:
         "stream": line.stream
       }
       entry = object(parse_json(text) ?? null) ?? {}
-      if path.namespace == "edge" && path.container == "traefik" && exists(entry.RequestHost) {
+      levels = ["trace", "debug", "info", "log", "notice", "warn", "warning", "error", "critical", "alert", "emergency", "fatal", "panic"]
+      if exists(.withheld) {
+        record.message = "[withheld: " + string!(.withheld) + "]"
+      } else if path.namespace == "edge" && path.container == "traefik" && exists(entry.RequestHost) {
         # An access line. Only these fields go on, whatever Traefik writes: no path, no
         # query string, no client address, no header but the two of Cloudflare.
         record.kind = "edge"
@@ -134,7 +200,7 @@ transforms:
         command = to_string(found.command_tag) ?? ""
         if match(command, r'^[A-Z][A-Z ]{0,39}$') { record.command = command }
         level = downcase(to_string(found.error_severity) ?? "")
-        if match(level, r'^[a-z]{1,16}$') { record.level = level }
+        if includes(levels, level) { record.level = level }
         text = to_string(found.message) ?? ""
         took = parse_regex(text, r'^duration: (?P<ms>\d+(?:\.\d+)?) ms') ?? {}
         record.duration_ms = to_float(took.ms) ?? null
@@ -143,41 +209,229 @@ transforms:
         text = replace(text, r'(?s)[:\n].*', "")
         record.message = "postgres " + truncate(text, 200, "...")
       } else {
-        # Any other program: known forms of credentials and addresses are cut out. A
-        # program must still not log a secret, because no pattern knows them all.
+        # Any other program. Two rules find a secret by its name, and both hide too much rather
+        # than too little. In JSON, at every level and also in JSON inside a text, the whole value
+        # of such a key goes. In a text everything behind the name goes, as soon as more than plain
+        # words follow it. Nobody guesses where a value ends. Then known forms of credentials and
+        # addresses are cut out anywhere. A program must still not log a secret, because no pattern
+        # knows them all.
         trace = to_string(entry.trace_id) ?? ""
         if trace == "" {
           trace = to_string(entry.traceId) ?? ""
         }
         if trace == "" {
-          found = parse_regex(text, r'(?i)\b(?:trace_?id|cf-?ray)"?\s*[=:]\s*"?(?P<id>[0-9a-fA-F]{16,32})\b') ?? {}
+          found = parse_regex(text, r'(?i:\b(?:trace_?id|cf-?ray))"?\s*[=:]\s*"?(?P<id>[0-9a-f]{32}|[0-9a-f]{16}(?:-[A-Z]{3})?)\b') ?? {}
           trace = to_string(found.id)
         }
-        if match(trace, r'^[0-9a-zA-Z-]{8,64}$') { record.trace_id = trace }
-        text = replace(text, r'-----BEGIN [A-Z ]*PRIVATE KEY-----.*', "[key]")
-        text = replace(text, r'^[A-Za-z0-9+/]{40,}={0,2}$', "[key]")
-        text = replace(text, r'\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]*)?', "[token]")
-        text = replace(text, r'(?i)\b(?:bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,}', "[token]")
-        text = replace(text, r'\b(?:gh[opsur]_|github_pat_|glpat-|hvs\.|xox[abpr]-|xapp-|[rs]k_(?:live|test)_|sk-(?:ant|proj)-|npm_|whsec_|dop_v1_|AIza|SG\.|AKIA|ASIA)[A-Za-z0-9_.-]{8,}', "[token]")
+        # Only the two exact forms: a free text here would be a label next to the masked text.
+        if match(trace, r'^(?:[0-9a-f]{32}|[0-9a-f]{16}(?:-[A-Z]{3})?)$') { record.trace_id = trace }
+        # `pass`, `sid` and `otp` count also at the end of a word, but `passed`, `passing` and
+        # `side` do not.
+        names = r'(?i)(?:passw(?:or)?d|passphrase|pwd|_pass|pass(?:\b|[b-df-hj-su-z0-9_])|[cx]srf|(?:sid|otp)(?:\b|[0-9_])|(?-i:[a-z](?:Pass|Sid|Otp|Csrf))|(?:private|encryption|enc|signing|master|jwt|app|access|auth|api)[_-]?key|secret|token|authorization|cookie|credential|signature|session|sessid|identified\s+by|phone|msisdn|mobile|(?:first|last|full|middle|sur)_?name|initials|birth_?(?:day|date)|date_?of_?birth|passport|iban|ssn|cvv|cvc|card_?(?:number|no))'
+        # Colours of a terminal can stand inside a name.
+        text = replace(text, r'(?:\x1b|\\+(?:u001[bB]|x1[bB]|033))\[[0-9;?]*[A-Za-z]', "")
+        # Most lines hold none of these names. They skip the slow part, but only without a
+        # backslash, because an escape can hide a name or the start of an address.
+        slow = contains(text, "\\") || match(text, names) || contains(text, "-----BEGIN")
+        # A client can fill a line with thousands of values, and each one takes time.
+        if slow && length(split(text, ",", limit: 1002)) > 1000 {
+          text = "[withheld: too many values]"
+          slow = false
+        }
+        if slow {
+          # JSON inside a text, one level more in each round. What is deeper stays a text.
+          tree = [text]
+          more = true
+          for_each([1, 2, 3, 4, 5]) -> |_i, _round| {
+            if more {
+              more = false
+              tree = map_values(tree, recursive: true) -> |value| {
+                if is_string(value) && match(string!(value), r'^\s*[\[{"]') {
+                  inner = parse_json(string!(value)) ?? null
+                  if is_object(inner) || is_array(inner) || is_string(inner) {
+                    value = inner
+                    more = true
+                  }
+                }
+                value
+              }
+            }
+          }
+          tree = map_values(tree, recursive: true) -> |value| {
+            if is_string(value) && value != "[secret]" {
+              part = string!(value)
+              part = replace(part, r'(?s)-----BEGIN [A-Z ]*PRIVATE KEY.*', "[key]")
+              # Kept: a place in the source, a call without arguments, the namespaces before a class,
+              # and the name of a Secret in a message of Kubernetes. Each has a record that proves it.
+              part = replace_with(part, r'(?is)(?P<keep>[\w./\\@-]+\.(?:php|rs|[jt]sx?|mjs|go|py)(?:\(\d+\)|:\d+(?::\d+)?|(?: on)? line \d+|$)|(?-i:\b(?:\w+\\)*[A-Z][A-Za-z0-9]*(?:->|::)\w+\(\)(?:\s*\n|\s*$|\\+n))|(?:\w+::)+\w+\n\s+at |(?-i:\b(?:[A-Z][A-Za-z0-9]*\\+){2,})|/namespaces/[a-z0-9-]+/secrets/[a-z0-9.-]+(?:: status \d{3}\b|$)|\bsecrets? "[a-z0-9.-]+" (?:not found|is forbidden|already exists))|(?P<name>[a-z0-9_]*-[a-z0-9_-]*(?:passw(?:or)?d|passphrase|pwd|_pass|pass(?:\b|[b-df-hj-su-z0-9_])|[cx]srf|(?:sid|otp)(?:\b|[0-9_])|(?-i:[a-z](?:Pass|Sid|Otp|Csrf))|(?:private|encryption|enc|signing|master|jwt|app|access|auth|api)[_-]?key|secret|token|authorization|cookie|credential|signature|session|sessid|identified\s+by|phone|msisdn|mobile|(?:first|last|full|middle|sur)_?name|initials|birth_?(?:day|date)|date_?of_?birth|passport|iban|ssn|cvv|cvc|card_?(?:number|no))[a-z0-9_-]*)\s+\S.*|(?P<word>[a-z0-9_-]*(?:passw(?:or)?d|passphrase|pwd|_pass|pass(?:\b|[b-df-hj-su-z0-9_])|[cx]srf|(?:sid|otp)(?:\b|[0-9_])|(?-i:[a-z](?:Pass|Sid|Otp|Csrf))|(?:private|encryption|enc|signing|master|jwt|app|access|auth|api)[_-]?key|secret|token|authorization|cookie|credential|signature|session|sessid|identified\s+by|phone|msisdn|mobile|(?:first|last|full|middle|sur)_?name|initials|birth_?(?:day|date)|date_?of_?birth|passport|iban|ssn|cvv|cvc|card_?(?:number|no))[a-z0-9_-]*)(?:(?:\s+(?:is|was|are|equals|value|hash|set|to|of|for))*[.!?)]*(?:\s*[^a-z0-9_\s.!?)-]|\s+[_-]|\s+(?:[a-z]|u&|[bru]{2})[\x27\x22$\\])|[.!?)]+[^\s.!?)]).*') -> |found| {
+                if found.keep != null {
+                  found.string
+                } else {
+                  to_string(found.name) + to_string(found.word) + " [secret]"
+                }
+              }
+              value = part
+            } else if is_array(value) {
+              # ["cookie", "..."] and ["--password", "..."]: all that follows the name.
+              # One pass: `set!` copies the whole list each time, and one line would hold the CPU.
+              hide = false
+              value = map_values(array!(value)) -> |item| {
+                before = item
+                if hide && !is_null(item) && !is_boolean(item) { item = "[secret]" }
+                if is_string(before) && match(string!(before), names) && match(string!(before), r'^\s*\S{1,64}\s*$') { hide = true }
+                item
+              }
+            } else if is_object(value) {
+              # {"name": "cookie", "value": "..."}: the value, or all of an object that is no log line.
+              fields = object!(value)
+              hide = false
+              line_like = exists(fields.level) || exists(fields.msg) || exists(fields.message)
+              for_each(fields) -> |key, item| {
+                if is_string(item) && match(key, r'(?i)^(?:name|key|header|field|param|parameter|attribute|property|option|label|id|k|n)$') && match(string!(item), names) && match(string!(item), r'^\S{1,64}$') { hide = true }
+              }
+              # Each `set!` copies the object. So one with many keys, or many of these names, goes
+              # as a whole.
+              large = length(fields) > 64
+              hits = 0
+              for_each(fields) -> |key, item| {
+                pair = hide && (!line_like || match(key, r'(?i)^(?:v|val|values?|content|data|text|default)$')) && !match(key, r'(?i)^(?:name|key|header|field|param|parameter|attribute|property|option|label|id|k|n)$')
+                if (pair || match(key, names)) && !is_null(item) && !is_boolean(item) {
+                  hits = hits + 1
+                  if !large && hits <= 16 { fields = set!(fields, [key], "[secret]") }
+                }
+              }
+              value = fields
+              if hits > 16 || (large && hits > 0) { value = "[secret]" }
+            }
+            value
+          }
+          # A key that is a text of its own, as in {"token=abc": 1}.
+          whole = map_keys({"line": tree[0]}, recursive: true) -> |key| {
+            if match(key, names) && !match(key, r'^[A-Za-z0-9_.$@-]{1,64}$') { "[secret]" } else { key }
+          }
+          whole = whole.line
+          if is_object(whole) {
+            # Fields whose values look like names of secrets and are none, each only in its form: the
+            # module that wrote the line, and the permissions in a decision of the gateway.
+            if match(to_string(entry.target) ?? "", r'^[a-z_][a-z0-9_]*(?:::[a-z_][a-z0-9_]*)*$') { whole.target = entry.target }
+            if starts_with(path.namespace, "api-gateway") && path.container == "iam-gateway" && entry.kind == "record" {
+              if match(to_string(entry.permission_key) ?? "", r'^[a-z0-9_]+(?:[|~.*-]+[a-z0-9_]+)*$') { whole.permission_key = entry.permission_key }
+              denied = join(array(entry.denied) ?? [], ",") ?? ""
+              if match(denied, r'^[a-z0-9_|~.*,-]+$') { whole.denied = entry.denied }
+            }
+          }
+          text = string(whole) ?? encode_json(whole)
+        }
+        # A key over several lines: its full lines, and the last one when it ends with `=`.
+        text = replace(text, r'^\s*(?:[A-Za-z0-9+/]{40,}={0,2}|[A-Za-z0-9+/]{2,}={1,2})\s*$', "[key]")
+        text = replace(text, r'eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]*)?', "[token]")
+        text = replace(text, r'(?i)(?:bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,}', "[token]")
+        text = replace(text, r'(?:gh[opsur]_|github_pat_|glpat-|hvs\.|xox[abpr]-|xapp-|[rs]k_(?:live|test)_|sk-(?:ant|proj)-|npm_|whsec_|dop_v1_|AIza|SG\.|AKIA|ASIA)[A-Za-z0-9_.-]{8,}', "[token]")
         text = replace(text, r'(?P<scheme>[a-z][a-z0-9+.-]*:(?:\\?/){2})[^\s/@"]+@', "${scheme}[login]@")
         text = replace(text, r'(?i)(?P<name>[?&](?:code|key|otp|sig)=)[^\s&"\x27]+', "${name}[secret]")
-        text = replace(text, r'(?i)(?P<name>--?[a-z-]*(?:password|token|secret|api-?key)[a-z-]*)\s+[^\s=:]\S*', "${name} [secret]")
-        # SQL: CREATE ROLE x PASSWORD '...', also E'...', U&'...' and $$...$$
-        text = replace(text, r'(?i)(?P<name>\bpassword(?:\s|\\[nrt])+)(?:E|U&|U\\u0026)?(?:\\?[\x27"$]|\\u0027).*', "${name}[secret]")
-        # A header with several values, outside quotes: everything up to the end goes.
-        text = replace(text, r'(?i)(?P<name>[a-z0-9_-]*(?:cookie|authorization)[a-z0-9_-]*\s*(?:=>|[=:])\s*)[^\s"\x27\\\[{].*', "${name}[secret]")
-        # The value is a list, an object, a text in quotes, or one word. A nested
-        # object, or a list or a text without its end, goes up to the end of the line.
-        text = replace(text, r'(?i)(?P<name>[a-z0-9_-]*(?:passw(?:or)?d|passphrase|pwd|_pass|\b(?:pass|sid|otp|csrf)\b|(?:private|encryption|enc|signing|master|jwt|app)[_-]?key|secret|token|api[_-]?key|access[_-]?key|authorization|cookie|credential|signature|session_?id|sessid)[a-z0-9_-]*\\?["\x27]?\]?\s*(?:=>|[=:])\s*)(?:\[(?:"(?:[^"\\]|\\.)*"|\x27(?:[^\x27\\]|\\.)*\x27|[^\]"\x27])*\]|\{[^{}]*\}|"(?:[^"\\]|\\.)*"|\x27(?:[^\x27\\]|\\.)*\x27|\\".*?\\"|[\[{"\x27\\].*|[^\s,;&}"\x27]+)', "${name}[secret]")
-        text = replace(text, r'(?i)\b[a-z0-9._%+-]+(?:@|%40|\\u0040)[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z][a-z0-9-]*\b', "[mail]")
-        text = replace(text, r'\b(?P<net>(?:\d{1,3}\.){2})\d{1,3}\.\d{1,3}\b', "${net}x.x")
+        # The digest of a password, and every SHA-256: user-service names a cache key after
+        # the digest of a mail address and stores tokens as one. Of the digest of an image
+        # 12 digits stay, enough to find it.
+        text = replace(text, r'\$(?:argon2[a-z]{0,2}|2[abxy]|apr1|pbkdf2[a-z0-9-]*|scrypt|[156]|y)\$[^\s"\x27\\]+', "[hash]")
+        text = replace(text, r'(?i)@sha256:(?P<id>[0-9a-f]{12})[0-9a-f]{52}\b', "@sha256:${id}")
+        text = replace(text, r'(?i)[0-9a-f]{64,}', "[hash]")
+        # A session without a field of its own: `session <id>`.
+        text = replace(text, r'(?i)(?P<name>sessions?\s+)[0-9a-f-]{32,36}\b', "${name}[secret]")
+        text = replace(text, r'(?i)(?P<escape>\\[nrtbf]|\\u[0-9a-f]{4})?[a-z0-9._%+-]+(?:@|%40|\\u0040)[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z][a-z0-9-]*\b', "${escape}[mail]")
+        # A phone number in the international form. Without the plus it looks like any number.
+        text = replace(text, r'\+[1-9](?:[ ().-]{0,2}\d){7,14}\b', "[phone]")
+        # Every address but 10.x and 127.x: those are pods, Services, nodes and the program
+        # itself, and an incident needs them. No visitor has one.
+        text = replace_with(text, r'(?P<net>\d{1,3}\.\d{1,3})\.\d{1,3}\.\d{1,3}') -> |found| {
+          if match(found.string, r'^(?:10|127)\.') { found.string } else { string!(found.net) + ".x.x" }
+        }
         text = replace(text, r'(?i)::ffff:[0-9a-f]{1,4}:[0-9a-f]{1,4}\b', "::ffff:x")
-        text = replace(text, r'(?i)\b(?P<net>[0-9a-f]{3,4}:):[0-9a-f:]+', "${net}x")
-        text = replace(text, r'(?i)\b(?P<net>[0-9a-f]{1,4}:[0-9a-f]{1,4}:)(?:[0-9a-f]{0,4}:){1,5}[0-9a-f]{0,4}', "${net}x")
-        record.message = text
+        text = replace(text, r'(?i)(?P<net>(?:\b|\\[nrtbf]|\\u[0-9a-f]{4})[0-9a-f]{3,4}:):[0-9a-f:]+', "${net}x")
+        text = replace(text, r'(?i)(?P<net>(?:\b|\\[nrtbf]|\\u[0-9a-f]{4})[0-9a-f]{1,4}:[0-9a-f]{1,4}:)(?:[0-9a-f]{0,4}:){1,5}[0-9a-f]{0,4}', "${net}x")
+        # The store refuses a line above 256 KiB.
+        record.message = truncate(text, 100000, "...")
         level = downcase(to_string(entry.level) ?? "")
-        if match(level, r'^[a-z]{1,16}$') { record.level = level }
+        if includes(levels, level) { record.level = level }
       }
+      if record.kind == "app" { record.mask = "1" }
+      . = compact(record)
+  # The record that people and AI agents may read (files/reader.yaml). It is built from known
+  # parts only: nothing of the text of the program goes on, not even masked. Each field is a
+  # number, a word from a list here, or a name of files/names.csv, and what does not fit is
+  # dropped. docs/kube-access.md, "Logs", says what it is good for.
+  safe_lines:
+    type: remap
+    inputs: [container_whole]
+    drop_on_error: true
+    drop_on_abort: true
+    source: |-
+      path = parse_regex!(.file, r'/pods/(?P<namespace>[^_/]+)_(?P<pod>[^_/]+)_[^/]+/(?P<container>[^/]+)/[^/]+$')
+      # files/reader.yaml opens some of these, one service at a time.
+      if !includes(["api-gateway", "api-gateway-test", "crm", "crm-test", "user-service", "user-service-test", "website", "website-test"], path.namespace) { abort }
+      line = parse_regex!(.message, r'^(?P<time>\S+) (?P<stream>stdout|stderr) [FP] (?P<text>(?s).*)$')
+      record = {
+        "kind": "safe",
+        "mask": "1",
+        "timestamp": parse_timestamp!(line.time, "%+"),
+        "node": get_env_var("VECTOR_NODE_NAME") ?? "unknown",
+        "namespace": path.namespace,
+        "pod": path.pod,
+        "container": path.container,
+        "stream": line.stream
+      }
+      if .withheld == "too long" {
+        record.withheld = "too long"
+      } else if exists(.withheld) {
+        record.withheld = "no start"
+      }
+      text = replace(line.text, r'\x1b\[[0-9;]*m', "")
+      entry = object(parse_json(text) ?? null) ?? {}
+      # A line that is no JSON, as static-web-server writes it: time, level, module.
+      plain = parse_regex(text, r'^\S{1,40}\s+(?P<level>TRACE|DEBUG|INFO|WARN|ERROR)\s+(?P<module>[a-z][a-z0-9_]*(?:::[a-z_][a-z0-9_]*){0,12}):') ?? {}
+      level = downcase(string(entry.level) ?? to_string(plain.level))
+      if includes(["trace", "debug", "info", "warn", "error"], level) { record.level = level }
+      trace = string(entry.trace_id) ?? ""
+      # Only user-service writes one, and it checks the form of the header itself.
+      ours = starts_with(path.namespace, "user-service")
+      if ours && match(trace, r'^[0-9a-f]{32}$') { record.trace_id = trace }
+      # A constant text of an error or a warning, only when the whole message is one of the list.
+      if ours {
+        row = get_enrichment_table_record("names", {"kind": "message", "name": string(entry.message) ?? ""}, case_sensitive: true) ?? {}
+        event = string(row.name) ?? ""
+        if event != "" { record.event = event }
+      }
+      status = int(entry."http.response.status_code") ?? int(entry.status) ?? 0
+      if status >= 100 && status <= 599 { record.status = status }
+      took = int(entry.duration_ms) ?? -1
+      if took >= 0 && took <= 3600000 { record.duration_ms = took }
+      # The module, or else the crate alone. What is written is the name in the list.
+      module = string(entry.target) ?? to_string(plain.module)
+      if module != "" {
+        row = get_enrichment_table_record("names", {"kind": "module", "name": module}) ?? {}
+        if !exists(row.name) {
+          row = get_enrichment_table_record("names", {"kind": "crate", "name": split(module, "::", limit: 2)[0]}) ?? {}
+        }
+        module = string(row.name) ?? ""
+        if module != "" { record.module = module } else { record.unlisted = true }
+      }
+      # The first place in the source that the list knows, for example of a panic.
+      found = parse_regex_all(text, r'(?P<file>crates/[a-z0-9_/-]{1,200}\.rs):(?P<line>[1-9][0-9]{0,4})\b') ?? []
+      for_each(slice(found, 0, 8) ?? found) -> |_i, place| {
+        if !exists(record.source_file) {
+          row = get_enrichment_table_record("names", {"kind": "file", "name": place.file}) ?? {}
+          file = string(row.name) ?? ""
+          if file != "" {
+            record.source_file = file
+            record.source_line = to_int(place.line) ?? null
+          } else {
+            record.unlisted = true
+          }
+        }
+      }
+      # The store wants a message, so it is put together from the same parts.
+      parts = [record.level, record.withheld, record.status, record.module, record.source_file, record.event]
+      record.message = join(map_values(compact(parts)) -> |part| { to_string(part) ?? "" }, " ") ?? ""
+      if record.message == "" { record.message = "line" }
       . = compact(record)
   audit_lines:
     type: remap
@@ -219,8 +473,8 @@ transforms:
 sinks:
   store:
     type: http
-    inputs: [container_lines, audit_lines]
-    uri: http://victoria-logs:9428/insert/jsonline?_msg_field=message&_time_field=timestamp&_stream_fields=kind,namespace,container,node
+    inputs: [container_lines, safe_lines, audit_lines]
+    uri: http://victoria-logs:9428/insert/jsonline?_msg_field=message&_time_field=timestamp&_stream_fields=kind,namespace,container,node,mask
     encoding:
       codec: json
     framing:

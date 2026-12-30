@@ -64,12 +64,12 @@ HEADERS = (
     "Forwarded",
 )
 PLAIN = "none"
-# The rules of the collector for an address of IPv6, one after the other, as in
-# platform/addons/logs/files/collect.yaml.
-SHORTEN = (
-    r"(?i)\b(?P<net>[0-9a-f]{3,4}:):[0-9a-f:]+",
-    r"(?i)\b(?P<net>[0-9a-f]{1,4}:[0-9a-f]{1,4}:)(?:[0-9a-f]{0,4}:){1,5}[0-9a-f]{0,4}",
+# The collector owns the rules. Its rules that shorten an address of IPv6 are read from
+# its file, so that there is no second copy of them.
+COLLECTOR = (
+    Path(__file__).resolve().parents[1] / "platform/addons/logs/files/collect.yaml"
 )
+SHORTEN = re.compile(r"""replace\(text, r'(.*?)', "\$\{net\}x"\)""")
 
 
 class ProbeError(Exception):
@@ -131,11 +131,19 @@ def ask(opener: Opener, host: str, login: str = "") -> dict[str, Any]:
     return {"host": host, "address": address, "requests": requests}
 
 
+def shorten_rules() -> list[str]:
+    """Return the collector's rules for an address of IPv6, in their order."""
+    found = SHORTEN.findall(COLLECTOR.read_text(encoding="utf-8"))
+    if not found:
+        raise ProbeError(f"{COLLECTOR.name} has no rule that shortens an address")
+    return found
+
+
 def spellings(address: str) -> tuple[str, ...]:
     """Return the full address and the short forms that the collector writes."""
     if ":" in address:
         first, short = ":".join(address.split(":")[:2]), address
-        for rule in SHORTEN:
+        for rule in shorten_rules():
             short = re.sub(rule, r"\g<net>x", short)
         return (address, short, f"{first}::/32")
     first = ".".join(address.split(".")[:2])

@@ -1,0 +1,180 @@
+"""The names that a safe log record may hold (docs/kube-access.md, "Logs").
+
+A collector cannot tell the name of a module from a secret by its form. So it writes
+only names of ``platform/addons/logs/files/names.csv``. This script makes that list from
+the source of the services: every file below ``crates/``, its module, and every crate
+that a service is built with. It reads git and runs nothing of the services.
+
+For the services in ``MESSAGES`` it also lists the constant texts of ``error!`` and
+``warn!``. A text with a placeholder is left out, because a value stands in it. The
+collector writes such a text only when the message of a line is exactly the same.
+
+``make platform-log-names`` fetches the public repositories and writes the list.
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import io
+import re
+import subprocess  # nosec B404 - git with fixed arguments
+import sys
+from collections.abc import Iterable, Iterator
+from pathlib import Path, PurePosixPath
+
+import tomllib
+
+ROOT = Path(__file__).resolve().parents[1]
+LIST = ROOT / "platform/addons/logs/files/names.csv"
+# The server of website and crm. It comes as an image, so no Cargo.lock names it.
+EXTRA_CRATES = ("static_web_server",)
+FILE = re.compile(r"crates/(?:[a-z0-9_-]+/)+[a-z0-9_]+\.rs")
+CRATE = re.compile(r"[a-z][a-z0-9_]*")
+
+# The services whose texts may be read. Each one more needs a person who reads its rows.
+MESSAGES = frozenset({"user-service"})
+# A raw string, a string, or a character. A lifetime is no character.
+QUOTED = r'\bb?r(?P<raw>#*)".*?"(?P=raw)|"(?:[^"\\]|\\.)*"|\'(?:[^\'\\]|\\.[^\']*)\''
+# What is no code, or a call. The end of a comment needs a count, because they nest.
+NEXT = re.compile(
+    rf"{QUOTED}|//[^\n]*|(?P<comment>/\*)"
+    r"|(?P<call>(?<![\w:])(?:tracing::)?(?:error|warn)!\()",
+    re.DOTALL,
+)
+# One of these, a comment, or one other sign.
+PIECE = re.compile(rf"{QUOTED}|//[^\n]*|/\*.*?\*/|.", re.DOTALL)
+TEXT = re.compile(r"[A-Za-z][A-Za-z0-9 ,.:;/()'-]{3,199}")
+
+Row = tuple[str, str]
+
+
+def git(repository: Path, *argv: str) -> str:
+    """What one git command prints."""
+    return subprocess.run(  # nosec B603 B607
+        ["git", "-C", str(repository), *argv],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+
+
+def module_of(crate: str, inside: PurePosixPath) -> str:
+    """The module that a file below ``src`` holds, as tracing writes it."""
+    parts = list(inside.with_suffix("").parts)
+    if parts[-1] in {"lib", "main", "mod"}:
+        parts.pop()
+    return "::".join([crate, *parts])
+
+
+def source_files(paths: Iterable[str]) -> list[str]:
+    """The files of the running program, without the tests."""
+    return [
+        path
+        for path in paths
+        if FILE.fullmatch(path)
+        and "/src/" in path
+        and not {"tests", "tests.rs", "fixtures"} & set(PurePosixPath(path).parts)
+    ]
+
+
+def arguments(source: str) -> list[str]:
+    """The arguments of a call, from behind its opening bracket."""
+    found, depth = [""], 1
+    for piece in (match.group() for match in PIECE.finditer(source)):
+        depth += (piece in {"(", "[", "{"}) - (piece in {")", "]", "}"})
+        if depth == 0:
+            break
+        if piece == "," and depth == 1:
+            found.append("")
+        elif not piece.startswith(("//", "/*")):
+            found[-1] += piece
+    return [argument.strip() for argument in found if argument.strip()]
+
+
+def comment_end(source: str, start: int) -> int:
+    """The place behind a block comment, from behind its first sign."""
+    depth = 1
+    for sign in re.compile(r"/\*|\*/").finditer(source, start):
+        depth += 1 if sign.group() == "/*" else -1
+        if depth == 0:
+            return sign.end()
+    return len(source)
+
+
+def calls(source: str) -> Iterator[int]:
+    """The place behind the opening bracket of each call, not in comments or strings."""
+    place = 0
+    while match := NEXT.search(source, place):
+        place = match.end()
+        if match["comment"]:
+            place = comment_end(source, place)
+        elif match["call"]:
+            yield place
+
+
+def messages_of(source: str) -> set[str]:
+    """The constant texts of the errors and warnings in one file."""
+    found = set()
+    for place in calls(source):
+        last = (arguments(source[place:]) or [""])[-1]
+        # A backslash at the end of a line joins it with the next one.
+        text = re.sub(r"\\\n\s*", "", last)
+        if text[:1] == text[-1:] == '"' and TEXT.fullmatch(text[1:-1]):
+            found.add(text[1:-1])
+    return found
+
+
+def names_of(repository: Path, ref: str, messages: bool = False) -> set[Row]:
+    """The rows of one service at one commit."""
+    paths = git(repository, "ls-tree", "-r", "--name-only", ref).splitlines()
+    crates: dict[str, str] = {}
+    rows: set[Row] = set()
+    for path in source_files(paths):
+        folder, inside = path.split("/src/", 1)
+        if folder not in crates:
+            manifest = tomllib.loads(
+                git(repository, "show", f"{ref}:{folder}/Cargo.toml")
+            )
+            crates[folder] = manifest["package"]["name"].replace("-", "_")
+        rows |= {
+            ("file", path),
+            ("module", module_of(crates[folder], PurePosixPath(inside))),
+        }
+        if messages:
+            source = git(repository, "show", f"{ref}:{path}")
+            rows |= {("message", text) for text in messages_of(source)}
+    lock = tomllib.loads(git(repository, "show", f"{ref}:Cargo.lock"))
+    found = {package["name"].replace("-", "_") for package in lock["package"]}
+    return rows | {("crate", name) for name in found if CRATE.fullmatch(name)}
+
+
+def render(repositories: dict[str, Path], ref: str) -> str:
+    """The list as CSV: where it comes from first, then the names in order."""
+    rows: set[Row] = {("crate", name) for name in EXTRA_CRATES}
+    sources = []
+    for name, folder in sorted(repositories.items()):
+        commit = git(folder, "rev-parse", ref).strip()
+        sources.append(("source", f"{name}@{commit}"))
+        rows |= names_of(folder, commit, name in MESSAGES)
+    text = io.StringIO()
+    writer = csv.writer(text, lineterminator="\n")
+    writer.writerows([("kind", "name"), *sources, *sorted(rows)])
+    return text.getvalue()
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Write the list from the given checkouts."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--ref", default="HEAD")
+    parser.add_argument("--out", type=Path, default=LIST)
+    parser.add_argument("checkouts", nargs="+", type=Path, metavar="checkout")
+    args = parser.parse_args(argv)
+    text = render({path.name: path for path in args.checkouts}, args.ref)
+    args.out.write_text(text, encoding="utf-8")
+    print(f"{text.count(chr(10)) - 1} rows in {args.out}")
+    return 0
+
+
+if __name__ == "__main__":  # pragma: no cover
+    sys.exit(main())
