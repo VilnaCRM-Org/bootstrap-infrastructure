@@ -75,8 +75,7 @@ CRD_KIND = "CustomResourceDefinition"
 READ_VERBS = {"list", "watch"}
 API_PORT = 6443
 HOLDING = "holding-page"
-# May answer one exact path on the apex (docs/release-report.md); off until a service
-# without a public page goes to prod.
+# May answer one exact path on the apex (docs/release-report.md).
 REPORT = "release-report"
 GATEWAYS = {"test": "api-gateway-test", "prod": "api-gateway"}
 ROUTE_NAMESPACES = {

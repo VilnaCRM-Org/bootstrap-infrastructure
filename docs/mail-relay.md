@@ -4,8 +4,8 @@ Issues [#765](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/76
 [#774](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/774) (S39.14). `user-service` sends its mails
 (confirmation, password reset) through an SMTP relay on a free plan (ADR-50).
 
-**State on 2026-12-28:** the owner has a Brevo account with the domain `vilnacrm.com`. The DNS records of prod are switched
-on in `Pulumi.main.yaml` and wait for their apply. The SMTP key is sealed, but `user-service` does not use it yet. Test
+**State on 2026-12-29:** the owner has a Brevo account with the domain `vilnacrm.com`. The DNS records of prod are switched
+on in `Pulumi.main.yaml` and were applied on 2026-12-27 ([985](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/985)). The SMTP key is sealed, but `user-service` does not use it yet. Test
 sends no real mail: its mails end in the mail catcher.
 
 | Part | Where |

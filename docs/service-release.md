@@ -114,7 +114,7 @@ What the check cannot see:
 ## Promotion to prod
 
 `.github/workflows/promote.yml` runs on a [schedule](#when-the-workflows-run) and at the end of every `release-pr.yml` run, on its own switch `PROMOTION_AUTOMATION_ENABLED`. One run
-works for one service. The CRM and user-service have their own schedules. The CRM has its own switch `CRM_PROMOTION_AUTOMATION_ENABLED` and one host per
+works for one service. The CRM, user-service and api-gateway-service have their own schedules. The CRM has its own switch `CRM_PROMOTION_AUTOMATION_ENABLED` and one host per
 environment ([CRM launch](crm-launch.md)). user-service and api-gateway-service have [other gates](#a-service-without-a-public-page). This page
 describes the website. It decides
 whether the release that `main` names now may go to prod, and says which gate it does not pass. The job that decides holds
@@ -224,8 +224,8 @@ stops the next promotion, and it does not remove what runs.
 - Its chart is built on the library chart, so its gate is the one of the website: weights by traffic and `minRequestRate`. The
   synthetic load must be on in test **and** prod too, because no visitor reaches the gateway before its public name exists. The
   chart has no smoke test after the sync, so `healthy` in its report does not include one.
-- Its switch is `API_GATEWAY_PROMOTION_AUTOMATION_ENABLED`. Start it by the end of a `Release PR` run, or by hand with `service`
-  `api-gateway-service`. It has no schedule yet.
+- Its switch is `API_GATEWAY_PROMOTION_AUTOMATION_ENABLED`. It has a schedule of its own, and the end of a
+  `Release PR` run for it starts it too.
 - In the cluster it is called `api-gateway`: the Application, the namespace and the tenant file. The Rollout is `iam-gateway`.
 
 **Before its first promotion** test must have served an earlier release too, as for every service: the very first release has
@@ -495,7 +495,7 @@ has no pull request, so nothing after it can be released until `BASELINES` is mo
 ## Manual run
 
 A maintainer can start the workflow with optional inputs. One run serves one service: `service` names it, and without a
-choice it is `website`. For the CRM choose `crm`, and `user-service` for that service. The other backend services are in the list too, and are refused until their
+choice it is `website`. For the CRM choose `crm`, and `user-service` or `api-gateway-service` for those services. The other backend services are in the list too, and are refused until their
 [baseline](backend-launch.md#order-in-test) is set. `source-sha`
 releases that published commit of `main` instead of the newest one; it must still be newer than the released commit.
 A third one, `allow-stale-predecessor`, is only for [an urgent fix](#an-image-keeps-the-files-of-the-last-release).

@@ -33,14 +33,16 @@ CRONS = {
     "website": "3,18,33,48 * * * *",
     "crm": "10,25,40,55 * * * *",
     "user-service": "13,28,43,58 * * * *",
+    "api-gateway-service": "9,24,39,54 * * * *",
 }
 SERVICE_EXPR = (
     "inputs.service || ((github.event.schedule == '10,25,40,55 * * * *' "
     "|| github.event.workflow_run.display_title == 'Release PR crm') "
     "&& 'crm') || ((github.event.schedule == '13,28,43,58 * * * *' "
     "|| github.event.workflow_run.display_title == 'Release PR user-service') "
-    "&& 'user-service') || (github.event.workflow_run.display_title "
-    "== 'Release PR api-gateway-service' && 'api-gateway-service') || 'website'"
+    "&& 'user-service') || ((github.event.schedule == '9,24,39,54 * * * *' "
+    "|| github.event.workflow_run.display_title "
+    "== 'Release PR api-gateway-service') && 'api-gateway-service') || 'website'"
 )
 SWITCHES = {
     "api-gateway-service": "API_GATEWAY_PROMOTION_AUTOMATION_ENABLED",
@@ -208,6 +210,7 @@ def test_the_service_follows_the_cron_the_input_and_the_default() -> None:
         (crons[0], "", ""): "website",
         (crons[1], "", ""): "crm",
         (crons[2], "", ""): "user-service",
+        (crons[3], "", ""): "api-gateway-service",
         ("", "crm", ""): "crm",
         ("", "website", ""): "website",
         ("", "", "Release PR website"): "website",

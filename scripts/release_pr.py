@@ -86,7 +86,7 @@ MAX_FAILURES = 3
 # scheduled runs hours late or never. GitHub ends every job after 6 hours.
 LOOK_WAIT = 5 * 60 * 60
 # A look can cost about 80 requests, and one that finds nothing about 7. All runs of the
-# repository share 1000 an hour, so the looks of three services fit only because most of
+# repository share 1000 an hour, so the looks of four services fit only because most of
 # them find nothing.
 LOOK_PAUSE = 10 * 60
 
