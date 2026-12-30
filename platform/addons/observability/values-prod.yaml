@@ -67,8 +67,6 @@ services:
     namespace: api-gateway
 alertmanager:
   receiver: slack
-  # On until the message has arrived in Slack (docs/observability.md, "Slack", step 6).
-  testAlert: true
   slack:
     channel: "#platform-events"
 nodes:

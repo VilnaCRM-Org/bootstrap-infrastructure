@@ -13,10 +13,6 @@ cluster:
     enabled: true
   instances: 3
   synchronousStandbys: 1
-# pg-1 did not come back after two nodes were away on 2026-12-30. Take this out once it is.
-standbyRepair:
-  instance: pg-1
-  volumeUid: 58d72f3d-38fe-4dc7-b7ab-73fb926b4ea5
 databases:
   core:
     encryptedPassword: AgCKZNJPYE01cHjlE1v2BbrjUpBuX80eBN9MhvSfOcifBoKt3IwvNwqtZ807tNRfxWh2zCuDTE78V8mT9qnbL/D1RkdsMhNoDNtOfUhldNUubEqMufQSLoty3P2fku3zkKxtlkkWvkmOBhlDv0WysPM8PkjMopSF0Z9/6D6szVdCqX3K52TdlDETsXz9hjN0LM1odsenWjlCBTKfcuex4hqgUt9wCTprc8D32WklMRdeSDLEkCOS4MTuob0UZ86hdtD482KE8xkkpEiaSyxOcSN2h45O58B+urXNXidgk6dlMlcpjX/Tu3o8Fv7KegaBTDZw7lBtzaRRPFtapMkpvyYDe8howSWUygho/kZekHxr1FqMnXB585jZtqgzeYQkYlnAmGMG9zIvWNINlTvBSqRQZJNccwPWy26raY5jifN0yAY3mrFKCaN1ucZZSqiYLywY5+NETxlmFkCtl+okzb8w9v4iDSfrECpQfnBoXn93NrGS8Gzbxe1vDC9vEqY7Cbecfn0ObASy1SdPEKihvgR2l5X6dQB2jxaaN8aApWNdkEZjt05QYvS06cwHKyovSxM2vMaPPC0NXC9Uu44FTm8ftP0R9ZcYEWL+hdO0n7q4cfUBrh7BHYK2IAhMkpVJl1cgdE92GKssz8c2JLgwtj2z5n1AB38MuqGYJtrM6G/ogqqhqcUwfmd3e5nVEM6wgUYi7bTPpQDxUJH9YsEf85zMk+nNTODjaLWGfLS4r+TJGEIa3Cz3BwDIuJ2f7kS7iXg=  # owner step 4

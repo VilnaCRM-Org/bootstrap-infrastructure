@@ -283,7 +283,26 @@ tests:
           path: spec.jobTemplate.spec.template.spec.containers[0].securityContext
           value: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
 
+  # Read-only Service
+  - it: one instance has no Service for reads on a standby
+    values: [../values.yaml, ../values-test.yaml]
+    template: templates/cluster.yaml
+    documentSelector: {path: kind, value: Cluster}
+    asserts:
+      - equal: {path: spec.managed.services.disabledDefaultServices, value: [ro]}
+  - it: prod keeps the Service for reads on a standby
+    values: [../values.yaml, ../values-prod.yaml]
+    template: templates/cluster.yaml
+    documentSelector: {path: kind, value: Cluster}
+    asserts:
+      - notExists: {path: spec.managed}
+
   # Repair of a standby
+  - it: prod repairs no standby now
+    values: [../values.yaml, ../values-prod.yaml, on.yaml]
+    template: templates/standby-repair.yaml
+    asserts:
+      - hasDocuments: {count: 0}
   - it: no repair unless an instance is named
     values: [../values.yaml, ../values-test.yaml, on.yaml]
     template: templates/standby-repair.yaml

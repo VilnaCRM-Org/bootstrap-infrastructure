@@ -402,7 +402,15 @@ values file or into `configRawYaml`: Git is public.
 #### Slack
 
 The messages go to `#platform-events`, for test and prod alike. The add-on `alert-receiver` carries the sealed address, one
-for each cluster. Steps 1 to 3 and 5 are done for both. Step 6 is open: `testAlert` goes out again in a later change.
+for each cluster. Steps 1 to 6 are done for both, and `testAlert` is off.
+To test a receiver again, set it to `true` as in step 5 and take it out as in step 6. That changes only a rule and
+restarts no pod, so the age of the Alertmanager pod says nothing. If the message does not arrive in 10 minutes, check in
+this order:
+
+1. The Application `observability` is `Synced` to the commit with `testAlert: true`.
+2. The store answers the query `ALERTS{alertname="TestAlert"}` with `alertstate="firing"`. No answer means that vmalert
+   has not read or cannot evaluate the rule: look at the alert `RulesFail` and the pod of vmalert.
+3. The alert `NotificationsFail` does not fire. If it does, vmalert does not reach Alertmanager or Slack refuses the message.
 
 **What restarts:** only the pod of Alertmanager, once, at step 5. Rules are read again without a restart, so step 6 restarts
 nothing. While the pod starts, no message goes out, not even about a canary that waits. So start step 5 when no canary runs.

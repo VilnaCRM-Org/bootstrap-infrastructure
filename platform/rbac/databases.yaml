@@ -164,15 +164,14 @@ local: &all
       - kind: ServiceAccount
         name: barman-cloud
         namespace: databases
-test:
+test: &on
   - *base1
   - *base2
   - *base3
   - *base4
   - *base5
   - *base6
-  - &tls1
-    apiVersion: rbac.authorization.k8s.io/v1
+  - apiVersion: rbac.authorization.k8s.io/v1
     kind: Role
     metadata:
       name: tls-copy
@@ -182,8 +181,7 @@ test:
         resources: [secrets]
         resourceNames: [pg-server-tls]
         verbs: [create, patch]
-  - &tls2
-    apiVersion: rbac.authorization.k8s.io/v1
+  - apiVersion: rbac.authorization.k8s.io/v1
     kind: RoleBinding
     metadata:
       name: tls-copy
@@ -196,45 +194,4 @@ test:
       - kind: ServiceAccount
         name: tls-copy
         namespace: databases
-# Also the Job of `standbyRepair`: it may mark the one Pod pg-1, and delete nothing. It goes
-# with the switch in values-prod.yaml.
-prod:
-  - *base1
-  - *base2
-  - *base3
-  - *base4
-  - *base5
-  - *base6
-  - *tls1
-  - *tls2
-  - apiVersion: rbac.authorization.k8s.io/v1
-    kind: Role
-    metadata:
-      name: standby-repair
-      namespace: databases
-    rules:
-      - apiGroups: ['']
-        resources: [pods]
-        resourceNames: [pg-1]
-        verbs: [get, patch]
-      - apiGroups: ['']
-        resources: [persistentvolumeclaims]
-        resourceNames: [pg-1]
-        verbs: [get]
-      - apiGroups: [postgresql.cnpg.io]
-        resources: [clusters]
-        resourceNames: [pg]
-        verbs: [get]
-  - apiVersion: rbac.authorization.k8s.io/v1
-    kind: RoleBinding
-    metadata:
-      name: standby-repair
-      namespace: databases
-    roleRef:
-      apiGroup: rbac.authorization.k8s.io
-      kind: Role
-      name: standby-repair
-    subjects:
-      - kind: ServiceAccount
-        name: standby-repair
-        namespace: databases
+prod: *on

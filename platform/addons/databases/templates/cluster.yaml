@@ -27,6 +27,12 @@ spec:
   enableSuperuserAccess: false
   # With one instance it would block every drain of the node.
   enablePDB: {{ gt (int $cluster.instances) 1 }}
+  {{- if eq (int $cluster.instances) 1 }}
+  # Without a standby the Service `pg-ro` has no endpoint and shows as an issue.
+  managed:
+    services:
+      disabledDefaultServices: [ro]
+  {{- end }}
   bootstrap:
     initdb:
       dataChecksums: true

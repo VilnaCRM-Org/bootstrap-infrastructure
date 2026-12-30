@@ -284,6 +284,9 @@ the plugin. So prod keeps two of them ([Second CoreDNS pod](cluster-dns.md)).
 `DatabaseStandbyNotStreaming` fires, or the cluster stays in the phase *Waiting for the
 instances to become active*, while the primary and the other standby are healthy. Writes go
 on, but with one more loss they stop. First give the standby 30 minutes: it may still replay.
+Also check that no older sync of the Application `databases` is still running: no newer commit
+starts before it ends. If one is, end it as described under
+[It never ends](runbooks/stuck-application.md#it-never-ends).
 
 Then rebuild it through git, in `values-prod.yaml`:
 
@@ -294,8 +297,9 @@ standbyRepair:
   volumeUid: 00000000-0000-0000-0000-000000000000
 ```
 
-1. Add the same `Role` and `RoleBinding` to `prod` in `platform/rbac/databases.yaml`, open a
-   pull request and merge it. **This deletes the data of that instance.**
+1. Give `prod` in `platform/rbac/databases.yaml` its own list with the `Role` and `RoleBinding`
+   `standby-repair` of that instance (`git show 60680670a -- platform/rbac/databases.yaml` shows
+   them), open a pull request and merge it. **This deletes the data of that instance.**
 2. The Job `standby-repair` stops with an error unless the instance is not a primary and has
    not been ready for 30 minutes, all others are healthy, and archive and last backup are good.
 3. It then sets `alpha.cnpg.io/unrecoverable` on the Pod. The operator deletes the Pod and its
@@ -307,6 +311,9 @@ nothing to it. If the Job fails, the sync stops before the cluster: correct or r
 
 The annotation is documented by CloudNativePG as experimental. Do not lower `instances`
 instead: the operator chooses which instance goes.
+
+First real use: 2026-12-30, `pg-1` in prod. The clone took about 20 seconds, and at 11:32 UTC
+both standbys streamed.
 
 ## Backups and point-in-time restore
 
