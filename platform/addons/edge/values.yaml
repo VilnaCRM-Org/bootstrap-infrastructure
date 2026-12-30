@@ -51,6 +51,24 @@ shadow:
     limits:
       memory: 64Mi
 
+# The web application firewall: Coraza with the OWASP Core Rule Set (S36.7,
+# docs/edge-waf.md). Traefik asks it about every request of `web`, `websecure` and `load`.
+# Off by default. It needs the values of tests/values/waf.yaml as well; the render fails
+# without them, and with a part of them while it is off.
+waf:
+  enabled: false
+  # detect only writes a line for a request that the rules refuse. block answers it with 403.
+  mode: detect
+  # registry/name:tag@sha256:<digest> of components/edge-waf.
+  image: ""
+  replicas: 1
+  resources:
+    requests:
+      cpu: 50m
+      memory: 48Mi
+    limits:
+      memory: 96Mi
+
 apiServer:
   # WireGuard address of every k3s server, set per environment.
   cidrs: []

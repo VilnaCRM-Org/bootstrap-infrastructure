@@ -206,7 +206,7 @@ test-flag-events: ## Run the pipeline and the alerts of the prepared chart flag-
 	docker run --rm --network none -v "$(CURDIR)/$(FLAG_EVENTS):/chart:ro" $(VMALERT_TOOL_IMAGE) \
 		unittest --files=/chart/tests/alerts.yaml
 
-test-platform-tenancy: ## Render and check the tenancy chart and catalog (TN001-TN017) with the pinned helm, on the repository and the fixture catalog, and the Argo CD render priority (PT013) and the Prometheus operator CRDs (PT016); unit-test every add-on chart that has a tests directory with helm-unittest, and the observability and flags rules with vmalert-tool; test the proxy of the uptime page in its image; check that every metric of the alerts and dashboards is collected and that the requests fit the memory budget; check the enabled edge render (ED001-ED012).
+test-platform-tenancy: ## Render and check the tenancy chart and catalog (TN001-TN017) with the pinned helm, on the repository and the fixture catalog, and the Argo CD render priority (PT013) and the Prometheus operator CRDs (PT016); unit-test every add-on chart that has a tests directory with helm-unittest, and the observability and flags rules with vmalert-tool; test the proxy of the uptime page in its image; check that every metric of the alerts and dashboards is collected and that the requests fit the memory budget; check the enabled edge render (ED001-ED013).
 	$(MAKE) test-platform-logs
 	$(MAKE) test-platform-logs-start
 	$(MAKE) test-platform-metrics-view
@@ -324,6 +324,16 @@ test-github-verify: ## Check and test the metric plugin github-verify with the r
 	cd components/github-verify && test -z "$$(gofmt -l . | tee /dev/stderr)"
 	cd components/github-verify && go vet ./...
 	cd components/github-verify && CGO_ENABLED=1 go test -race ./...
+
+.PHONY: test-edge-waf prove-edge-waf
+test-edge-waf: ## Check and test the web application firewall with its request samples (needs Go and a C compiler).
+	cd components/edge-waf && test -z "$$(gofmt -l . | tee /dev/stderr)"
+	cd components/edge-waf && go vet -tags no_fs_access ./...
+	cd components/edge-waf && CGO_ENABLED=1 go test -race -tags no_fs_access ./...
+
+prove-edge-waf: ## Prove detection, blocking, the log and the ways to fail of the firewall behind the real Traefik (needs Docker and helm).
+	docker build -t edge-waf:e2e components/edge-waf
+	uv run python tests/docker/edge-waf/prove.py --image edge-waf:e2e
 
 test-ab-analysis: ## Check and test the A/B analysis job (needs rustup).
 	cd components/ab-analysis && cargo fmt --check

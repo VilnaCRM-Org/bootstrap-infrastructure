@@ -198,6 +198,10 @@ jobs:
         if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.components == 'true') }}
         run: make test-github-verify
 
+      - name: Test the web application firewall
+        if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.components == 'true') }}
+        run: make test-edge-waf
+
       - name: Test the A/B analysis job
         if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.components == 'true') }}
         run: make test-ab-analysis

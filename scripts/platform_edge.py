@@ -2,9 +2,9 @@
 """Checks of the edge add-on ``platform/addons/edge`` (S3.1, S4.10).
 
 ``check`` renders the add-on with ``enabled: true`` for test and prod, whatever the
-committed values say, and reports rules ED001 to ED012. It renders each
-environment three times: plain, with the entry point of the synthetic load and with the
-HTTPS listeners of S3.2, which are off everywhere so far. ``e2e`` is a
+committed values say, and reports rules ED001 to ED013. It renders each
+environment several times: plain, with the entry point of the synthetic load, and with
+each part that is off so far, such as the HTTPS listeners and the firewall. ``e2e`` is a
 phase of ``platform_tree.py e2e``. It enables the add-ons as docs/edge.md does: a
 commit to the repository that Argo CD follows turns on the namespaces, a second one
 the edge and the holding page. Both must become Synced and Healthy. Then it requests
@@ -43,6 +43,11 @@ TLS_VALUES = f"{CHART}/tests/values/origin-tls.yaml"
 API_VALUES = f"{CHART}/tests/values/api-host.yaml"
 SHADOW_VALUES = f"{CHART}/tests/values/shadow.yaml"
 GUARD = "shadow-guard"
+WAF_VALUES = f"{CHART}/tests/values/waf.yaml"
+WAF = "edge-waf"
+WAF_PORT = 8080
+WAF_CHAIN = ["waf-share@file", "waf-room@file", "waf@file"]
+ARGUMENTS = "additionalArguments"
 # The project gets the kind together with the guard (docs/shadow-canary.md).
 GUARD_KINDS = {("bitnami.com", "SealedSecret")}
 TLS_SECRET = "origin-tls"  # nosec B105 - the name of a Secret
@@ -433,17 +438,23 @@ def _metrics_problems(docs: Docs) -> Iterator[str]:
         yield f"Service traefik-metrics must be ClusterIP with only {METRICS_PORT}"
 
 
-def _egress_problems(docs: Docs) -> Iterator[str]:
-    """ED004: egress is DNS, single API servers, the route namespaces and the guard."""
-    egress = _list(_dig(_find(docs, "NetworkPolicy"), "spec", "egress"))
-    guard = [
+def _helper_ways(docs: Docs) -> list[dict[str, Any]]:
+    """The egress to the programs beside Traefik that are on."""
+    return [
         {
-            "to": [{"podSelector": {"matchLabels": {"app.kubernetes.io/name": GUARD}}}],
-            "ports": _tcp(WEB_PORT),
+            "to": [{"podSelector": {"matchLabels": {"app.kubernetes.io/name": name}}}],
+            "ports": _tcp(port),
         }
+        for name, port in ((GUARD, WEB_PORT), (WAF, WAF_PORT))
+        if _find(docs, "Deployment", name)
     ]
-    if egress[3:] != (guard if _guarded(docs) else []):
-        yield f"after the third egress rule only TCP {WEB_PORT} to {GUARD} may follow"
+
+
+def _egress_problems(docs: Docs) -> Iterator[str]:
+    """ED004: egress is DNS, the API servers, the route namespaces and two helpers."""
+    egress = _list(_dig(_find(docs, "NetworkPolicy"), "spec", "egress"))
+    if egress[3:] != _helper_ways(docs):
+        yield f"after the third egress rule only {GUARD} and {WAF} may follow, if on"
     if len(egress) < 3:
         yield f"egress must have at least 3 rules, got {len(egress)}"
         return
@@ -492,6 +503,40 @@ def _closed_guard_problems(docs: Docs) -> Iterator[str]:
 
 def _images(spec: Any) -> list[Any]:
     return [item.get("image") for item in _list(_dig(spec, "containers"))]
+
+
+def _options(docs: Docs, option: str) -> list[str]:
+    """The values of one option of Traefik."""
+    arguments = [str(item).partition("=") for item in _arguments(docs)]
+    return [value for name, _equals, value in arguments if name == option]
+
+
+def _waf_problems(docs: Docs) -> Iterator[str]:
+    """ED013: the firewall sees every request, and only Traefik can reach it."""
+    on = bool(_find(docs, "Deployment", WAF))
+    served = {name for _port, name in _entry_points(docs)}
+    for name in sorted(served & {"web", "websecure", LOAD}):
+        chains = _options(docs, f"--entryPoints.{name}.http.middlewares")
+        asked = ",".join(WAF_CHAIN) in ",".join(chains)
+        if asked is not on:
+            yield f"the entry point {name} must ask {WAF} exactly while it is on"
+    # Whoever reaches this entry point could write lines into the log of the firewall.
+    addresses = _options(docs, "--entryPoints.waf.address")
+    if addresses != ["127.0.0.1:8002/tcp"] * on:
+        yield "the entry point waf must exist only with the firewall, on 127.0.0.1"
+    if on:
+        yield from _closed_waf_problems(docs)
+
+
+def _closed_waf_problems(docs: Docs) -> Iterator[str]:
+    """ED013: the firewall has no way out, and only Traefik has a way in."""
+    if _dig(_find(docs, "Service", WAF), "spec", "type") != "ClusterIP":
+        yield f"the Service {WAF} must be ClusterIP"
+    policy = _dig(_find(docs, "NetworkPolicy", WAF), "spec")
+    traefik = {"podSelector": {"matchLabels": _pod_selector(docs)}}
+    rules = (_dig(policy, "ingress"), _dig(policy, "egress"))
+    if rules != ([{"from": [traefik], "ports": _tcp(WAF_PORT)}], []):
+        yield f"only Traefik may reach {WAF}, on TCP {WAF_PORT}, and it nobody"
 
 
 def _guard_project(guarded: bool, project: Any) -> list[pt.Finding]:
@@ -680,6 +725,7 @@ def findings(
         ("ED010", _load_problems(docs, load)),
         ("ED011", _guard_problems(docs)),
         ("ED012", _address_problems(docs)),
+        ("ED013", _waf_problems(docs)),
     ]
     if env == "prod":
         # Prod holds every kind; test has no PodDisruptionBudget.
@@ -748,6 +794,31 @@ def _shadow_values(root: Path, env: str) -> dict[str, Any]:
     return pt._merge(_plain_values(False), values)
 
 
+def _waf_values(root: Path) -> dict[str, Any]:
+    """The values that turn on the firewall, with the entry point of the load."""
+    return pt._merge(_plain_values(True), pt._load_yaml_file(root / WAF_VALUES))
+
+
+def _beside_waf(root: Path, env: str, values: dict[str, Any]) -> dict[str, Any]:
+    """Add the firewall to the lists of ``values`` where the environment has it on.
+
+    Helm replaces a list as a whole, so a file for one part would take it out again.
+    """
+    if not _dig(_addon_values(root, ADDON, env), "waf", "enabled"):
+        return values
+    more = pt._load_yaml_file(root / WAF_VALUES)[TRAEFIK]
+    traefik = values[TRAEFIK]
+    if ARGUMENTS in traefik:
+        both = [*dict.fromkeys([*traefik[ARGUMENTS], *more[ARGUMENTS]])]
+        values = pt._merge(values, {TRAEFIK: {ARGUMENTS: both}})
+    for name in traefik["ports"]:
+        used = _list(_dig(traefik, "ports", name, "http", "middlewares"))
+        if used and WAF_CHAIN[-1] not in used:
+            chain = {"middlewares": [used[0], *WAF_CHAIN, *used[1:]]}
+            values = pt._merge(values, {TRAEFIK: {"ports": {name: {"http": chain}}}})
+    return values
+
+
 def _report_values(root: Path, env: str) -> dict[str, Any]:
     """Return the values that let the release report answer on the apex."""
     values = _addon_values(root, ADDON, env)
@@ -774,20 +845,23 @@ def run_check(root: Path, helm: str, runner: pt.Runner) -> list[pt.Finding]:
     found = []
     guarded = False
     for env in CHECKED_ENVIRONMENTS:
-        for load in (False, True):
-            docs = render(helm, root, env, ADDON, runner, _plain_values(load))
-            found += findings(env, docs, pin, project, load)
-            guarded = guarded or _guarded(docs)
-        docs = render(helm, root, env, ADDON, runner, _shadow_values(root, env))
-        found += findings(env, docs, pin, project)
-        docs = render(helm, root, env, ADDON, runner, _tls_values(root))
-        found += findings(env, docs, pin, project, tls=True)
-        docs = render(helm, root, env, ADDON, runner, _report_values(root, env))
-        found += findings(env, docs, pin, project, load=True)
+        variants: list[tuple[dict[str, Any], dict[str, bool]]] = [
+            (_plain_values(False), {}),
+            (_plain_values(True), {"load": True}),
+            (_shadow_values(root, env), {}),
+            (_waf_values(root), {"load": True}),
+            (_tls_values(root), {"tls": True}),
+            (_report_values(root, env), {"load": True}),
+        ]
         if env == "prod":
             api = pt._merge(_plain_values(True), pt._load_yaml_file(root / API_VALUES))
-            docs = render(helm, root, env, ADDON, runner, api)
-            found += findings(env, docs, pin, project, load=True)
+            variants.append((api, {"load": True}))
+        for number, (values, switches) in enumerate(variants):
+            more = _beside_waf(root, env, values)
+            docs = render(helm, root, env, ADDON, runner, more)
+            found += findings(env, docs, pin, project, **switches)
+            # Only the first two show what the environment itself has.
+            guarded = guarded or (number < 2 and _guarded(docs))
         for addon in (HOLDING, REPORT):
             page = render(helm, root, env, addon, runner)
             found += [

@@ -1,0 +1,113 @@
+suite: web application firewall (S36.7)
+values: [../values.yaml, ../values-prod.yaml, values/waf.yaml]
+release: {name: edge, namespace: edge}
+tests:
+  - it: starts in detection mode, hardened, with bounded memory and one CPU
+    template: templates/waf.yaml
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].args
+          value: ["--listen=:8080", "--mode=detect", "--max-body=65536", "--hosts=api.vilnacrm.com,app.vilnacrm.com,vilnacrm.com,www.vilnacrm.com"]
+      - equal:
+          path: spec.template.spec.containers[0].env
+          value: [{name: GOMAXPROCS, value: "1"}, {name: GOMEMLIMIT, value: 70MiB}]
+      - equal:
+          path: spec.template.spec.containers[0].resources
+          value: {requests: {cpu: 50m, memory: 48Mi}, limits: {memory: 96Mi}}
+      - equal: {path: spec.template.spec.automountServiceAccountToken, value: false}
+      - equal: {path: 'spec.template.spec.containers[0].securityContext.readOnlyRootFilesystem', value: true}
+      - notExists: {path: spec.template.spec.topologySpreadConstraints}
+
+  - it: spreads two replicas over the nodes
+    template: templates/waf.yaml
+    set: {waf.replicas: 2}
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - equal: {path: spec.replicas, value: 2}
+      - equal: {path: 'spec.template.spec.topologySpreadConstraints[0].topologyKey', value: kubernetes.io/hostname}
+
+  - it: is reached by Traefik only and reaches nothing
+    template: templates/waf.yaml
+    documentSelector: {path: kind, value: NetworkPolicy}
+    asserts:
+      - equal: {path: spec.egress, value: []}
+      - equal:
+          path: spec.ingress
+          value:
+            - from:
+                - podSelector:
+                    matchLabels: {app.kubernetes.io/name: traefik, app.kubernetes.io/instance: edge-edge}
+              ports: [{protocol: TCP, port: 8080}]
+
+  - it: Traefik asks it for visitors and for the load, and may reach it
+    template: charts/traefik/templates/deployment.yaml
+    asserts:
+      - contains: {path: 'spec.template.spec.containers[0].args', content: "--entryPoints.web.http.middlewares=drop-forwarded@file,waf-share@file,waf-room@file,waf@file"}
+      - contains: {path: 'spec.template.spec.containers[0].args', content: "--entryPoints.load.http.middlewares=drop-forwarded@file,waf-share@file,waf-room@file,waf@file,drop-client-address@file"}
+      - contains: {path: 'spec.template.spec.containers[0].args', content: "--entryPoints.waf.address=127.0.0.1:8002/tcp"}
+      - contains: {path: 'spec.template.spec.containers[0].args', content: "--ping=true"}
+  - it: the policy of Traefik has the way to it
+    template: templates/networkpolicy.yaml
+    asserts:
+      - contains:
+          path: spec.egress
+          content:
+            to: [{podSelector: {matchLabels: {app.kubernetes.io/name: edge-waf}}}]
+            ports: [{protocol: TCP, port: 8080}]
+
+  - it: blocks only when it is told to
+    template: templates/waf.yaml
+    set: {waf.mode: block}
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - contains: {path: 'spec.template.spec.containers[0].args', content: --mode=block}
+
+  - it: refuses an unknown mode
+    set: {waf.mode: other}
+    asserts:
+      - failedTemplate: {errorMessage: waf.mode must be detect or block}
+  - it: refuses an image without a digest
+    set: {waf.image: "ghcr.io/vilnacrm-org/edge-waf:v0.1.0"}
+    asserts:
+      - failedTemplate: {errorPattern: waf.image must be}
+  - it: refuses to fail closed
+    set: {traefik.providers.file.content.http.middlewares.waf-open.errors.service: noop@internal}
+    asserts:
+      - failedTemplate: {errorPattern: "needs the file provider values of tests/values/waf.yaml, unchanged"}
+  - it: refuses bodies without a limit of requests
+    set: {traefik.ports.web.http.middlewares: [drop-forwarded@file, waf@file], traefik.ports.load.http.middlewares: [drop-forwarded@file, waf@file, drop-client-address@file]}
+    asserts:
+      - failedTemplate: {errorPattern: traefik.ports.web must start with the middlewares drop-forwarded@file}
+  - it: refuses a Traefik without room for the bodies
+    set: {traefik.resources.limits.memory: 256Mi}
+    asserts:
+      - failedTemplate: {errorPattern: traefik.resources.limits.memory must be at least 512Mi}
+  - it: refuses to run without a pod
+    set: {waf.replicas: 0}
+    asserts:
+      - failedTemplate: {errorPattern: waf.replicas must be at least 1}
+  - it: refuses to run without a memory limit
+    set: {waf.resources.limits: null}
+    asserts:
+      - failedTemplate: {errorPattern: waf.resources.limits.memory must be at least 96Mi}
+  - it: refuses a memory limit that is too small
+    set: {waf.resources.limits.memory: 64Mi}
+    asserts:
+      - failedTemplate: {errorPattern: waf.resources.limits.memory must be at least 96Mi}
+  - it: refuses an entry point without it
+    set: {traefik.ports.web.http.middlewares: [drop-forwarded@file], traefik.ports.load.http.middlewares: [drop-forwarded@file, drop-client-address@file]}
+    asserts:
+      - failedTemplate: {errorPattern: traefik.ports.web must start with the middlewares drop-forwarded@file}
+  - it: refuses the load without it
+    set: {traefik.ports.load.http.middlewares: [drop-forwarded@file, drop-client-address@file]}
+    asserts:
+      - failedTemplate: {errorPattern: traefik.ports.load must treat request headers}
+  - it: refuses parts of it while it is off
+    set: {waf.enabled: false, traefik.additionalArguments: []}
+    asserts:
+      - failedTemplate: {errorPattern: "has parts of the firewall, and waf.enabled is false"}
+  - it: refuses its entry point while it is off
+    set: {waf.enabled: false}
+    asserts:
+      - failedTemplate: {errorPattern: "traefik.additionalArguments must be \\[\\]"}

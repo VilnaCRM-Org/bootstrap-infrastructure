@@ -86,4 +86,14 @@ spec:
         - protocol: TCP
           port: 8000
     {{- end }}
+    {{- if .Values.waf.enabled }}
+    # The web application firewall.
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: edge-waf
+      ports:
+        - protocol: TCP
+          port: 8080
+    {{- end }}
 {{- end }}

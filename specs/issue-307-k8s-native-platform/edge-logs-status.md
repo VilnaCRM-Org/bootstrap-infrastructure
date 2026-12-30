@@ -13,10 +13,10 @@ and in the pre-apply guard. Memory is per node; M is measured, E is an estimate.
 | S9.3 logs | line with trace id searchable | on, not yet seen to work | add-on `platform/addons/logs`, on in test and prod, tested in a local k3s. The owner approved the Pod Security level on 2026-12-28 (proposal 9). Not seen on the cluster of test yet. System logs are not collected (proposal 10) | store 10 to 28 MiB, 156 in a burst (M), one node only |
 | | from the text of the story: the store takes the push of the API gateway | partly | the owner decided against the push. Network rule `gateway.enabled` for the reading of `iam-control`, on in test and refused in prod; a query of its form worked with the store (M). Needs changes in api-gateway-service (`docs/edge-and-logs.md`, "Let the API gateway read") | not measured under its load |
 | | Vector down: pods go on, alert | prepared | pod kept running, lines caught up, also from a rotated file; alert rule tested, but no alert reaches a person yet (`docs/observability.md`) | Vector 60 MiB, 171 in a burst (M), every node |
-| S36.7 WAF | probe gets 403 and a log line | partly | the free managed rules of Cloudflare are on (S36.9); own probe rule prepared; the line comes with S36.10 | 0 |
-| | sign-up and sign-in not blocked | partly | a set of addresses of visitors, sign-in and sign-up passes the own rule in a unit test, and the rule never reads a body; the run of the e2e suite needs the backend | 0 |
+| S36.7 WAF | probe gets 403 and a log line | partly | the free managed rules of Cloudflare are on (S36.9). Coraza is prepared in detection mode (`docs/edge-waf.md`); `make prove-edge-waf` shows the line, and the 403 in blocking mode | 0 |
+| | sign-up and sign-in not blocked | partly | a set of addresses of visitors, sign-in and sign-up passes the own rule in a unit test, and the rule never reads a body; the samples of Coraza have both and pass; the run of the e2e suite needs the backend | 0 |
 | | ADR says why the edge inspects all hosts, and that the gateway rules stay | partly | ADR-43 and ADR-27 say the first; no ADR says the second (proposal 1) | 0 |
-| | inside the memory budget | waits | decided on 2026-12-27: no Coraza before the first backend is live. Coraza with the core rules: 77 MiB in a native program (M), more as a Traefik plugin (E); ADR-27 plans 0.35 GB in prod (E) | 77 MiB or more for each Traefik pod |
+| | inside the memory budget | partly | fits in test; prod needs about 100 MB more for the share of `edge` before the switch-on | 41 MiB, 70 in a flood (M), for each pod; requests 48 |
 | S36.8 limits | 429 above 10000 in 5 minutes | partly | prepared as 333 in 10 seconds, blocked for 10 seconds; the Free plan has no longer window | 0 |
 | | 9999 in 5 minutes not limited | partly | true when spread out (333.3 in 10 seconds just touches the limit); a burst above 333 in 10 seconds is limited | 0 |
 | | own limit per client address | prepared | Cloudflare counts the visitor's address, not the tunnel's | 0 |
@@ -70,8 +70,8 @@ existing token gets a new right. The names of the rights are those of the dashbo
 
 ## Proposals for the owner
 
-1. **S36.7: no Coraza now. Decided by the owner on 2026-12-27: wait until the first backend is
-   live.** Still open: the own probe rule (`probeBlock`), recommended as the next step after the
+1. **S36.7: no Coraza before the first backend is live. Decided by the owner on 2026-12-27.** Since 2026-12-29 it is prepared and
+   off (`docs/edge-waf.md`). Still open: the own probe rule (`probeBlock`), recommended as the next step after the
    country block. The free managed rules stay. Look at Coraza again when the first backend that takes input is served, because then an exact rule
    set and the sign-in test set mean something. This changes ADR-27, which should then also say
    that the rules of the gateway stay as a second layer.

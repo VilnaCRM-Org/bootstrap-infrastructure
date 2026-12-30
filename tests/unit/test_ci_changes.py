@@ -382,6 +382,7 @@ def test_component_steps_run_only_for_a_pull_request_that_changes_them():
         "make test-github-verify": components,
         "make test-ab-analysis": components,
         "make test-alert-bridge": components,
+        "make test-edge-waf": components,
     }
 
 

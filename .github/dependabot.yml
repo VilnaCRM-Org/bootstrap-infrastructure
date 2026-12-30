@@ -73,7 +73,9 @@ updates:
     cooldown:
       default-days: 14
   - package-ecosystem: "gomod"
-    directory: "/components/github-verify"
+    directories:
+      - "/components/edge-waf"
+      - "/components/github-verify"
     schedule:
       interval: "weekly"
     commit-message:

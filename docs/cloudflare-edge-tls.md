@@ -107,7 +107,7 @@ In test, before and after the first `up` with `edgeTls.enabled: true`, run the p
 negative control for this program. Afterwards every check passes on both hosts. If
 `waf-blocks` changes from 403 to another status, the `up` took protection away.
 `byCloudflare` cannot tell a WAF block from an origin 403 passed through
-Cloudflare; the origin (Traefik) has no WAF until S36.7.
+Cloudflare; the origin (Traefik) has no WAF until [S36.7](edge-waf.md) is on.
 
 A `handshake failure` alert also comes back for an unknown SNI, so
 `tls11-refused` alone is not proof for a host without a Cloudflare
