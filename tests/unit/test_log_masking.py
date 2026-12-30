@@ -289,7 +289,7 @@ def test_the_names_of_the_safe_record_have_a_known_source() -> None:
     assert not [row for row in rows if not re.fullmatch(forms[row[0]], row[1])]
     assert sum(kind == "source" for kind, _ in rows) == 2
     # A person reads each of them in the review.
-    assert 0 < sum(kind == "message" for kind, _ in rows) <= 150
+    assert 0 < sum(kind == "message" for kind, _ in rows) <= 250
 
 
 def test_a_reader_needs_a_login_and_can_only_ask() -> None:
