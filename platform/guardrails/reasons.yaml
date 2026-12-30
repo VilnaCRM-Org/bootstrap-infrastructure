@@ -545,8 +545,8 @@ workloads:
     object: VMAlertmanager/metrics
     allow: [single-replica]
     reason: >-
-      Two pods must find each other on port 9094, or each one sends every message. Nobody is
-      notified in prod yet; do it together with the receiver, for 50 MB more.
+      Two pods must find each other on port 9094, with network rules of their own, or each one
+      sends every message. When its node is lost, no message goes out until the pod runs again.
   - addon: observability
     object: Deployment/kube-state-metrics
     allow: [single-replica]
