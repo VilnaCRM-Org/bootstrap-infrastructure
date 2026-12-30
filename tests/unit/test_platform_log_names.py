@@ -151,6 +151,26 @@ def test_operations_come_only_from_calls_that_make_a_failure() -> None:
     }
 
 
+@pytest.mark.parametrize(
+    "source",
+    [
+        '/* caused_by("not.a.failure", one) */',
+        '/* a /* nested */ caused_by("not.a.failure", one) */',
+        'call(); // caused_by("not.a.failure", one)',
+        '/// caused_by("not.a.failure", one)',
+        """let a = r#"caused_by("not.a.failure", one)"#;""",
+        r'let a = "caused_by(\"not.a.failure\", one)";',
+        '// let operation = "not.a.failure";',
+        '/* no end caused_by("not.a.failure", one)',
+    ],
+)
+def test_a_call_in_a_comment_or_a_string_is_no_failure(source: str) -> None:
+    assert names.operations_of(source) == set()
+    after = f'{source}\n*/ failure("kafka.metadata", one);'
+    if "no end" not in source and "nested" not in source:
+        assert names.operations_of(after) == {"kafka.metadata"}
+
+
 def test_only_the_gateway_has_operations(checkout: Path, tmp_path: Path) -> None:
     made = 'fn f() { failure("kafka.metadata", one); }'
     (checkout / "crates/user/domain/src/lib.rs").write_text(made, encoding="utf-8")

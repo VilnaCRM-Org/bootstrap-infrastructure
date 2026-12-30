@@ -45,6 +45,8 @@ NEXT = re.compile(
     r"|(?P<failure>(?<![\w:])(?:shared_logging::)?log_failure!\()",
     re.DOTALL,
 )
+# A string, or the start of a comment.
+ASIDE = re.compile(rf"{QUOTED}|//[^\n]*|(?P<comment>/\*)", re.DOTALL)
 # One of these, a comment, or one other sign.
 PIECE = re.compile(rf"{QUOTED}|//[^\n]*|/\*.*?\*/|.", re.DOTALL)
 # A text that is the name of a constant or of a variable, alone or in a string.
@@ -158,9 +160,22 @@ def messages_of(source: str) -> set[str]:
     return found
 
 
+def code_of(source: str) -> str:
+    """The source without its comments and without the text of its raw strings."""
+    kept, place = [], 0
+    while match := ASIDE.search(source, place):
+        kept.append(source[place : match.start()])
+        place = match.end()
+        if match["comment"]:
+            place = comment_end(source, place)
+        elif match.group()[0] in "\"'":
+            kept.append(match.group())
+    return "".join([*kept, source[place:]])
+
+
 def operations_of(source: str) -> set[str]:
-    """The operations of the failures in one file. A comment does not count."""
-    code = re.sub(r"^\s*//.*$", "", source, flags=re.MULTILINE)
+    """The operations of the failures in one file, not in comments or raw strings."""
+    code = code_of(source)
     used = set(re.findall(r"\b(?:caused_by|of_kind)\(\s*(\w+),", code))
     named = {
         text
