@@ -1382,8 +1382,8 @@ cosign on the runner.
 | 0.9.0 | `sha256:df92899a9707d96e6ab42e6a4e88a7c472ee6a54dee3e235fccc927bf0a4ba11` | Adds `kafka` |
 | 0.9.1 | `sha256:b5f4060147d1d749922d2b9bcfa29d3c5abe81973d9fda18e1fc99231324f671` | Only for a service with the class `databases`; the others need no upgrade |
 | 0.12.0 | `sha256:4708df543b4864fe5f8c3cfbb817e7a569d3de3fc4771c3dcbae6ea9d3f8995f` | The one of user-service |
-| 0.13.0 | `sha256:c749e98e09d4971d5d1e41fc2922280ff9f83dc8cd91816ad046bdccb78c3b4a` | The current one, read from GHCR on 2026-12-27. Only for a service with `metrics.serviceMonitor.enabled`: the platform refuses the older ServiceMonitor |
-| 0.14.0 | In the summary of the publish job after the merge | For a service with `migration` or `kafka`: [Upgrade to 0.14.0](#upgrade-to-0140) |
+| 0.13.0 | `sha256:c749e98e09d4971d5d1e41fc2922280ff9f83dc8cd91816ad046bdccb78c3b4a` | Only for a service with `metrics.serviceMonitor.enabled`: the platform refuses the older ServiceMonitor |
+| 0.14.0 | `sha256:2d5a9725acbf3f3eb7596515677d664ad09e9b03781430ff8bbdff59ac2b94b1` | Read from GHCR on 2026-12-29. For a service with `migration` or `kafka`: [Upgrade to 0.14.0](#upgrade-to-0140) |
 | 0.15.0 | In the summary of the publish job after the merge | For a service with the [gateway check](gateway-check.md) |
 
 A published version never changes. A service moves to a newer one with a pull request of
