@@ -161,20 +161,21 @@ def messages_of(source: str) -> set[str]:
 
 
 def code_of(source: str) -> str:
-    """The source without its comments and without the text of its raw strings."""
+    """The source without comments, and with no string but names of operations."""
     kept, place = [], 0
     while match := ASIDE.search(source, place):
         kept.append(source[place : match.start()])
         place = match.end()
         if match["comment"]:
             place = comment_end(source, place)
-        elif match.group()[0] in "\"'":
-            kept.append(match.group())
+        elif not match.group().startswith("//"):
+            name = re.fullmatch(OPERATION, match.group())
+            kept.append(name.group() if name else '""')
     return "".join([*kept, source[place:]])
 
 
 def operations_of(source: str) -> set[str]:
-    """The operations of the failures in one file, not in comments or raw strings."""
+    """The operations of the failures in one file, not in comments or strings."""
     code = code_of(source)
     used = set(re.findall(r"\b(?:caused_by|of_kind)\(\s*(\w+),", code))
     named = {

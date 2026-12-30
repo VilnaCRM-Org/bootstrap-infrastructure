@@ -161,6 +161,7 @@ def test_operations_come_only_from_calls_that_make_a_failure() -> None:
         """let a = r#"caused_by("not.a.failure", one)"#;""",
         r'let a = "caused_by(\"not.a.failure\", one)";',
         '// let operation = "not.a.failure";',
+        'const FOO: &str = "not.a.failure"; let a = "caused_by(FOO, one)";',
         '/* no end caused_by("not.a.failure", one)',
     ],
 )
