@@ -67,8 +67,8 @@
     "paths": [
       "platform/addons/logs/files/names.csv"
     ],
-    "lines": "^(?!.*aws)(?:file,crates/(?:authorization/iam|service/src)/|(?:crate|module),iam_(?:application|domain|infrastructure)|module,service::)|^crate,aws_lc_(?:rs|sys)$|^message,a refused IAM request could not be (?:described|offered)$",
-    "reason": "Names of source files, modules and libraries of our own services, and two of their log texts. `iam` is the identity part of the API gateway, and AWS-LC is an open-source library for cryptography that needs no account."
+    "lines": "^(?!.*aws)(?:file,crates/(?:authorization/iam|service/src)/|(?:crate|module),iam_(?:application|domain|infrastructure)|module,service::)|^crate,aws_lc_(?:rs|sys)$|^message,a refused IAM request could not be (?:described|offered)$|^operation,iam\\.bootstrap$",
+    "reason": "Names of source files, modules and libraries of our own services, two of their log texts and one operation. `iam` is the identity part of the API gateway, and AWS-LC is an open-source library for cryptography that needs no account."
   },
   {
     "kind": "guard",

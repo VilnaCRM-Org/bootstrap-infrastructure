@@ -108,7 +108,7 @@ To open one, its row goes into `CLEAN_LOGS` of `tests/unit/test_log_masking.py` 
 one namespace. Kubernetes also shows the lines of the container before the current one, so every pod must be of that release or later.
 
 **The reader** `victoria-logs-reader` is a vmauth in the namespace `logs`. It takes one login, answers `query`, `hits` and `stats_query`, and joins
-the filter `{kind="safe",mask="2",namespace in ("api-gateway","crm","user-service","website")}` to every question. So it never shows the masked text of a program, the audit log, the
+the filter `{kind="safe",mask="3",namespace in ("api-gateway","crm","user-service","website")}` to every question. So it never shows the masked text of a program, the audit log, the
 sign-in events or another namespace, such as those of test, and never a record from before the current rules. Each service more is a pull request of its own, which changes
 `files/reader.yaml` and the list in `tests/unit/test_log_masking.py`. That makes the order safe: whoever opens the way too early sees nothing. `make test-platform-logs-reader` proves it with the real programs.
 
@@ -120,12 +120,13 @@ sign-in events or another namespace, such as those of test, and never a record f
 | `status`, `duration_ms` | a number from 100 to 599, a number up to one hour |
 | `trace_id` | 32 hex digits, only for user-service, which checks the header itself |
 | `event` | a constant text of an error or a warning, only for user-service and api-gateway, and only when the whole message is the same as a row of the list |
+| `operation`, `dependency`, `error_kind` | why a call failed, only for api-gateway: an operation of the list such as `kafka.metadata`, and two words of fixed lists such as `message_broker` and `timeout` |
 | `module`, `source_file` with `source_line` | a name of `platform/addons/logs/files/names.csv`. For another module of a known library the name of the library |
 | `withheld`, `unlisted` | the line was not whole; a module or file was there and is not in the list |
 | `message` | put together from the fields above |
 
 `make platform-log-names` makes the list from the source of user-service and api-gateway on `main`: files, modules and the libraries of `Cargo.lock`, and the
-constant texts of `error!` and `warn!` of both. A text with a placeholder is left out, because a value stands in it. Its first rows name the commits.
+constant texts of `error!`, `warn!` and `log_failure!` of both, and the names of the operations that can fail. A text with a placeholder is left out, because a value stands in it. Its first rows name the commits.
 **Read every new `message` row in the review**: it is the only free text that readers get. Nothing updates it by itself: run it when records with `unlisted` show up, or after a large change of a service. An old list only leaves names out. When
 a name must go because nobody may see it, raise `mask` too. `make test-platform-logs-safe` sends every known way past the masking and 3000 random lines through the collector.
 
@@ -134,7 +135,7 @@ What an agent can find with it:
 | Service | Enough for | Not visible |
 | --- | --- | --- |
 | user-service | what failed ("the outbox could not be read or written"), in which module and since when, status and duration of requests, one request by its trace id, file and line of a panic | the fields `error`, `reason` and `panic` behind the sentence, such as the answer of the database |
-| api-gateway | what failed ("the gateway bootstrap failed"), in which module and since when, status and duration where a line has them, file and line of a panic | the fields behind the sentence, a text with a value in it, the request id |
+| api-gateway | what failed ("the gateway bootstrap failed"), with which dependency and why (`message_broker`, `timeout`), in which module and since when, status and duration where a line has them, file and line of a panic | the text and the code of the error, a text with a value in it, the request id |
 | website, CRM | that their web server logs an error, and when | everything else. They are static files, so errors in the browser are in no log here |
 
 When the sentence is not enough, the fix is a clearer constant text in the service, not a wider list here.

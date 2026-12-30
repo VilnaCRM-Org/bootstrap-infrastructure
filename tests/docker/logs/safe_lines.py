@@ -52,11 +52,24 @@ TEXTS = (OURS, GATEWAY)
 EVENT = "a registration could not be stored"
 FIXED = {
     "kind": "safe",
-    "mask": "2",
+    "mask": "3",
     "node": "node-test",
     "container": "app",
     "stream": "stdout",
 }
+OPERATION = "kafka.metadata"
+CAUSE = {
+    "operation": OPERATION,
+    "dependency": "message_broker",
+    "error_kind": "timeout",
+}
+DEPENDENCIES = {"database", "cache", "message_broker", "log_store", "kubernetes"}
+DEPENDENCIES |= {"upstream", "feature_flags", "mail_server", "file_system", "client"}
+DEPENDENCIES |= {"process"}
+KINDS = {"timeout", "connection_refused", "connection_lost", "unavailable", "tls"}
+KINDS |= {"authentication", "permission_denied", "not_found", "conflict", "other"}
+KINDS |= {"invalid_data", "rejected", "overloaded", "canceled", "configuration"}
+KINDS |= {"panic", "invariant_broken"}
 LEVELS = {"trace", "debug", "info", "warn", "error"}
 TRACE_FORM = re.compile(r"[0-9a-f]{32}")
 PLACE = "crates/service/src/main.rs"
@@ -156,6 +169,32 @@ KNOWN: tuple[Case, ...] = (
         )
     ),
     (json.dumps({"error": EVENT, "reason": EVENT, "panic": EVENT}), {}),
+    # Why a call of the gateway failed, and never the error itself.
+    (
+        json.dumps(
+            {
+                "level": "WARN",
+                "operation": OPERATION,
+                "dependency": "message_broker",
+                "error.kind": "timeout",
+                "error.code": CODE,
+                "error": WORD,
+            }
+        ),
+        {"level": "warn", **CAUSE},
+    ),
+    (json.dumps({"operation": WORD, "dependency": WORD, "error.kind": WORD}), {}),
+    (
+        json.dumps(
+            {
+                "operation": f"{OPERATION}.{CODE}",
+                "dependency": ["database"],
+                "error.kind": f"timeout {WORD}",
+            }
+        ),
+        {},
+    ),
+    (json.dumps({"operation": OPERATION.upper(), "error": {"kind": "timeout"}}), {}),
     (EVENT, {}),
     # A ray id is no trace id of this service.
     (json.dumps({"trace_id": f"{TRACE[:16]}-FRA"}), {}),
@@ -177,6 +216,7 @@ def random_records(count: int = 3000) -> list[str]:
     rng = random.Random(1007)  # nosec B311 - made-up lines
     fields = ["level", "target", "trace_id", "status", ANSWER, "duration_ms", "panic"]
     fields += ["message", "source_file", "module", "span", "kind"]
+    fields += ["operation", "dependency", "error.kind"]
     pieces = ["", WORD, CODE, "service", "::", "ERROR", "crates/", PLACE, ":12", " "]
     pieces += [
         EVENT,
@@ -187,6 +227,9 @@ def random_records(count: int = 3000) -> list[str]:
         "503",
         "\n",
         "sqlx",
+        OPERATION,
+        "database",
+        "timeout",
         "-1",
         "\\",
         '"',
@@ -207,6 +250,7 @@ def random_records(count: int = 3000) -> list[str]:
 def message_of(record: dict[str, Any]) -> str:
     """The message that the collector puts together from the other fields."""
     names = ("level", "withheld", "status", "module", "source_file", "event")
+    names += ("operation", "dependency", "error_kind")
     return " ".join(str(record[name]) for name in names if name in record) or "line"
 
 
@@ -229,6 +273,11 @@ def wrong(record: dict[str, Any], names: dict[str, set[str]]) -> list[str]:
         or "trace_id" not in record,
         "text of two services": record.get("namespace") in TEXTS
         or "event" not in record,
+        "operation": record.get("operation", OPERATION) in names["operation"],
+        "dependency": record.get("dependency", "database") in DEPENDENCIES,
+        "error_kind": record.get("error_kind", "timeout") in KINDS,
+        "cause of one service": record.get("namespace") == GATEWAY
+        or not set(CAUSE) & set(record),
         "module": record.get("module", "sqlx") in names["module"] | names["crate"],
         "source_file": record.get("source_file", PLACE) in names["file"],
         "source_line": record.get("source_line", 1) in lines,
@@ -313,8 +362,8 @@ def problems(
                 result.append(f"{name}: {bad} of {line} in {text}")
     fixed = {*FIXED, "timestamp", "namespace", "pod", "message"}
     for name in TEXTS:
-        # The gateway gives the same, without a trace id.
-        hidden = set() if name == OURS else {"trace_id"}
+        # Only one gives a trace id, only the other one the cause of a failure.
+        hidden = set(CAUSE) if name == OURS else {"trace_id"}
         for (line, full), record in zip(KNOWN, found.get(name, [])[1:], strict=False):
             wanted = {key: full[key] for key in full if key not in hidden}
             kept = {key: value for key, value in record.items() if key not in fixed}

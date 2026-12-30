@@ -47,6 +47,27 @@ fn report<'a>(error: &'a Error, sign: char) {
     /* no end: error!("in an open comment");
 }
 """
+FAILURES = r"""
+const NOT_READ: &str = "the topic could not be read";
+const OTHER: &str = "a constant that no failure names";
+
+fn log(failure: &DependencyFailure, topic: &str, given: &str) {
+    log_failure!(WARN, failure, "the broker gave no answer");
+    log_failure!(WARN, failure, NOT_READ; topic = %topic, note = "behind the text");
+    shared_logging::log_failure!(ERROR, failure, message; topic);
+    log_failure!(ERROR, failure, given);
+    log_failure!(ERROR, failure);
+    let message = "the topic is closed; the row was \
+        not kept";
+    tracing::warn!("{message}");
+    let message = format!("a value {topic}");
+    tracing::warn!("{message}");
+    let value = "a value {topic} stands in it";
+    tracing::warn!("{value}");
+    DependencyFailure::caused_by("kafka.metadata", Dependency::MessageBroker, error);
+    DependencyFailure::caused_by("Kafka.Read", "one", "a.b c");
+}
+"""
 FILES = {
     "Cargo.lock": LOCK,
     "crates/user/domain/Cargo.toml": MANIFEST,
@@ -100,6 +121,19 @@ def test_the_list_holds_files_modules_and_crates(
         ("module", "user_domain::mail"),
         ("module", "user_domain::mail::address"),
     ]
+
+
+def test_the_texts_of_failures_are_listed_also_behind_a_name() -> None:
+    assert names.messages_of(FAILURES) == {
+        "the broker gave no answer",
+        "the topic could not be read",
+        "the topic is closed; the row was not kept",
+    }
+
+
+def test_operations_come_from_files_that_log_a_failure() -> None:
+    assert names.operations_of(FAILURES) == {"kafka.metadata"}
+    assert names.operations_of('let name = "kafka.metadata";') == set()
 
 
 def test_a_call_without_an_end_does_no_harm() -> None:

@@ -5,9 +5,11 @@ only names of ``platform/addons/logs/files/names.csv``. This script makes that l
 the source of the services: every file below ``crates/``, its module, and every crate
 that a service is built with. It reads git and runs nothing of the services.
 
-For the services in ``MESSAGES`` it also lists the constant texts of ``error!`` and
-``warn!``. A text with a placeholder is left out, because a value stands in it. The
-collector writes such a text only when the message of a line is exactly the same.
+For the services in ``MESSAGES`` it also lists the constant texts of ``error!``,
+``warn!`` and ``log_failure!``, also when the call names a constant of the same file. A
+text with a placeholder is left out, because a value stands in it. The collector writes
+such a text only when the message of a line is exactly the same. An operation, such as
+``kafka.metadata``, is listed from the files that log a failure.
 
 ``make platform-log-names`` fetches the public repositories and writes the list.
 """
@@ -39,11 +41,15 @@ QUOTED = r'\bb?r(?P<raw>#*)".*?"(?P=raw)|"(?:[^"\\]|\\.)*"|\'(?:[^\'\\]|\\.[^\']
 # What is no code, or a call. The end of a comment needs a count, because they nest.
 NEXT = re.compile(
     rf"{QUOTED}|//[^\n]*|(?P<comment>/\*)"
-    r"|(?P<call>(?<![\w:])(?:tracing::)?(?:error|warn)!\()",
+    r"|(?P<call>(?<![\w:])(?:tracing::)?(?:error|warn)!\()"
+    r"|(?P<failure>(?<![\w:])(?:shared_logging::)?log_failure!\()",
     re.DOTALL,
 )
 # One of these, a comment, or one other sign.
 PIECE = re.compile(rf"{QUOTED}|//[^\n]*|/\*.*?\*/|.", re.DOTALL)
+# A text that is the name of a constant or of a variable, alone or in a string.
+NAMED = re.compile(r'(?P<quote>"\{)?(?P<name>[A-Za-z_]\w*)(?(quote)\}")')
+OPERATION = re.compile(r'"([a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+)"')
 TEXT = re.compile(r"[A-Za-z][A-Za-z0-9 ,.:;/()'-]{3,199}")
 
 Row = tuple[str, str]
@@ -85,7 +91,7 @@ def arguments(source: str) -> list[str]:
         depth += (piece in {"(", "[", "{"}) - (piece in {")", "]", "}"})
         if depth == 0:
             break
-        if piece == "," and depth == 1:
+        if piece in {",", ";"} and depth == 1:
             found.append("")
         elif not piece.startswith(("//", "/*")):
             found[-1] += piece
@@ -102,27 +108,54 @@ def comment_end(source: str, start: int) -> int:
     return len(source)
 
 
-def calls(source: str) -> Iterator[int]:
-    """The place behind the opening bracket of each call, not in comments or strings."""
+def calls(source: str) -> Iterator[tuple[int, int]]:
+    """The place behind the bracket of each call, and which argument is the text.
+
+    Calls in comments and strings do not count.
+    """
     place = 0
     while match := NEXT.search(source, place):
         place = match.end()
         if match["comment"]:
             place = comment_end(source, place)
         elif match["call"]:
-            yield place
+            yield place, -1
+        elif match["failure"]:
+            # log_failure!(LEVEL, failure, text; more fields)
+            yield place, 2
+
+
+def value_of(name: str, source: str, place: int) -> str:
+    """The text that a constant has, or that a variable got last before this place."""
+    kind = "const|static" if name.isupper() else "let"
+    # A text may hold a semicolon, which would end any other value.
+    text = r'"(?:[^"\\]|\\.)*"|[^;"][^;]*'
+    given = rf"\b(?:{kind})\s+{name}\b[^=;]*=\s*(?P<text>{text});"
+    found = list(re.finditer(given, source, re.DOTALL))
+    if kind == "let":
+        found = [match for match in found if match.end() < place]
+    return found[-1]["text"].strip() if found else ""
 
 
 def messages_of(source: str) -> set[str]:
-    """The constant texts of the errors and warnings in one file."""
+    """The constant texts of the errors, warnings and failures in one file."""
     found = set()
-    for place in calls(source):
-        last = (arguments(source[place:]) or [""])[-1]
+    for place, which in calls(source):
+        text = "".join(arguments(source[place:])[which:][:1])
+        named = NAMED.fullmatch(text)
+        value = value_of(named["name"], source, place) if named else text
         # A backslash at the end of a line joins it with the next one.
-        text = re.sub(r"\\\n\s*", "", last)
-        if text[:1] == text[-1:] == '"' and TEXT.fullmatch(text[1:-1]):
-            found.add(text[1:-1])
+        joined = re.sub(r"\\\n\s*", "", value)
+        if joined[:1] == joined[-1:] == '"' and TEXT.fullmatch(joined[1:-1]):
+            found.add(joined[1:-1])
     return found
+
+
+def operations_of(source: str) -> set[str]:
+    """The names of operations in one file that logs failures."""
+    if not re.search(r"\bDependencyFailure\b|\blog_failure!", source):
+        return set()
+    return set(OPERATION.findall(source))
 
 
 def names_of(repository: Path, ref: str, messages: bool = False) -> set[Row]:
@@ -144,6 +177,7 @@ def names_of(repository: Path, ref: str, messages: bool = False) -> set[Row]:
         if messages:
             source = git(repository, "show", f"{ref}:{path}")
             rows |= {("message", text) for text in messages_of(source)}
+            rows |= {("operation", name) for name in operations_of(source)}
     lock = tomllib.loads(git(repository, "show", f"{ref}:Cargo.lock"))
     found = {package["name"].replace("-", "_") for package in lock["package"]}
     return rows | {("crate", name) for name in found if CRATE.fullmatch(name)}
