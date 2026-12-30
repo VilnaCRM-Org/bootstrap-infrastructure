@@ -51,6 +51,7 @@ the same list.
 | **Platform add-ons** | certificates, certificaterequests, issuers | `cert-manager.io` |
 | | prometheusrules, servicemonitors | `monitoring.coreos.com` |
 | | vmagents, vmalerts, vmsingles | `operator.victoriametrics.com` |
+| | clusters: the state of PostgreSQL, so that the view knows the normal budget of the primary from a real block | `postgresql.cnpg.io` |
 | | validatingadmissionpolicies and their bindings | `admissionregistration.k8s.io` |
 | | customresourcedefinitions: only schemas, a UI needs them to show the kinds above | `apiextensions.k8s.io` |
 
@@ -65,6 +66,9 @@ the same list.
 | sealedsecrets, challenges, serviceaccounts, roles, helmcharts, leases | In git, or not needed for a diagnosis |
 
 A tool shows an error or an empty page for a closed kind. That is right; do not add a right to make a page work.
+
+The state of the PostgreSQL cluster names its Secrets and can quote an error of the operator. It also turns on the checks of
+Radar for backups, the archive, standbys and certificates, so real findings about them can appear.
 
 What the rights cannot close: a pod spec shows the literal values of its environment variables, and events and conditions can
 quote an error text. The specs come from this public repository and from the public charts of the services, so no literal secret may be in either. Everything that an agent reads goes to the provider of
