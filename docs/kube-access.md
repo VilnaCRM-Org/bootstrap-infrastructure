@@ -153,7 +153,7 @@ Four steps, prod first. The first needs the owner, because nobody else may see t
    ```
 
 2. One pull request: `reader.enabled: true` and `reader.encryptedPassword` in the add-on `logs`, `clusterView.logs: true` in the add-on `cloudflared`, both in
-   `values-prod.yaml`, with both digests in `platform/versions.yaml`. A test refuses one switch without the other. `scripts/platform_versions.py check` prints the digests it wants.
+   `values-prod.yaml`, with both digests in `platform/versions.yaml`. A test refuses one switch without the other. `uv run python scripts/platform_versions.py check` prints the digests it wants.
 3. After the sync, one pull request with `logs: true` under `clusterView` in `pulumi/clusters/Pulumi.main.yaml`, and `/pulumi` as for
    [the view](cloudflare-access.md#cluster-view). It adds a path to the host of the view, with the same login and team.
 4. Check: without a login the address leads to Cloudflare, with it and without the password the answer is 401, and with both a query for the last 5 minutes gives safe records.
