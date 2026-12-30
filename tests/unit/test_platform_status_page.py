@@ -202,6 +202,9 @@ def test_clean_hides_credentials_and_people(line: str, hidden: str) -> None:
         ("password=Secret123= x", "password=[hidden]"),
         ("invalid token: token-abc123: not found", "invalid token: [hidden] found"),
         ("pwd: password:hunter2 x", "pwd: [hidden] x"),
+        ('pwd=a,password="hunter2" x', 'pwd=[hidden]" x'),
+        ("pwd=/run/token: hunter2 x", "pwd=[hidden] x"),
+        ('pwd=a,pwd=b,password="hunter2" x', 'pwd=[hidden]" x'),
         (
             '{"url":"https://h:443/x","by":"b@c.de"}',
             '{"url":"https://h:443/x","by":"[hidden]"}',

@@ -122,10 +122,14 @@ def hide_pairs(text):
     while found := PAIR.search(text, place):
         parts += [text[place : found.end()], HIDDEN]
         place = value_end(text, found.end())
-        # The value can be the name of the next pair, as in `privateKey: password: x`,
-        # or only look like one, as in `password: Password1: denied`. Hide both.
-        while (inner := PAIR.match(text, found.end())) and inner.end() >= place:
-            found, place = inner, value_end(text, inner.end())
+        # The value can end in the name of the next pair, as in
+        # `privateKey: password: x` and `pwd=a,password="x"`, or only look like one,
+        # as in `password: Password1: denied`. Hide all of them.
+        start = found.end()
+        while (inner := PAIR.search(text, start)) and inner.start() < place:
+            start = inner.end()
+            if start >= place:
+                place = value_end(text, start)
     return "".join([*parts, text[place:]])
 
 
