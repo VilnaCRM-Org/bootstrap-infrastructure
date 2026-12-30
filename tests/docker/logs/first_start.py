@@ -29,6 +29,8 @@ CHART = ROOT / "platform/addons/logs"
 NAME = "logs-first-start"
 NODES = 3
 PODS = 20
+# A line of these gives a second record, the safe one. Two pods of each.
+SERVICES = ("api-gateway", "crm", "user-service", "website")
 LINES = 24_000  # of each pod: about 90 MiB on each node
 SECONDS = 180
 # Of the memory limit. Nine runs with the values of the chart held 162 to 169 MiB of
@@ -87,9 +89,14 @@ def write_logs(folder: Path) -> None:
     rng = random.Random(1)  # nosec B311 - made-up lines
     now = dt.datetime.now(dt.timezone.utc)
     for pod in range(PODS):
-        target = folder / f"ns{pod}_app-{pod}_{pod:08d}-0000" / "app"
+        space = (*SERVICES, *SERVICES)[pod] if pod < 2 * len(SERVICES) else f"ns{pod}"
+        target = folder / f"{space}_app-{pod}_{pod:08d}-0000" / "app"
         target.mkdir(parents=True)
         with (target / "0.log").open("w", encoding="utf-8") as file:
+            # The collector withholds the first line and stores a marker. Vector knows a
+            # file by this line, so it must differ, as the times of the runtime do.
+            stamp = now.isoformat().replace("+00:00", "Z")
+            file.write(f"{stamp} stdout F start of app-{pod}\n")
             for number in range(LINES):
                 age = dt.timedelta(seconds=rng.random() * 86_400)
                 stamp = (now - age).isoformat().replace("+00:00", "Z")
@@ -145,8 +152,9 @@ def complete(port: str) -> bool:
     """
     right = {"n": str(LINES), "u": str(LINES), "low": "0", "high": str(LINES - 1)}
     for pod in range(PODS):
-        query = f"""pod:="app-{pod}" | extract '"n": <number>,' | stats by (node)"""
-        query += " count() n, count_uniq(number) u, min(number) low, max(number) high"
+        query = f"""pod:="app-{pod}" | extract '"n": <number>,' | filter number:*"""
+        query += " | stats by (node) count() n, count_uniq(number) u"
+        query += ", min(number) low, max(number) high"
         found = {row.pop("node"): row for row in ask(port, query)}
         if len(found) != NODES or any(row != right for row in found.values()):
             print(f"lines of app-{pod}: {found}")
@@ -191,7 +199,7 @@ def run(rendered: Path) -> int:
     """Start everything, wait for the lines, and count the restarts."""
     parts = json.loads(rendered.read_text(encoding="utf-8"))
     store, nodes = f"{NAME}-store", [f"{NAME}-{n}" for n in range(NODES)]
-    want = NODES * PODS * LINES
+    want = NODES * (PODS + 2 * len(SERVICES)) * (LINES + 1)
     clean([store, *nodes])
     folder = Path(tempfile.mkdtemp(prefix=NAME))
     try:
@@ -221,7 +229,10 @@ def run(rendered: Path) -> int:
             # A new port after each restart, so it is read each time.
             count = stored(host_port(store))
             bad = killed([store, *nodes])
-        print(f"{count} of {want} lines after {time.monotonic() - began:.0f} s")
+        took = time.monotonic() - began
+        print(
+            f"{count} of {want} records after {took:.0f} s, {count / took:.0f} a second"
+        )
         if bad or count < want:
             print(f"FAIL: lines are missing, or these were killed: {bad}")
             return 1

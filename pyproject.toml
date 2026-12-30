@@ -347,6 +347,7 @@ source_modules = [
     "scripts.platform_local",
     "scripts.platform_local_config",
     "scripts.platform_local_data",
+    "scripts.platform_log_names",
     "scripts.platform_messaging_e2e",
     "scripts.platform_observability",
     "scripts.platform_portability",

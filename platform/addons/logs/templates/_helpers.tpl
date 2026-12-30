@@ -62,6 +62,11 @@ app.kubernetes.io/name: victoria-logs-gateway
 app.kubernetes.io/instance: logs
 {{- end -}}
 
+{{- define "logs.readerLabels" -}}
+app.kubernetes.io/name: victoria-logs-reader
+app.kubernetes.io/instance: logs
+{{- end -}}
+
 {{/* The configuration of the proxy with the namespace whose lines it shows. */}}
 {{- define "logs.proxyConfig" -}}
 {{- .Files.Get "files/proxy.yaml" | replace "${NAMESPACE}" .Values.proxy.namespace -}}

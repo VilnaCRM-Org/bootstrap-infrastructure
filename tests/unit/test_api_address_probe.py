@@ -14,8 +14,12 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT / "tests/docker/logs"))
 
 import api_address_probe as probe  # noqa: E402
+
+# The lines that `make test-platform-logs` sends through the real collector.
+import masking_cases as collected  # noqa: E402
 
 HOST = "api.vilnacrm.com"
 OWN = "203.0.113.7"
@@ -75,25 +79,6 @@ class Site:
         return _Answer(status, headers, b"{}")
 
 
-def _line(name: str, address: str) -> str:
-    """Return an access line of the gateway: collected_line in its collected_sink.rs."""
-    line = {
-        "kind": "record",
-        "lane": "audit",
-        "method": "GET",
-        "host": HOST,
-        "route_template": "/api/users",
-        "status": 401,
-        "request_id": name,
-        "subject_id": None,
-        "decision": "deny",
-        "reason": "credential_missing",
-        "caller_digest": "0a1b2c3d",
-        "client_address": address,
-    }
-    return json.dumps(line)
-
-
 def _event(name: str) -> str:
     """Return the metric event of the same request: builder.rs, telemetry.rs."""
     span = {"request_id": name, "decision": "deny", "name": "gateway.request"}
@@ -117,7 +102,7 @@ def _log(record: dict[str, Any], address: str = "203.0.x.x") -> str:
             more = {"tags": [{"status": 401}], "note": "{no json"}
             flat = {"log.client_address": address, "more": more, "kind": "app"}
             lines.append(json.loads(_event(item["id"])))
-            lines.append({"_msg": _line(item["id"], address), **flat})
+            lines.append({"_msg": collected.access_line(item["id"], address), **flat})
     return "\n\n".join(json.dumps(line) for line in lines)
 
 
@@ -220,39 +205,26 @@ def test_every_form_of_the_collector_is_a_proof(own: str, logged: str) -> None:
     assert probe.problems(record, _log(record, logged)) == []
 
 
-def test_the_short_form_follows_the_rules_of_the_collector() -> None:
-    rules = (ROOT / "platform/addons/logs/files/collect.yaml").read_text("utf-8")
-    places = [rules.index(f"r'{rule}', \"${{net}}x\"") for rule in probe.SHORTEN]
-    assert places == sorted(places)
+def test_the_short_form_follows_the_rules_of_the_collector(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert len(probe.shorten_rules()) == 2
+    empty = tmp_path / "collect.yaml"
+    empty.write_text("sinks: {}\n", encoding="utf-8")
+    monkeypatch.setattr(probe, "COLLECTOR", empty)
+    with pytest.raises(probe.ProbeError, match="no rule that shortens"):
+        probe.spellings("2001:db8::1")
 
 
-def _collected(text: str) -> str:
-    """Return the text after the rules of the collector for a program line."""
-    rules = (ROOT / "platform/addons/logs/files/collect.yaml").read_text("utf-8")
-    start = rules.index("PRIVATE KEY")
-    found = re.findall(r"""replace\(text, r'(.*?)', "(.*?)"\)""", rules[start - 60 :])
-    assert len(found) > 12
-    for rule, new in found:
-        text = re.sub(rule, re.sub(r"\$\{(\w+)\}", r"\\g<\1>", new), text)
-    return text
-
-
-@pytest.mark.parametrize("own", ["203.0.113.7", "2001:db8:1234:5678::1", "2001::5"])
-def test_a_line_of_the_gateway_survives_the_collector(own: str) -> None:
+@pytest.mark.parametrize(("own", "stored"), collected.ADDRESSES)
+def test_a_line_of_the_gateway_survives_the_collector(own: str, stored: str) -> None:
+    """What the real collector stores (masking_cases.py) proves the address."""
     record = probe.ask(Site(trace=f"ip={own}".encode()), HOST)
-    lines = [_collected(_line(item["id"], own)) for item in record["requests"]]
+    assert stored in probe.spellings(own)
+    lines = [collected.access_line(item["id"], stored) for item in record["requests"]]
     assert not any(own in line for line in lines)
     log = "\n".join(json.dumps({"_msg": line, "kind": "app"}) for line in lines)
     assert probe.problems(record, log) == []
-    # The older name of the field makes a rule cut the line, so nothing is proven.
-    old = [
-        _collected(
-            _line(item["id"], own).replace("caller_digest", "credential_digest_prefix")
-        )
-        for item in record["requests"]
-    ]
-    broken = "\n".join(json.dumps({"_msg": line, "kind": "app"}) for line in old)
-    assert "no access record" in "".join(probe.problems(record, broken))
 
 
 def test_only_the_access_record_proves_the_address() -> None:

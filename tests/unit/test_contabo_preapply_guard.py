@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import dataclasses
 import hashlib
 import importlib.util
 import json
@@ -4165,7 +4166,8 @@ def test_committed_cluster_view_is_served_behind_the_login() -> None:
         parsed = guard.parse_stack_config(text, name)
         assert {"team": parsed.view_access_team, "serve": parsed.view_serve} == state
         view = yaml.safe_load(text)["config"]["contabo-clusters:zeroTrust"]
-        assert set(view["clusterView"]) == guard.ZT_VIEW_SETTING_KEYS
+        # No `logs` yet: it waits for the password (docs/kube-access.md, "Logs").
+        assert set(view["clusterView"]) == guard.ZT_VIEW_SETTING_KEYS - {"logs"}
 
 
 VIEW_AGENT_LOGIN = {
@@ -4240,6 +4242,22 @@ def test_view_rule_carries_the_audience_of_its_own_application() -> None:
     # The tag of the status page would let in a login for another application.
     (finding,) = _zt_check(_both_document(view_tag="tag"), _both_config())
     assert "not the aud of zt-app-cluster-view" in finding
+
+
+def test_the_log_lines_need_their_switch_and_the_login() -> None:
+    steps = _both_document()
+    rules = steps[-1]["newState"]["inputs"]["config"]["ingresses"]
+    logs = {"path": guard.ZT_LOGS_PATH, "service": guard.ZT_LOGS_SERVICE}
+    rules.insert(1, {**copy.deepcopy(rules[1]), **logs})
+    config = _both_config()
+    assert _zt_check(steps, config)
+    config = dataclasses.replace(config, view_logs=True)
+    assert _zt_check(steps, config) == []
+    rules[1]["originRequest"]["access"]["audTags"] = ["tag"]
+    (finding,) = _zt_check(steps, config)
+    assert "not the aud of zt-app-cluster-view" in finding
+    del rules[1]["originRequest"]
+    assert _zt_check(steps, config)
 
 
 def test_view_route_must_wait_for_an_application_that_exists() -> None:
