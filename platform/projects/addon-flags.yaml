@@ -28,6 +28,8 @@ spec:
       kind: ServiceMonitor
     - group: monitoring.coreos.com
       kind: PrometheusRule
+    - group: policy
+      kind: PodDisruptionBudget
   namespaceResourceBlacklist:
     - group: argoproj.io
       kind: AppProject
