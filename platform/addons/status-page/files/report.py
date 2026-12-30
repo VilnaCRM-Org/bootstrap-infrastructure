@@ -52,7 +52,7 @@ MISSING = "It ends early: what is missing below is unknown, not healthy."
 # proof: Cloudflare Access is the control. Every pattern takes linear time: repeats are
 # bounded or cannot fail late.
 QUOTE = r"\\{0,16}[\"']"
-SEPARATOR = rf"(?:{QUOTE})?\s?[:=]\s?"
+SEPARATOR = rf"(?:{QUOTE})?\s?(?:=>|:=|[:=]|%3[AD])\s?"
 BLOCK = r"[A-Z0-9 ]{0,40}PRIVATE KEY"
 SECRET_PATTERNS = (
     # A private key on one line, also when its first or last line is missing.
@@ -65,7 +65,14 @@ SECRET_PATTERNS = (
     (re.compile(rf"(?i)((?:cookies?|authorization){SEPARATOR}).*"), rf"\1{HIDDEN}"),
 )
 PERSON_PATTERNS = (
-    (re.compile(r"://[^/\s@]+@"), f"://{HIDDEN}@"),
+    # After the pairs, because the name of a pair can stand here: `basic: password: x`.
+    (re.compile(r"(?i)(bearer|basic)[\s:=]{1,3}[\w.~+/=-]{8,}"), rf"\1 {HIDDEN}"),
+    # A password may hold a slash or an at sign. `oci://host:5000/name@sha256:` is
+    # an image.
+    (
+        re.compile(r"://(?:[^/\s@:]{0,100}:[^\s?\"']{1,200}|[^/\s@]+)@(?!sha256:)"),
+        f"://{HIDDEN}@",
+    ),
     (re.compile(r"\?[^\s\"']+"), f"?{HIDDEN}"),
     (re.compile(r"[\w.%+-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63})+"), HIDDEN),
 )
@@ -76,17 +83,19 @@ INIT = (
     r"|(?<=(?<![\w.-])argocd-redis-secret)-init(?:-[bcdf-hj-np-tv-xz24-9]{5})?: )"
 )
 PAIR = re.compile(
-    rf"(?i)(?:password|passwd|secret(?!{INIT})|token|api[_-]?key|credential)"
-    r"[\w.-]{0,40}" + SEPARATOR
+    rf"(?i)(?:password|passwd|passphrase|pwd|secret(?!{INIT})|token"
+    rf"|(?:api|private)[_-]?key|credential)[\w.-]{{0,40}}{SEPARATOR}"
+    # Not "secret is": "the secret is missing" is what a diagnosis needs.
+    r"|(?:password|passwd|passphrase|pwd)\sis:?\s"
+    r"(?!(?:missing|required|not|empty|expired|invalid|incorrect|wrong)(?:[\s.,;]|$))"
 )
 OPEN_QUOTE = re.compile(r"(\\{0,16})([\"'])")
 BARE_VALUE = re.compile(r"[\[{].*|[^\s\"']*")
 BASE64_RUN = re.compile(r"[A-Za-z0-9+/]{40,}={0,2}")
 NO_CAPITAL = re.compile(r"[^A-Z]+")
 COLOUR = re.compile(r"\x1b\[[0-9;]*m")
-ADDRESS = re.compile(
-    r"(?<![\w.:])(?:\d{1,3}(?:\.\d{1,3}){3}|[0-9A-Fa-f:]{0,40}:[0-9A-Fa-f:.]{1,40})"
-)
+ADDRESS_V6 = re.compile(r"(?<![0-9A-Za-z.])[0-9A-Fa-f:]{0,40}:[0-9A-Fa-f:.]{1,40}")
+ADDRESS_V4 = re.compile(r"(?<![0-9A-Za-z.])\d{1,3}(?:\.\d{1,3}){3}")
 
 
 def closing_quote(text, start, level, quote):
@@ -113,6 +122,14 @@ def hide_pairs(text):
     while found := PAIR.search(text, place):
         parts += [text[place : found.end()], HIDDEN]
         place = value_end(text, found.end())
+        # The value can end in the name of the next pair, as in
+        # `privateKey: password: x` and `pwd=a,password="x"`, or only look like one,
+        # as in `password: Password1: denied`. Hide all of them.
+        start = found.end()
+        while (inner := PAIR.search(text, start)) and inner.start() < place:
+            start = inner.end()
+            if start >= place:
+                place = value_end(text, start)
     return "".join([*parts, text[place:]])
 
 
@@ -125,11 +142,15 @@ def hide_run(match):
 def hide_address(match):
     """Hide a public address, so no visitor is named; keep cluster addresses."""
     text = match.group()
-    try:
-        public = ipaddress.ip_address(text).is_global
-    except ValueError:
-        return text
-    return "[address]" if public else text
+    # A word such as `add:` may stand before it, and a full stop or a port after it.
+    for start in (0, text.find(":") + 1):
+        for end in (len(text), len(text) - 1, text.rfind(":")):
+            try:
+                public = ipaddress.ip_address(text[start:end]).is_global
+            except ValueError:
+                continue
+            return f"{text[:start]}[address]{text[end:]}" if public else text
+    return text
 
 
 def clean(value):
@@ -141,7 +162,9 @@ def clean(value):
     text = hide_pairs(text)
     for pattern, replacement in PERSON_PATTERNS:
         text = pattern.sub(replacement, text)
-    text = BASE64_RUN.sub(hide_run, ADDRESS.sub(hide_address, text))
+    for pattern in (ADDRESS_V6, ADDRESS_V4):
+        text = pattern.sub(hide_address, text)
+    text = BASE64_RUN.sub(hide_run, text)
     text = text.encode("ascii", "backslashreplace").decode("ascii")
     return text if len(text) <= MAX_LINE_CHARS else f"{text[:MAX_LINE_CHARS]}..."
 

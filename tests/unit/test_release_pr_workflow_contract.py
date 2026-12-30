@@ -30,7 +30,8 @@ def steps(job: str) -> list[dict[str, Any]]:
 SERVICE = (
     "inputs.service || (github.event.schedule == '14,29,44,59 * * * *' "
     "&& 'crm') || (github.event.schedule == '2,17,32,47 * * * *' "
-    "&& 'user-service') || 'website'"
+    "&& 'user-service') || (github.event.schedule == '5,20,35,50 * * * *' "
+    "&& 'api-gateway-service') || 'website'"
 )
 
 
@@ -41,16 +42,17 @@ def test_one_run_serves_one_service_of_the_catalog() -> None:
         "7,22,37,52 * * * *",
         "14,29,44,59 * * * *",
         "2,17,32,47 * * * *",
+        "5,20,35,50 * * * *",
     ]
     # Every cron but the one of the website is in the expression, once.
-    assert [SERVICE.count(f"'{cron}'") for cron in crons] == [0, 1, 1]
+    assert [SERVICE.count(f"'{cron}'") for cron in crons] == [0, 1, 1, 1]
     choice = DOCUMENT[True]["workflow_dispatch"]["inputs"]["service"]
     assert (choice["type"], choice["default"]) == ("choice", "website")
     assert sorted(choice["options"]) == rp.catalog_services(ROOT)
     # promote.yml compares this title.
     assert DOCUMENT["run-name"] == "Release PR ${{ " + SERVICE + " }}"
     promote = (ROOT / ".github/workflows/promote.yml").read_text()
-    for name in ("crm", "user-service"):
+    for name in ("crm", "user-service", "api-gateway-service"):
         assert f"display_title == '{DOCUMENT['name']} {name}'" in promote
     step = next(item for item in steps("plan") if item.get("id") == "plan")
     assert step["env"]["SERVICE"] == "${{ " + SERVICE + " }}"
