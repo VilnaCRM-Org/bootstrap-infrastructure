@@ -540,7 +540,7 @@ addons:
       path: platform/addons/logs
       upstream: false
       version: 0.1.0
-      digest: sha256:dab9c335c1c7d8d95afa7ce105b01ece3d15c47f0a35ba7896535b89c3d2c03f
+      digest: sha256:aee6cb27212f207646651f4fef17d1fc4f6012ef617a006866996a4ce0caed57
     released: 2026-11-30
     adopted: 2026-12-27
     images:
@@ -563,7 +563,7 @@ addons:
       path: platform/addons/cloudflared
       upstream: false
       version: 0.1.0
-      digest: sha256:2bd062a2dd0f347a7cfa69ca3ed93e8b3a6181b2c2fa2842160bca087c6d3397
+      digest: sha256:ddfb80083f256fda9ce213998a73321e2cded0f8daa10725dcef20ce34ffd923
     released: 2026-12-03
     adopted: 2026-12-21
     images:

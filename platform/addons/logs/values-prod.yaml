@@ -4,6 +4,11 @@ store:
   retention: 3d
   storage: 10Gi
   maxDisk: 8GiB
+# The safe records of the four services for people and AI agents (docs/kube-access.md, "Logs").
+# Together with `clusterView.logs` of the add-on cloudflared.
+reader:
+  enabled: true
+  encryptedPassword: ""
 # Never `gateway` here: the store has no login (PT017).
 proxy:
   enabled: true

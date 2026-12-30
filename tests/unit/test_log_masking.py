@@ -85,7 +85,10 @@ CLEAN_LOGS: dict[str, str] = {}
 # a reader would also get the lines from before the change. So add a row, never change
 # one that is live. The list of names is not in it: it only grows and shrinks with the
 # services. When a name goes because nobody may see it, raise the version by hand.
-RULES = {"1": "4bf3a2a3f0c9bd79886c42925c1739e218d9da687e7c31a0d4f0eec5e48a925a"}
+RULES = {
+    "1": "4bf3a2a3f0c9bd79886c42925c1739e218d9da687e7c31a0d4f0eec5e48a925a",
+    "2": "17a2eb404daba13f3b980db29b01d7fffbe1cb6b5d7d5169ccaee26c19ddd8ae",
+}
 STEPS = ("container_whole", "container_lines", "safe_lines")
 
 
@@ -229,7 +232,8 @@ def test_a_reader_sees_only_services_that_were_opened() -> None:
     services = ("api-gateway", "crm", "user-service", "website")
     wanted = sorted(name + end for name in services for end in ("", "-test"))
     assert json.loads(listed) == wanted
-    assert reader_filter()[1] == ["user-service"]
+    # The four in prod, by the owner on 2026-12-30. None of test.
+    assert reader_filter()[1] == list(services)
     assert set(reader_filter()[1]) <= set(wanted)
 
 

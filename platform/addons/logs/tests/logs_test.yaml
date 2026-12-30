@@ -1,7 +1,7 @@
 suite: logs
 values: [../values.yaml, ../values-prod.yaml]
-# Without the proxy unless a test turns it on, also after the owner has turned it on in prod.
-set: {enabled: true, proxy.enabled: false, proxy.encryptedPassword: ""}
+# Without the proxies unless a test turns one on, although prod has both.
+set: {enabled: true, proxy.enabled: false, proxy.encryptedPassword: "", reader.enabled: false, reader.encryptedPassword: ""}
 release: {name: logs, namespace: logs}
 tests:
   - it: renders nothing with the values of the chart

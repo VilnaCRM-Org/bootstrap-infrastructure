@@ -110,10 +110,21 @@ def test_the_texts_of_other_services_are_left_out(
     checkout: Path, tmp_path: Path
 ) -> None:
     out = tmp_path / "names.csv"
-    other = checkout.rename(tmp_path / "api-gateway-service")
+    other = checkout.rename(tmp_path / "core-service")
     assert names.main(["--out", str(out), str(other)]) == 0
     text = out.read_text(encoding="utf-8")
     assert "\nmodule," in text and "\nmessage," not in text
+
+
+def test_the_texts_of_the_gateway_are_listed_too(
+    checkout: Path, tmp_path: Path
+) -> None:
+    out = tmp_path / "names.csv"
+    gateway = checkout.rename(tmp_path / "api-gateway-service")
+    assert names.main(["--out", str(out), str(gateway)]) == 0
+    text = out.read_text(encoding="utf-8")
+    assert "\nmessage,closed (twice)\n" in text
+    assert "stands in it" not in text
 
 
 def test_the_list_of_old_names_still_finds_the_old_platform() -> None:

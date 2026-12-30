@@ -60,7 +60,7 @@ the same list.
 | Closed | Why |
 | --- | --- |
 | Secrets, exec, attach, port-forward, proxy, impersonation, tokens, every write | They give a credential or a way to change something |
-| **Pod logs** | Kubernetes hands them out as the program wrote them, and Radar cannot mask them. A reader for safe records without that text is prepared and not open, see [Logs](#logs) |
+| **Pod logs** | Kubernetes hands them out as the program wrote them, and Radar cannot mask them. Safe records without that text have their own reader in prod, see [Logs](#logs) |
 | **ConfigMaps** | Those of our charts are in git. The others are written by controllers at run time, and nobody reviews what they hold |
 | vmalertmanagers | The object holds the raw configuration of the alert routes, the usual place of a webhook address |
 | sealedsecrets, challenges, serviceaccounts, roles, helmcharts, leases | In git, or not needed for a diagnosis |
@@ -84,9 +84,9 @@ snapshots. This is read from its source. On the test node the owner saw both S3 
 
 ### Logs
 
-**Prepared, not open.** The owner decided on 2026-12-28 that AI agents may read the logs of the applications in prod, read only, with
+**In prod the reader runs, and its address is the last step** ([step 3](#open-the-way)): until then nobody gets to it. Test has none. The owner decided on 2026-12-28 that AI agents may read the logs of the applications in prod, read only, with
 tokens, IP addresses and mail addresses hidden: "Of course, prevent such leaks in logs through the code and ci checks". And: "We don't
-allow strictly to log any sensitive information".
+allow strictly to log any sensitive information". On 2026-12-30 the owner said yes to the safe records of user-service, api-gateway, the website and the CRM in prod.
 
 There are three copies of a line, and only the last is for readers:
 
@@ -94,22 +94,22 @@ There are three copies of a line, and only the last is for readers:
 | --- | --- | --- |
 | Pod logs in Kubernetes, what Radar shows as "Logs" | No. Radar v1.23.1 reads them from the Kubernetes API only. It has no rules for them in the browser, only a few patterns for agents, without addresses and mail addresses, and it cannot read a log store | Nobody |
 | Masked text in the log store, `kind="app"`, 3 days in prod | Yes, by the collector on the node, before a line is stored. Known classes of secrets pass ([list](edge-and-logs.md#what-the-logs-hold)) | No view and no agent. An administrator with `kubectl` on the cluster can, for example for the [address probe](edge.md) |
-| Safe record in the log store, `kind="safe"` | Holds no text of the program, except constant sentences from a reviewed list | `log-reader`, at `/logs/` of the host of the view |
+| Safe record in the log store, `kind="safe"` | Holds no text of the program, except constant sentences from a reviewed list | In prod `log-reader`, at `/logs/` of the host of the view, for the four services. In test nobody |
 
 **Which namespaces.** Raw pod logs are open for none:
 
-| Namespace | Raw pod logs | Why | Safe record |
+| Namespace | Raw pod logs | Why | Safe record in prod |
 | --- | --- | --- | --- |
-| website, CRM | Closed | The output is clean by a review of the code on 2026-12-28. Their log settings must be pinned first, and that release must replace every pod | Yes |
-| user-service, api-gateway | Closed | They wrote full client addresses and digests. The fixes are on their way in their repositories | Yes |
-| Every platform namespace: edge, cloudflared, databases, kafka, valkey, kube-system and so on | Closed | Nobody reviewed the output of these programs | No |
+| website, CRM | Closed | The output is clean by a review of the code on 2026-12-28. Their log settings must be pinned first, and that release must replace every pod | Open |
+| user-service, api-gateway | Closed | They wrote full client addresses and digests. The fixes are on their way in their repositories | Open |
+| Every platform namespace: edge, cloudflared, databases, kafka, valkey, kube-system and so on | Closed | Nobody reviewed the output of these programs | None is made |
 
 To open one, its row goes into `CLEAN_LOGS` of `tests/unit/test_log_masking.py` with the reviewed release, together with a Role for `pods/log` in this
 one namespace. Kubernetes also shows the lines of the container before the current one, so every pod must be of that release or later.
 
 **The reader** `victoria-logs-reader` is a vmauth in the namespace `logs`. It takes one login, answers `query`, `hits` and `stats_query`, and joins
-the filter `{kind="safe",mask="1",namespace in ("user-service")}` to every question. So it never shows the masked text of a program, the audit log, the
-sign-in events or another namespace, and never a record from before the current rules. Each service more is a pull request of its own, which changes
+the filter `{kind="safe",mask="2",namespace in ("api-gateway","crm","user-service","website")}` to every question. So it never shows the masked text of a program, the audit log, the
+sign-in events or another namespace, such as those of test, and never a record from before the current rules. Each service more is a pull request of its own, which changes
 `files/reader.yaml` and the list in `tests/unit/test_log_masking.py`. That makes the order safe: whoever opens the way too early sees nothing. `make test-platform-logs-reader` proves it with the real programs.
 
 **The safe record** is an allow-list. The collector drops every value that does not fit, and never masks one:
@@ -119,13 +119,13 @@ sign-in events or another namespace, and never a record from before the current 
 | `level` | trace, debug, info, warn, error |
 | `status`, `duration_ms` | a number from 100 to 599, a number up to one hour |
 | `trace_id` | 32 hex digits, only for user-service, which checks the header itself |
-| `event` | a constant text of an error or a warning, only for user-service, and only when the whole message is the same as a row of the list |
+| `event` | a constant text of an error or a warning, only for user-service and api-gateway, and only when the whole message is the same as a row of the list |
 | `module`, `source_file` with `source_line` | a name of `platform/addons/logs/files/names.csv`. For another module of a known library the name of the library |
 | `withheld`, `unlisted` | the line was not whole; a module or file was there and is not in the list |
 | `message` | put together from the fields above |
 
 `make platform-log-names` makes the list from the source of user-service and api-gateway on `main`: files, modules and the libraries of `Cargo.lock`, and the
-constant texts of `error!` and `warn!` of user-service. A text with a placeholder is left out, because a value stands in it. Its first rows name the commits.
+constant texts of `error!` and `warn!` of both. A text with a placeholder is left out, because a value stands in it. Its first rows name the commits.
 **Read every new `message` row in the review**: it is the only free text that readers get. Nothing updates it by itself: run it when records with `unlisted` show up, or after a large change of a service. An old list only leaves names out. When
 a name must go because nobody may see it, raise `mask` too. `make test-platform-logs-safe` sends every known way past the masking and 3000 random lines through the collector.
 
@@ -134,14 +134,14 @@ What an agent can find with it:
 | Service | Enough for | Not visible |
 | --- | --- | --- |
 | user-service | what failed ("the outbox could not be read or written"), in which module and since when, status and duration of requests, one request by its trace id, file and line of a panic | the fields `error`, `reason` and `panic` behind the sentence, such as the answer of the database |
-| api-gateway, not open yet | module, status, duration, file and line of a panic | every text, the request id |
-| website, CRM, not open yet | that their web server logs an error, and when | everything else. They are static files, so errors in the browser are in no log here |
+| api-gateway | what failed ("the gateway bootstrap failed"), in which module and since when, status and duration where a line has them, file and line of a panic | the fields behind the sentence, a text with a value in it, the request id |
+| website, CRM | that their web server logs an error, and when | everything else. They are static files, so errors in the browser are in no log here |
 
 When the sentence is not enough, the fix is a clearer constant text in the service, not a wider list here.
 
 #### Open the way
 
-Four steps, prod first. The first needs the owner, because nobody else may see the password.
+Four steps, prod first. The first needs the owner, because nobody else may see the password. Step 2 waits for it: the chart refuses the reader with an empty password.
 
 1. **Owner:** make the password and seal it, on your own computer, in the folder with `sealing-prod.crt`, the public certificate of prod
    ([Platform tree](platform-tree.md)). The last command prints one long text, which is not secret:
@@ -152,8 +152,8 @@ Four steps, prod first. The first needs the owner, because nobody else may see t
    kubeseal --raw --scope strict --namespace logs --name victoria-logs-reader-login-1 --cert sealing-prod.crt --from-file=$HOME/.config/vilna-logs/password; echo
    ```
 
-2. One pull request: `reader.enabled: true` and `reader.encryptedPassword` in the add-on `logs`, `clusterView.logs: true` in the add-on `cloudflared`, with both
-   digests. A test refuses one without the other.
+2. One pull request: `reader.enabled: true` and `reader.encryptedPassword` in the add-on `logs`, `clusterView.logs: true` in the add-on `cloudflared`, both in
+   `values-prod.yaml`, with both digests in `platform/versions.yaml`. A test refuses one switch without the other. `scripts/platform_versions.py check` prints the digests it wants.
 3. After the sync, one pull request with `logs: true` under `clusterView` in `pulumi/clusters/Pulumi.main.yaml`, and `/pulumi` as for
    [the view](cloudflare-access.md#cluster-view). It adds a path to the host of the view, with the same login and team.
 4. Check: without a login the address leads to Cloudflare, with it and without the password the answer is 401, and with both a query for the last 5 minutes gives safe records.

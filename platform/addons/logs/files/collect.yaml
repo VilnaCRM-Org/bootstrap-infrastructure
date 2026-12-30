@@ -353,7 +353,7 @@ transforms:
         level = downcase(to_string(entry.level) ?? "")
         if includes(levels, level) { record.level = level }
       }
-      if record.kind == "app" { record.mask = "1" }
+      if record.kind == "app" { record.mask = "2" }
       . = compact(record)
   # The record that people and AI agents may read (files/reader.yaml). It is built from known
   # parts only: nothing of the text of the program goes on, not even masked. Each field is a
@@ -366,12 +366,12 @@ transforms:
     drop_on_abort: true
     source: |-
       path = parse_regex!(.file, r'/pods/(?P<namespace>[^_/]+)_(?P<pod>[^_/]+)_[^/]+/(?P<container>[^/]+)/[^/]+$')
-      # files/reader.yaml opens some of these, one service at a time.
+      # files/reader.yaml opens some of these.
       if !includes(["api-gateway", "api-gateway-test", "crm", "crm-test", "user-service", "user-service-test", "website", "website-test"], path.namespace) { abort }
       line = parse_regex!(.message, r'^(?P<time>\S+) (?P<stream>stdout|stderr) [FP] (?P<text>(?s).*)$')
       record = {
         "kind": "safe",
-        "mask": "1",
+        "mask": "2",
         "timestamp": parse_timestamp!(line.time, "%+"),
         "node": get_env_var("VECTOR_NODE_NAME") ?? "unknown",
         "namespace": path.namespace,
@@ -395,7 +395,7 @@ transforms:
       ours = starts_with(path.namespace, "user-service")
       if ours && match(trace, r'^[0-9a-f]{32}$') { record.trace_id = trace }
       # A constant text of an error or a warning, only when the whole message is one of the list.
-      if ours {
+      if ours || starts_with(path.namespace, "api-gateway") {
         row = get_enrichment_table_record("names", {"kind": "message", "name": string(entry.message) ?? ""}, case_sensitive: true) ?? {}
         event = string(row.name) ?? ""
         if event != "" { record.event = event }

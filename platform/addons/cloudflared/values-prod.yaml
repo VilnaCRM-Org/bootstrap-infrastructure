@@ -11,3 +11,5 @@ podDisruptionBudget:
   enabled: true
 clusterView:
   enabled: true
+  # Only together with `reader` of the add-on logs.
+  logs: true
