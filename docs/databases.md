@@ -279,6 +279,35 @@ reconciliation and does nothing without an answer.
 The same happens when the only CoreDNS pod is on the lost node: the operator cannot resolve
 the plugin. So prod keeps two of them ([Second CoreDNS pod](cluster-dns.md)).
 
+### A standby does not come back
+
+`DatabaseStandbyNotStreaming` fires, or the cluster stays in the phase *Waiting for the
+instances to become active*, while the primary and the other standby are healthy. Writes go
+on, but with one more loss they stop. First give the standby 30 minutes: it may still replay.
+
+Then rebuild it through git, in `values-prod.yaml`:
+
+```yaml
+standbyRepair:
+  instance: pg-1
+  # metadata.uid of the PersistentVolumeClaim pg-1, from the cluster view
+  volumeUid: 00000000-0000-0000-0000-000000000000
+```
+
+1. Add the same `Role` and `RoleBinding` to `prod` in `platform/rbac/databases.yaml`, open a
+   pull request and merge it. **This deletes the data of that instance.**
+2. The Job `standby-repair` stops with an error unless the instance is not a primary and has
+   not been ready for 30 minutes, all others are healthy, and archive and last backup are good.
+3. It then sets `alpha.cnpg.io/unrecoverable` on the Pod. The operator deletes the Pod and its
+   volume, which can take up to 30 minutes, and clones a new standby from the primary.
+4. When all three instances are healthy, take the values and the two pins out again.
+
+The new instance has the old name but a new volume. So the Job, which runs in every sync, does
+nothing to it. If the Job fails, the sync stops before the cluster: correct or remove the values.
+
+The annotation is documented by CloudNativePG as experimental. Do not lower `instances`
+instead: the operator chooses which instance goes.
+
 ## Backups and point-in-time restore
 
 The Barman Cloud plugin (open source, and [the owner's choice](../specs/issue-307-k8s-native-platform/owner-decisions.md#backups-of-the-databases)) archives every WAL segment, at least one per minute while something
@@ -343,6 +372,7 @@ In test the [log store](edge-and-logs.md) keeps these lines for 48 hours, in pro
 | `DatabaseBackupFailed` | The newest failed base backup is newer than the newest good one |
 | `DatabaseBackupTooOld` | The newest base backup is older than 26 hours |
 | `DatabaseStandbyMissing` | Fewer synchronous standbys than a commit waits for |
+| `DatabaseStandbyNotStreaming` | One standby has not followed the primary for 15 minutes |
 | `MetricsSourceMissing` | No instance reports that it is up |
 
 `DatabaseArchiveLag` counts the waiting segments. When the object store does not answer, the
