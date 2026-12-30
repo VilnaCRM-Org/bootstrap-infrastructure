@@ -628,7 +628,7 @@ addons:
       path: platform/addons/status-page
       upstream: false
       version: 0.1.0
-      digest: sha256:c13888ce19443e3ebf425d28ed26ad2c53f4dbb9d34f280fdc299f4fabb57b18
+      digest: sha256:4a341e21888db4854c3fde2c39076cd6526ca8471fe13e83916f4b0fc508bc99
     released: 2026-11-15
     adopted: 2026-12-22
     images:

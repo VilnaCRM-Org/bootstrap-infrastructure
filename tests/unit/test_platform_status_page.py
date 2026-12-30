@@ -169,9 +169,74 @@ def test_clean_hides_credentials_and_people(line: str, hidden: str) -> None:
 
 
 @pytest.mark.parametrize(
+    ("line", "want"),
+    [
+        ("private_key=hunter2 x", "private_key=[hidden] x"),
+        ("privateKey: hunter2 x", "privateKey: [hidden] x"),
+        ("pwd=hunter2 x", "pwd=[hidden] x"),
+        ("passphrase: hunter2 x", "passphrase: [hidden] x"),
+        ("the password is hunter2 x", "the password is [hidden] x"),
+        ("password is: 'a b' x", "password is: [hidden]' x"),
+        ("Bearer: abcdefghijkl x", "Bearer [hidden] x"),
+        ("state token%3Dhunter2 x", "state token%3D[hidden] x"),
+        ("'password' => 'a b' x", "'password' => [hidden]' x"),
+        ("password := hunter2 x", "password := [hidden] x"),
+        ("db://u:p/hunter2@h/0 x", "db://[hidden]@h/0 x"),
+        ("db://u:p@hunter2@h/0 x", "db://[hidden]@h/0 x"),
+        ("client:8.8.8.8:443 x", "client:[address]:443 x"),
+        ("id_8.8.8.8 x", "id_[address] x"),
+        ("peer 2606:4700::1111. x", "peer [address]. x"),
+        ("dial 2606:4700::1111: x", "dial [address]: x"),
+        ("peer:2606:4700::1111 x", "peer:[address] x"),
+        ("dial [2606:4700::1111]:443 x", "dial [[address]]:443 x"),
+        # Nine groups: a word before the address, or a port after it.
+        ("add:2606:4700:1:2:3:4:5:6 x", "[address]:6 x"),
+        ("2606:4700:1:2:3:4:5:6:443 x", "[address]:443 x"),
+        # One form directly after another one.
+        ("get https://h:8443/a?m=b@c.de&code=77 x", "get https://h:8443/a?[hidden] x"),
+        ("privateKey:\n  password: hunter2 x", "privateKey: [hidden] x"),
+        ("pwd: token: password: hunter2 x", "pwd: [hidden] x"),
+        ("password is token: hunter2 x", "password is [hidden] x"),
+        # A value that looks like a name takes the next word with it.
+        ("password: Password123: denied x", "password: [hidden] x"),
+        ("password=Secret123= x", "password=[hidden]"),
+        ("invalid token: token-abc123: not found", "invalid token: [hidden] found"),
+        ("pwd: password:hunter2 x", "pwd: [hidden] x"),
+        (
+            '{"url":"https://h:443/x","by":"b@c.de"}',
+            '{"url":"https://h:443/x","by":"[hidden]"}',
+        ),
+    ],
+)
+def test_clean_hides_other_ways_to_write_a_value(line: str, want: str) -> None:
+    assert rp.clean(line) == want
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["basic:\n  password: hunter2", 'basic: pwd="hunter2 x"', "bearer: token: hunter2"],
+)
+def test_clean_hides_a_pair_after_the_name_of_a_scheme(line: str) -> None:
+    assert "hunter2" not in rp.clean(line)
+
+
+def test_clean_hides_a_public_address_in_the_form_of_ipv6() -> None:
+    assert "8.8.8.8" not in rp.clean("from ::ffff:8.8.8.8 x")
+
+
+@pytest.mark.parametrize(
     "line",
     [
         "10.42.0.7:6443 refused at 02:37:12",
+        "remote:10.42.0.7 and dial fd00::1: refused, ::1 too",
+        "the secret is missing, the token is expired",
+        "password is missing",
+        "the password is not set for user x, a password is required.",
+        "pulled oci://ghcr.io/org/chart@sha256:5862d971",
+        "pulled oci://registry:5000/org/chart@sha256:5862d971",
+        "get https://10.43.0.1:443/api/v1/pods failed",
+        "2026-12-23T02:37:12+04:00 basic checks passed",
+        "mac 0a:58:0a:2a:00:07 on eth0",
         "image sha256:5862d971d1f0ae26b258 pulled, version v3.6.3",
         "forbidden: User cannot list resource httproutes in the namespace edge",
         f"pulled sha256:{'0a' * 32}",
@@ -203,6 +268,13 @@ LONG = 200_000
         "A",
         "bearer ",
         "cookie",
+        "://a:",
+        "password is ",
+        "token: ",
+        "pwd:",
+        "basic:",
+        "a:",
+        "1:1.",
         'token:"\\',
         "gha_",
         " = ",
