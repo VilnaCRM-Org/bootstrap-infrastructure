@@ -97,7 +97,7 @@ jobs:
     steps:
       # The full name of the branch: a tag may be called `main` too.
       - name: Check out main of bootstrap-infrastructure
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: VilnaCRM-Org/bootstrap-infrastructure
           ref: refs/heads/main
@@ -148,7 +148,7 @@ jobs:
         target: ${{ fromJSON(needs.plan.outputs.suites) }}
     steps:
       - name: Check out the service
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       # The service keeps its own tools there: Node.js, Bun, the Playwright image.
@@ -170,7 +170,7 @@ jobs:
           make "$TARGET"
       - name: Check out main of bootstrap-infrastructure
         if: ${{ !cancelled() }}
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: VilnaCRM-Org/bootstrap-infrastructure
           ref: refs/heads/main
@@ -189,7 +189,7 @@ jobs:
             --reports "$REPORTS"
       - name: Publish the report
         if: ${{ !cancelled() && inputs.reports != '' && steps.scan.outcome == 'success' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: ${{ matrix.target }}-${{ github.run_attempt }}
           path: ${{ inputs.reports }}
@@ -213,7 +213,7 @@ jobs:
       run-url: ${{ steps.result.outputs.run-url }}
     steps:
       - name: Check out main of bootstrap-infrastructure
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: VilnaCRM-Org/bootstrap-infrastructure
           ref: refs/heads/main
