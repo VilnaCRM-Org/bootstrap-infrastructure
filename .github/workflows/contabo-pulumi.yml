@@ -103,11 +103,11 @@ jobs:
       destructive_ack: ${{ steps.verify.outputs.destructive_ack }}
     steps:
       - name: Check out the exact dispatched commit
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: '3.11'
       - name: Install pinned uv
@@ -163,11 +163,11 @@ jobs:
       R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
     steps:
       - name: Check out the exact dispatched commit
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: '3.11'
       - name: Install pinned uv
@@ -308,7 +308,7 @@ jobs:
           fi
       - name: Upload the redacted preview and its SHA-256 only
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: contabo-preview-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
@@ -352,11 +352,11 @@ jobs:
       PREVIEW_ARTIFACT: ${{ needs.preview-run.outputs.preview_artifact }}
     steps:
       - name: Check out the exact dispatched commit
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: '3.11'
       - name: Install pinned uv
@@ -459,7 +459,7 @@ jobs:
           exit "${status}"
       - name: Upload the redacted summary only
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: contabo-summary-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/contabo/summary/summary.md
@@ -557,11 +557,11 @@ jobs:
             '"destructive_ack=" + ((index($label) != null) | tostring)' \
             "${RUNNER_TEMP}/labels.json" >> "${GITHUB_OUTPUT}"
       - name: Check out the exact dispatched commit
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: '3.11'
       - name: Install pinned uv
@@ -735,7 +735,7 @@ jobs:
             "${RUNNER_TEMP}/contabo/summary/summary.md"
       - name: Upload the redacted preview, the encrypted plan and their SHA-256 only
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: contabo-apply-plan-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
@@ -772,11 +772,11 @@ jobs:
       PLAN_ARTIFACT: ${{ needs.apply-plan.outputs.plan_artifact }}
     steps:
       - name: Check out the exact dispatched commit
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: '3.11'
       - name: Install pinned uv
@@ -889,11 +889,11 @@ jobs:
             exit 1
           fi
       - name: Check out the exact dispatched commit
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: '3.11'
       - name: Install pinned uv
@@ -1065,11 +1065,11 @@ jobs:
             exit 1
           fi
       - name: Check out the exact dispatched commit
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: '3.11'
       - name: Install pinned uv
@@ -1215,11 +1215,11 @@ jobs:
       R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
     steps:
       - name: Check out the exact dispatched commit
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: '3.11'
       - name: Install pinned uv
@@ -1299,7 +1299,7 @@ jobs:
           exit "${analyse_status}"
       - name: Upload the names-only idempotence report
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: contabo-idempotence-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/contabo-idempotence/${{ needs.verify.outputs.environment }}.report.json
