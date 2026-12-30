@@ -1,5 +1,5 @@
 kind,name
-source,api-gateway-service@79fb89e01e3af539c594c0b32e6382f02806b10d
+source,api-gateway-service@95d944d9f4f82ac8be014b3774028981150b0540
 source,user-service@9228b1347e09b939b98b375903c470df7125ab0c
 crate,adler2
 crate,aead
@@ -431,6 +431,7 @@ crate,sharded_slab
 crate,shared_application
 crate,shared_domain
 crate,shared_infrastructure
+crate,shared_logging
 crate,shlex
 crate,signal_hook_registry
 crate,signature
@@ -1216,6 +1217,7 @@ file,crates/authorization/iam/domain/src/value_object/audit_target.rs
 file,crates/authorization/iam/domain/src/value_object/boot_instant.rs
 file,crates/authorization/iam/domain/src/value_object/canonical_path.rs
 file,crates/authorization/iam/domain/src/value_object/change_statement.rs
+file,crates/authorization/iam/domain/src/value_object/client_network.rs
 file,crates/authorization/iam/domain/src/value_object/content_hash.rs
 file,crates/authorization/iam/domain/src/value_object/coordinate_set.rs
 file,crates/authorization/iam/domain/src/value_object/credential.rs
@@ -1275,7 +1277,6 @@ file,crates/authorization/iam/domain/src/value_object/write_mode.rs
 file,crates/authorization/iam/infrastructure/src/access_log.rs
 file,crates/authorization/iam/infrastructure/src/access_log/archive_sink.rs
 file,crates/authorization/iam/infrastructure/src/access_log/collected_sink.rs
-file,crates/authorization/iam/infrastructure/src/access_log/credential_digest.rs
 file,crates/authorization/iam/infrastructure/src/access_log/lane_split_sink.rs
 file,crates/authorization/iam/infrastructure/src/access_log/loki_sink.rs
 file,crates/authorization/iam/infrastructure/src/access_log/loki_sink/payload.rs
@@ -2000,6 +2001,7 @@ file,crates/service/src/http/client_address.rs
 file,crates/service/src/http/cors.rs
 file,crates/service/src/http/docs.rs
 file,crates/service/src/http/headers.rs
+file,crates/service/src/http/method.rs
 file,crates/service/src/http/passkey_gate.rs
 file,crates/service/src/http/password_cap.rs
 file,crates/service/src/http/ping.rs
@@ -2011,6 +2013,7 @@ file,crates/service/src/http/security_headers.rs
 file,crates/service/src/http/session_gate.rs
 file,crates/service/src/http/slots.rs
 file,crates/service/src/http/trace.rs
+file,crates/service/src/http/trace_context.rs
 file,crates/service/src/http/version.rs
 file,crates/service/src/http/write_mode.rs
 file,crates/service/src/key_guard.rs
@@ -2023,6 +2026,10 @@ file,crates/service/src/openapi.rs
 file,crates/service/src/service_tokens.rs
 file,crates/service/src/social_reset.rs
 file,crates/service/src/telemetry.rs
+file,crates/service/src/telemetry/client_errors.rs
+file,crates/service/src/telemetry/fields.rs
+file,crates/service/src/telemetry/identity.rs
+file,crates/service/src/telemetry/transport_errors.rs
 file,crates/shared/application/src/consumer.rs
 file,crates/shared/application/src/consumer/dead_letter.rs
 file,crates/shared/application/src/consumer/fakes.rs
@@ -2163,22 +2170,37 @@ file,crates/shared/infrastructure/src/telemetry/prometheus.rs
 file,crates/shared/infrastructure/src/telemetry/scrub.rs
 file,crates/shared/infrastructure/src/valkey.rs
 file,crates/shared/infrastructure/src/valkey/endpoint.rs
+file,crates/shared/logging/src/failure.rs
+file,crates/shared/logging/src/fields.rs
+file,crates/shared/logging/src/format.rs
+file,crates/shared/logging/src/lib.rs
+file,crates/shared/logging/src/panic.rs
+file,crates/shared/logging/src/scrub.rs
+file,crates/shared/logging/src/sensitive.rs
 message,Orphaned avatar object could not be deleted
 message,Passkey sign-in challenge cleanup failed.
 message,Rate limit exceeded
 message,The avatar storage failed
 message,a JWT key file cannot be read
 message,a ServiceAccount token could not be reviewed
+message,a batch of the access log was not pushed
+message,a broker gave the freshness probe no view
 message,a catalogue entry was not kept
 message,a confirmation token could not be read or written
 message,a consumer backlog gauge keeps its last value
+message,a derived structure differs from the raw records; the pod stops allowing and rebootstraps
 message,a drain request from a peer that is not loopback was refused
+message,a gateway pod did not say how fresh it is
+message,a gateway pod did not say which policy it applied
 message,"a key changed, shutting down"
+message,a lost or stale record is published again
 message,a mail could not be rendered
+message,a message did not reach the upstream of a subscription
 message,a passkey sign-up could not be stored
 message,a password reset could not be confirmed
 message,a password-reset request could not be stored
 message,a password-reset request was dropped: too many stores are pending
+message,a peer applied a newer version for longer than the tolerance; the freshness proof is invalid
 message,a profile update could not be stored
 message,a profile update found no account to store
 message,a rate limiter has no limit
@@ -2186,9 +2208,13 @@ message,a reader of the freshness probe did not close cleanly
 message,a refused IAM request could not be described
 message,a refused IAM request could not be offered
 message,a registration could not be stored
+message,a request could not be forwarded
 message,a second-factor attempt was not given back
 message,a two-factor change could not be stored
+message,a user event claims a time beyond the tolerance; it is applied at the limit
 message,a user event could not be applied; it is tried again
+message,a user event could not be decoded and was skipped
+message,a user event was refused and was skipped
 message,a write of the QA agents outside a synthetic tenant was refused
 message,accepted the change of a key
 message,accepting a connection failed
@@ -2196,8 +2222,15 @@ message,an access log entry could not be written
 message,an account could not be removed
 message,an e-mail change could not be settled
 message,an event subscriber failed
+message,an upstream did not accept a subscription
+message,an upstream did not answer
+message,an upstream is at its concurrency limit
+message,anti-entropy alert: follow the runbook in docs/operations.md
+message,command failed
+message,endpoint discovery call failed; the last known endpoints stay in force
 message,event publication failed
 message,"feature-flag relay unusable, every flag takes its default"
+message,"gateway certificate reload failed, the last valid pair stays in force"
 message,gateway certificate reload task failed
 message,gateway failed
 message,"grace period elapsed, forcing shutdown"
@@ -2218,28 +2251,46 @@ message,request failed
 message,serve failed
 message,singleton batch rolled back
 message,singleton leadership storage failed
+message,skipping a dead letter without its value
 message,task failed
 message,the JWT private key is unusable
+message,the JWT public key file cannot be reloaded; the last valid key set stays in force
 message,the JWT public key is unusable
+message,the Kafka cluster could not be inspected
+message,the Kafka topic configuration breaks a rule
+message,the Kafka topics are misconfigured: nothing is published
 message,the Kafka topics could not be inspected
 message,the Kubernetes pod list is unavailable outside a cluster
 message,the OAuth store failed
+message,the OpenAPI document of a service holds references the merged document leaves unresolved
 message,the SMTP relay did not answer within its timeout
 message,the SMTP relay did not take a mail
 message,the access log Loki worker panicked
+message,the access log store did not answer
 message,the access log writer panicked
 message,the account notification could not be appended
 message,the age of the oldest unpublished outbox row cannot be read
+message,the answer of a subgraph cannot be inspected
 message,the backlog gauges keep their last values
 message,the backlog query failed
+message,the binding of a bypassed subgraph cannot be followed: the operation goes to the router
+message,the body of a request could not be read
+message,the body of a request did not arrive in time
+message,the bootstrap failed; the pod stays not ready and tries again after the delay
 message,the broker refused outbox rows
+message,the broker refused the dead letter; the message is committed past
 message,the code exchange failed
+message,the command line is not valid
 message,the confirmation tokens could not be read
+message,the connection of a client did not upgrade
+message,the connection to an upstream did not upgrade
 message,the consumer could not poll
 message,the consumer lag of the User service events cannot be read
 message,the currency of a mail token could not be decided
+message,the documents were not built again
 message,the e-mail change requests could not be read
 message,the failed sign-ins of a reset account could not be cleared
+message,the federation router is not ready
 message,the fingerprints of the keys could not be compared
 message,the freshness probe produced no proof
 message,the gateway bootstrap failed
@@ -2255,9 +2306,12 @@ message,the mail deliveries could not be read or written
 message,the mail records of a user could not be removed
 message,the mail relay could not use the delivery store
 message,the maintenance task is not started
+message,the management API gave no answer; the request is sent again
+message,the merged OpenAPI document is above the size cap and is not served
 message,the notice mail of a password reset could not be stored
 message,the notice of a locked second factor cannot be built
 message,the notice of a locked second factor could not be queued
+message,the options are not valid
 message,the outbox could not be read or written
 message,the outbox is unavailable
 message,the outbox lease is nearly spent; the rest of the batch is given back
@@ -2271,34 +2325,52 @@ message,the passkey credential store failed
 message,the passkey event could not be appended
 message,the passkey registration challenge could not be removed
 message,the password-reset tokens could not be read
+message,the plans of the trusted documents were precomputed up to the capacity of the plan cache; the skipped documents are planned on their first request
+message,the pod is stale while its peers are fresh; it fails readiness and sheds its connections
+message,the policy tail fenced itself; the pod keeps its last verified snapshot and rebootstraps
 message,the policy tail task died; the gateway exits
 message,the position of the user events was not committed
 message,the propagation outcome of a bulk chunk was not stored
 message,the propagation outcome of a committed change was not stored
+message,the published OpenAPI document of a service is not JSON and is left out
 message,the published offset of a policy version could not be read
+message,the rate limit store could not decide
+message,the rate limit store is degraded; the local limiter decides
 message,the reader of the state topic did not close cleanly
 message,the reader of the user events did not close cleanly
+message,the relay did not publish the version of a user event revocation in time; it is not fenced
 message,the relay transaction could not be aborted
 message,the review of a ServiceAccount token took too long
 message,the revocation state cannot be read
 message,the revocation tombstone task is not started
+message,the routes of a host do not compile; the host is isolated and denies
+message,the session of the singleton lease is not checked against this process
 message,the session tables could not be read or written
+message,the singleton leadership is given up after failed batches
 message,the singleton lease connection did not close cleanly
 message,the social identity event could not be appended
 message,the social identity store failed
 message,the standby of valkey failed
+message,the state topic breaks a configuration rule; the gateway does not start until it passes
 message,the state topic cannot be inspected; the gateway does not start yet
+message,the state topic ends in a version that is not complete; the pod serves the version before it
+message,"the state topic is ahead of PostgreSQL, or no anti-entropy check has completed since this replica took leadership: nothing is published"
+message,the supergraph does not make a federated type graph; federated requests are refused until another supergraph is applied
+message,the supergraph file of the router could not be written; the pod is not ready until a write succeeds
 message,the tail could not poll the state topic
 message,the test traffic file cannot be used; no test token is accepted
 message,the two-factor store failed
 message,the unconfirmed accounts could not be removed
 message,the users table could not be read or written
+message,the watchdog saw a gap above the ready bound; the proof is invalid until a new one is attached
 message,the wrong second-factor codes of an account could not be cleared
+message,this replica does not take the singleton lease: it needs a direct database session
 message,this replica lost the singleton lease
 message,unreadable cache entry removed
 message,user events could not be polled
 message,valkey breaker opened
 message,valkey call failed
+message,waiting for database
 message,worker failed
 module,health_check_application
 module,health_check_application::http
@@ -2909,6 +2981,7 @@ module,iam_domain::value_object::audit_target
 module,iam_domain::value_object::boot_instant
 module,iam_domain::value_object::canonical_path
 module,iam_domain::value_object::change_statement
+module,iam_domain::value_object::client_network
 module,iam_domain::value_object::content_hash
 module,iam_domain::value_object::coordinate_set
 module,iam_domain::value_object::credential
@@ -2969,7 +3042,6 @@ module,iam_infrastructure
 module,iam_infrastructure::access_log
 module,iam_infrastructure::access_log::archive_sink
 module,iam_infrastructure::access_log::collected_sink
-module,iam_infrastructure::access_log::credential_digest
 module,iam_infrastructure::access_log::lane_split_sink
 module,iam_infrastructure::access_log::loki_sink
 module,iam_infrastructure::access_log::loki_sink::payload
@@ -3312,6 +3384,7 @@ module,service::http::client_address
 module,service::http::cors
 module,service::http::docs
 module,service::http::headers
+module,service::http::method
 module,service::http::passkey_gate
 module,service::http::password_cap
 module,service::http::ping
@@ -3323,6 +3396,7 @@ module,service::http::security_headers
 module,service::http::session_gate
 module,service::http::slots
 module,service::http::trace
+module,service::http::trace_context
 module,service::http::version
 module,service::http::write_mode
 module,service::key_guard
@@ -3333,6 +3407,10 @@ module,service::openapi
 module,service::service_tokens
 module,service::social_reset
 module,service::telemetry
+module,service::telemetry::client_errors
+module,service::telemetry::fields
+module,service::telemetry::identity
+module,service::telemetry::transport_errors
 module,shared_application
 module,shared_application::consumer
 module,shared_application::consumer::dead_letter
@@ -3473,6 +3551,13 @@ module,shared_infrastructure::telemetry::prometheus
 module,shared_infrastructure::telemetry::scrub
 module,shared_infrastructure::valkey
 module,shared_infrastructure::valkey::endpoint
+module,shared_logging
+module,shared_logging::failure
+module,shared_logging::fields
+module,shared_logging::format
+module,shared_logging::panic
+module,shared_logging::scrub
+module,shared_logging::sensitive
 module,some_module_application
 module,some_module_application::command
 module,some_module_application::command::create_example_api_resource
@@ -3841,3 +3926,82 @@ module,user_infrastructure::webauthn
 module,user_infrastructure::webauthn::config
 module,user_infrastructure::webauthn::cose
 module,user_infrastructure::webauthn::php_record
+operation,access_log.push
+operation,access_log.query
+operation,access_log.write
+operation,anti_entropy.check
+operation,audit.append_rejections
+operation,audit.describe_refusal
+operation,audit.describe_rejections
+operation,audit.offer_refusal
+operation,bulk_operation.save_propagation
+operation,catalogue.read
+operation,command.help
+operation,command.parse
+operation,configuration.load
+operation,configuration.report
+operation,connection.accept
+operation,connection.upgrade
+operation,database.connect
+operation,database.migrate
+operation,docs.build
+operation,docs.refresh
+operation,document.export
+operation,event.publish
+operation,freshness.ask_peer
+operation,freshness.compare_peers
+operation,freshness.probe
+operation,gateway.drain
+operation,gateway.serve
+operation,health.probe
+operation,iam.bootstrap
+operation,jwt_keys.reload
+operation,kafka.abort_transaction
+operation,kafka.check_topics
+operation,kafka.close
+operation,kafka.inspect_topics
+operation,kafka.metadata
+operation,kafka.poll_policy
+operation,kafka.read_lag
+operation,kubernetes.connect
+operation,kubernetes.list_endpoints
+operation,kubernetes.list_pods
+operation,kubernetes.review_token
+operation,kubernetes.watch_endpoints
+operation,outbox.delete_published
+operation,outbox.listen
+operation,outbox.read_backlog
+operation,policy.ask_applied
+operation,policy.bootstrap
+operation,policy.check_derived
+operation,policy.compile_routes
+operation,policy.follow
+operation,policy.read_offset
+operation,policy.save_propagation
+operation,process.panic
+operation,rate_limit.check
+operation,request.handle
+operation,request.read_body
+operation,revocation.read
+operation,router.ready
+operation,routes.register
+operation,service.serve
+operation,singleton.check_session
+operation,singleton.lead
+operation,singleton.release
+operation,singleton.run_batch
+operation,subgraph.mask
+operation,subscription.acknowledge
+operation,subscription.send
+operation,supergraph.parse
+operation,supergraph.write
+operation,task.run
+operation,task.start
+operation,test_traffic.load
+operation,tls.reload_certificate
+operation,upstream.forward
+operation,upstream.upgrade
+operation,user_events.apply
+operation,user_events.commit
+operation,user_events.decode
+operation,user_events.poll

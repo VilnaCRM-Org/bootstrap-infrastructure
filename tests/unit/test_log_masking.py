@@ -88,6 +88,7 @@ CLEAN_LOGS: dict[str, str] = {}
 RULES = {
     "1": "4bf3a2a3f0c9bd79886c42925c1739e218d9da687e7c31a0d4f0eec5e48a925a",
     "2": "17a2eb404daba13f3b980db29b01d7fffbe1cb6b5d7d5169ccaee26c19ddd8ae",
+    "3": "d5e285854821a99a356cbb7180d86c217c0fe042043d4852d19bb436b54b96c7",
 }
 STEPS = ("container_whole", "container_lines", "safe_lines")
 
@@ -250,10 +251,20 @@ def test_the_safe_record_is_made_of_known_parts() -> None:
         *("kind", "mask", "timestamp", "node", "namespace", "pod", "container"),
         *("stream", "withheld", "level", "trace_id", "status", "duration_ms"),
         *("module", "source_file", "source_line", "unlisted", "message", "event"),
+        *("operation", "dependency", "error_kind"),
     }
     # A text of an error may hold anything, so it is not even looked at.
     read = set(re.findall(r"\bentry\.(\w+)", text))
-    assert read == {"level", "trace_id", "status", "duration_ms", "target", "message"}
+    assert read == {
+        *("level", "trace_id", "status", "duration_ms", "target", "message"),
+        *("operation", "dependency"),
+    }
+    # Each of them only as a word of a list.
+    assert text.count("entry.operation") == text.count("entry.dependency") == 1
+    assert set(re.findall(r'entry\."([^"]+)"', text)) == {
+        "http.response.status_code",
+        "error.kind",
+    }
     assert text.count("entry.message") == 1
     assert '{"kind": "message", "name": string(entry.message) ?? ""}' in text
     for name in ("text", "entry", "plain", "line", "place", "found"):
@@ -270,13 +281,15 @@ def test_the_names_of_the_safe_record_have_a_known_source() -> None:
         "file": r"crates/[a-z0-9_/-]+\.rs",
         # A constant sentence: no placeholder, no digit in a row that could be an id.
         "message": r"(?!.*\d{3})[A-Za-z][A-Za-z0-9 ,.:;/()'-]{3,199}",
+        # What the gateway did when a call failed, such as `kafka.metadata`.
+        "operation": r"[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+",
         "module": r"[a-z][a-z0-9_]*(?:::[a-z][a-z0-9_]*)*",
     }
     assert {kind for kind, _ in rows} == set(forms)
     assert not [row for row in rows if not re.fullmatch(forms[row[0]], row[1])]
     assert sum(kind == "source" for kind, _ in rows) == 2
     # A person reads each of them in the review.
-    assert 0 < sum(kind == "message" for kind, _ in rows) <= 150
+    assert 0 < sum(kind == "message" for kind, _ in rows) <= 250
 
 
 def test_a_reader_needs_a_login_and_can_only_ask() -> None:

@@ -47,6 +47,27 @@ fn report<'a>(error: &'a Error, sign: char) {
     /* no end: error!("in an open comment");
 }
 """
+FAILURES = r"""
+const NOT_READ: &str = "the topic could not be read";
+const OTHER: &str = "a constant that no failure names";
+
+fn log(failure: &DependencyFailure, topic: &str, given: &str) {
+    log_failure!(WARN, failure, "the broker gave no answer");
+    log_failure!(WARN, failure, NOT_READ; topic = %topic, note = "behind the text");
+    shared_logging::log_failure!(ERROR, failure, message; topic);
+    log_failure!(ERROR, failure, given);
+    log_failure!(ERROR, failure);
+    let message = "the topic is closed; the row was \
+        not kept";
+    tracing::warn!("{message}");
+    let message = format!("a value {topic}");
+    tracing::warn!("{message}");
+    let value = "a value {topic} stands in it";
+    tracing::warn!("{value}");
+    DependencyFailure::caused_by("kafka.metadata", Dependency::MessageBroker, error);
+    DependencyFailure::caused_by("Kafka.Read", "one", "a.b c");
+}
+"""
 FILES = {
     "Cargo.lock": LOCK,
     "crates/user/domain/Cargo.toml": MANIFEST,
@@ -100,6 +121,73 @@ def test_the_list_holds_files_modules_and_crates(
         ("module", "user_domain::mail"),
         ("module", "user_domain::mail::address"),
     ]
+
+
+def test_the_texts_of_failures_are_listed_also_behind_a_name() -> None:
+    assert names.messages_of(FAILURES) == {
+        "the broker gave no answer",
+        "the topic could not be read",
+        "the topic is closed; the row was not kept",
+    }
+
+
+def test_operations_come_only_from_calls_that_make_a_failure() -> None:
+    assert names.operations_of(FAILURES) == {"kafka.metadata"}
+    source = """
+        const FORWARD: &str = "upstream.forward";
+        const ACTION: &str = "audit.action";
+        // caused_by("in.a.comment", one)
+        let host = "db.internal.example";
+        let operation = "subscription.acknowledge";
+        info_span!("outbox.cleanup");
+        log_call_failed(target, "kubernetes.watch", &error);
+        DependencyFailure::of_kind(
+            FORWARD, Dependency::Upstream, kind);
+    """
+    assert names.operations_of(source) == {
+        "kubernetes.watch",
+        "subscription.acknowledge",
+        "upstream.forward",
+    }
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        '/* caused_by("not.a.failure", one) */',
+        '/* a /* nested */ caused_by("not.a.failure", one) */',
+        'call(); // caused_by("not.a.failure", one)',
+        '/// caused_by("not.a.failure", one)',
+        """let a = r#"caused_by("not.a.failure", one)"#;""",
+        r'let a = "caused_by(\"not.a.failure\", one)";',
+        '// let operation = "not.a.failure";',
+        'const FOO: &str = "not.a.failure"; let a = "caused_by(FOO, one)";',
+        '/* no end caused_by("not.a.failure", one)',
+    ],
+)
+def test_a_call_in_a_comment_or_a_string_is_no_failure(source: str) -> None:
+    assert names.operations_of(source) == set()
+
+
+def test_a_failure_behind_a_comment_and_a_string_still_counts() -> None:
+    source = """/* one /* two */ */ let a = r#"it's"#; // three
+        failure("kafka.metadata", one);"""
+    assert names.operations_of(source) == {"kafka.metadata"}
+
+
+def test_only_the_gateway_has_operations(checkout: Path, tmp_path: Path) -> None:
+    made = 'fn f() { failure("kafka.metadata", one); }'
+    (checkout / "crates/user/domain/src/lib.rs").write_text(made, encoding="utf-8")
+    who = ["-c", "user.name=test", "-c", "user.email=test@example.test"]
+    commit = [*who, "-c", "commit.gpgsign=false", "commit", "--quiet", "-am", "test"]
+    subprocess.run(["git", "-C", str(checkout), *commit], check=True)  # nosec B603 B607
+    out = tmp_path / "names.csv"
+    row = "\noperation,kafka.metadata\n"
+    assert names.main(["--out", str(out), str(checkout)]) == 0
+    assert row not in out.read_text(encoding="utf-8")
+    gateway = checkout.rename(tmp_path / "api-gateway-service")
+    assert names.main(["--out", str(out), str(gateway)]) == 0
+    assert row in out.read_text(encoding="utf-8")
 
 
 def test_a_call_without_an_end_does_no_harm() -> None:

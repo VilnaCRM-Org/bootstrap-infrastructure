@@ -3,7 +3,7 @@
 # joins the filter to every query and subquery, and a filter of a client can only narrow it:
 #   kind="safe"  only the record of known parts (`safe_lines` in files/collect.yaml), never the
 #                masked text of a program, the audit log or the sign-in events
-#   mask="2"     only records of the present rules, so raise both together
+#   mask="3"     only records of the present rules, so raise both together
 #   namespace    the four services of prod, out of the list in `safe_lines`. Each one more is
 #                a pull request of its own
 users:
@@ -14,4 +14,4 @@ users:
     url_map:
       - src_paths: [/logs/select/logsql/(query|hits|stats_query)]
         drop_src_path_prefix_parts: 1
-        url_prefix: http://victoria-logs:9428/?extra_stream_filters=%7Bkind%3D%22safe%22%2Cmask%3D%222%22%2Cnamespace%20in%20(%22api-gateway%22%2C%22crm%22%2C%22user-service%22%2C%22website%22)%7D
+        url_prefix: http://victoria-logs:9428/?extra_stream_filters=%7Bkind%3D%22safe%22%2Cmask%3D%223%22%2Cnamespace%20in%20(%22api-gateway%22%2C%22crm%22%2C%22user-service%22%2C%22website%22)%7D
