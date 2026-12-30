@@ -1139,7 +1139,9 @@ def valkey_login_drill(run: Run) -> None:
         run.kube.run("exec", "-n", VALKEY, pod, "--", "sh", "-c", script)
         text = ask(run, service, pod, "ping", port)
         expect("WRONGPASS" in text, f"{pod}: the login is still there: {text}")
-    first, second = (run_cronjob(run, "gateway-login-sync", number) for number in (1, 2))
+    first, second = (
+        run_cronjob(run, "gateway-login-sync", number) for number in (1, 2)
+    )
     expect(first.count(": changed") == len(ports), f"the first run: {first}")
     expect(second.count(": no change") == len(ports), f"the second run: {second}")
     pause_cronjob(run, "gateway-login-sync", False)

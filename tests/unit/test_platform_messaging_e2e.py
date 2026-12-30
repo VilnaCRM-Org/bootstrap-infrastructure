@@ -156,7 +156,9 @@ class Cluster:
 
     def gateway_ping(self, _command: str) -> str:
         """Refuse the login until a Job has set it."""
-        ran = any("logs -n valkey job/gateway-login-sync" in call for call in self.calls)
+        ran = any(
+            "logs -n valkey job/gateway-login-sync" in call for call in self.calls
+        )
         return "PONG" if ran else "WRONGPASS"
 
     def write_files(self, command: str) -> str:
