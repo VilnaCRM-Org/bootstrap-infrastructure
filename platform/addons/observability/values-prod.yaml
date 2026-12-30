@@ -81,9 +81,10 @@ services:
   # The name of its Rollout, for which its canary analysis asks.
   - name: iam-gateway
     namespace: api-gateway
-# Nobody is notified until the owner step of docs/observability.md is done.
 alertmanager:
-  receiver: none
+  receiver: slack
+  slack:
+    channel: "#platform-events"
 nodes:
   count: 3
 tunnel:

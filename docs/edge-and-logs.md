@@ -216,13 +216,41 @@ the key.
 | `audit` | time, user, verb, object, status, program name; the change itself for RBAC, network policies, admission rules, Argo CD projects and namespaces | content of a Secret, ConfigMap or token, command line of `kubectl exec`, addresses |
 | `block` | time, host, method, status, country, ray id, action, rule id, ruleset id, source of the rule | path, query string, client address, body, user agent |
 | `gateway`, `auth` | the fields of the [contract below](#audit-lines-of-the-gateway-and-of-user-service) | everything else |
-| `app` | the line of the program, its trace id and level | see below |
+| `app` | the masked line of the program, its trace id and level. **Not approved for reading**, see below | see below |
+| `safe` | for the applications only, a second record of each line: time, namespace, pod, container, stream, level, HTTP status, duration, module, file and line in the source; for user-service and api-gateway a constant text from a reviewed list, for user-service also its trace id | any other text of the program, not even masked |
 
 - The trace id of an edge line is the ray id of Cloudflare (`CF-Ray`), which a visitor sees on
   an error page of Cloudflare. A backend has to log it, or its own `trace_id`, to be found by it.
-- The collector cuts known forms of passwords, tokens, keys, mail addresses and logins out of
-  `app` lines, and shortens addresses to `203.0.x.x` or `2001:db8:x`. No pattern knows every
+- The collector masks `app` lines of every namespace before they are stored: passwords, tokens, keys, `Authorization` and
+  `Cookie` headers, logins in addresses, mail addresses, phone numbers with a plus, fields with the name of a person,
+  a passport or a bank card, session ids, digests of credentials and every SHA-256. Client addresses become `203.0.x.x` or `2001:db8:x`. No pattern knows every
   secret, so a program must not log one. `app` lines never go to the archive.
+- **Nobody may read the masked text.** These pass the rules, and a review showed each: a name with a space (`API key: x`), a value that is a plain word
+  behind a name without a sign (`password is x`), the arguments of a stack trace, a value without any name (a row of a database, a card number, a value on the next line),
+  a name in another alphabet, and every encoding (base64, hex, a list of bytes). Readers get the [`safe` record](kube-access.md#logs) only.
+- One line cannot hold the collector. These limits apply only to a line that holds one of the names, a backslash or the start of a private key; every other line skips that part of the rules.
+  A line with 1000 commas or more becomes `[withheld: too many values]`. An object goes as a whole when more than 16 of its keys must be hidden, or when it has more than
+  64 keys and one of them must be hidden. A list has no limit of its own: everything behind a name in it is hidden, in one pass. `tests/docker/logs/worst_lines.py` measures the worst shapes of 16 KB.
+- What an incident needs stays: the text of an error, trace ids, UUIDs, pod names, `10.x` and `127.x` addresses, which are only pods, Services,
+  nodes and the program itself, and the first 12 digits of an image digest.
+- `make test-platform-logs` sends a made-up record of each kind through the configuration that is deployed, and fails when one comes out.
+  `tests/unit/test_log_masking.py` fails when a kind loses its record or when something goes around the rules.
+- The container runtime cuts a line above 16 KiB into pieces. Such a line is not judged by halves and not joined: `[withheld: too long]` with the pod
+  and the time stands in its place (`make test-platform-logs-split`). A program that needs a long error text in the store shortens it to less than 16 KiB.
+- `[withheld: no start]` stands for the first line that is read of `stdout` and of `stderr` in every file: in a new container, after a restart of the collector, and
+  after the runtime started a new file (every 10 MiB). It could be the end of a line that nobody saw. So a program or a Job must not put its only message
+  into its first line. The same holds for the lines of the archive: the first event after a restart of the collector is lost there.
+- A secret is found by its name first, and the rules hide too much rather than too little. In JSON the whole value of such a key becomes `[secret]`, at every level
+  and also in JSON inside a text. In a text everything behind the name goes, up to the end of the line, as soon as a sign such as `=`, `:`, `(` or a quote, or a
+  flag with a value, follows it. So put the useful text **before** a name such as `token` or `session`, or into a field of its own.
+- Four forms with such a name stay, because an incident needs them and they hold no value: a place in the source (`token.rs:42`), a frame of a stack trace
+  without arguments, the namespaces before a PHP class, and the name of a Secret in a message of Kubernetes. A sentence without a sign (`the token is expired`)
+  stays too. The message behind `InvalidTokenException:` goes, and the class stays.
+- The fields of a line that went through these rules are in the order of the alphabet.
+- 6000 random lines with secrets in changing signs, quotes and up to three levels of escapes go through the rules, and none may bring its secret out. The seed is
+  fixed, so a failure can be repeated. `tests/docker/logs/masking_compare.py` also runs the rules that were live before on the same lines: what they hid must stay hidden.
+- `mask` is the version of the rules for both records. After a new rule raise it in `files/collect.yaml` and `files/reader.yaml`, and add its digest to `RULES` in
+  `tests/unit/test_log_masking.py`, which fails otherwise. Lines from before stay in the store until they expire, but no [reader](kube-access.md#logs) sees them.
 - Two copies on the node itself are not filtered: the files of the containers under
   `/var/log/pods`, as today, and the audit file. The audit file holds the address of the API
   client and the command line of `kubectl exec`. Only root of the node can read it.
@@ -262,13 +290,13 @@ on the top level, from the namespaces `api-gateway` (kind `gateway`) and `user-s
 | `trace_id` | 32 hexadecimal digits, or the ray id |
 | `source_address` | one full address without a port; the line keeps only `203.0.0.0/16` or `2001:db8::/32` as `source_net` |
 
-The writers must keep three rules, because the container runtime cuts a line at 16 KiB and the
-collector judges each piece alone:
+The writers must keep three rules. The container runtime cuts a line at 16 KiB, and of such a line
+only a marker with the pod and the time is stored:
 
 - In these namespaces a program prints only JSON with escaped texts. A program that prints a text
   of a client raw lets that client write an audit line of its own.
 - A value that a client chooses is shortened to 200 characters before it is logged.
-- An audit line stays below 8 KiB. A line above 16 KiB does **not** reach the archive.
+- An audit line stays below 8 KiB. A line above 16 KiB does **not** reach the archive, nor does the first line of a file.
 
 ## Memory and disk
 
@@ -280,6 +308,7 @@ Measured on one machine with the images and the configuration of this repository
 | Reader of the blocks, one pod | 56 MiB | 64 MiB with 2000 events in each answer | 64 MiB | 128 MiB |
 | VictoriaLogs, one pod | 10 to 28 MiB | 156 MiB | 96 MiB | 256 MiB |
 | Proxy of prod (`vmauth`), one pod | 5 MiB | not measured | 16 MiB | 64 MiB |
+| Reader (`vmauth`), one pod, off | not measured | not measured | 16 MiB | 64 MiB |
 | Audit log in the API server | no difference seen (420 to 465 MiB with and without) | not measured | none | none |
 | Access log in Traefik | no difference seen (18 to 20 MiB) | not measured | none | none |
 | Rules at Cloudflare | none | none | none | none |
@@ -363,8 +392,8 @@ the same port. `iam-control` of the API gateway has a rule of its own, in test o
 
 Alerts: a collector or the store does not answer for 10 minutes, lines are dropped, the audit
 log of a node grows by more than 40 MB in an hour, lines wait for the bucket and none leaves
-for an hour. **Nobody gets a message**, because Alertmanager has no receiver yet; in test the
-status page shows them ([Observability](observability.md#who-sees-an-alert)).
+for an hour. In test and prod they go to Slack, and in test the status page shows them too
+([Observability](observability.md#who-sees-an-alert)).
 
 When the collector is down, programs go on, and it reads the rest later, also from a rotated
 file. Lines are lost when the node has compressed or deleted their file in the meantime, or
@@ -396,6 +425,12 @@ What to know in test:
 - **It can also remove old lines and stop the store, only by writing a lot** (both seen in a container). Above the disk
   limit the store deletes its oldest day, and lines dated tomorrow count too. A fast stream of large pushes took it over its
   256 MiB of memory within seconds. No alert names either case, and `LogStoreDown` can miss a store that keeps restarting.
+
+- **It could forge records**, also `safe` ones, which a reader or an agent would then believe. No reader exists in test today.
+
+Proposal, not built: turn on the proxy of prod in test too (`proxy.enabled: true`, `gateway.enabled: false`) and point `accessLog.queryUrl` of the gateway to it.
+Its two addresses cannot write, so all three points above go. It needs the right of Sealed Secrets to write into `logs` in test, as in prod, and a password from
+the owner, so it needs the owner's yes. Do it before a reader opens in test.
 
 In both:
 

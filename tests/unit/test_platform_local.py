@@ -642,7 +642,8 @@ def test_the_log_of_the_newest_failed_hook_comes_last_and_whole(
     code, _, err = main(world, capsys, "deploy", "website")
     assert code == 1 and "no diagnostics: " in err
     assert all(f"{names[-1]} line {number} " in err for number in range(40))
-    assert err.index(names[-3]) < err.index(names[-1])
+    # The list of the pods stands before the logs, so only a line of a log counts.
+    assert err.index(f"{names[-3]} line 0 ") < err.index(f"{names[-1]} line 0 ")
     # The oldest pods are left out.
     assert f"{names[1]} " not in err and f"{names[2]} " in err
 

@@ -21,6 +21,11 @@ tests:
       - hasDocuments: {count: 5}
       - equal: {path: spec.schedule, value: "27,57 * * * *"}
         documentIndex: 4
+      - equal: {path: spec.jobTemplate.spec.ttlSecondsAfterFinished, value: 86400}
+        documentIndex: 4
+      # The one sign of a failed copy in the cluster.
+      - equal: {path: spec.failedJobsHistoryLimit, value: 1}
+        documentIndex: 4
       - contains:
           path: spec.jobTemplate.spec.template.spec.containers[0].command
           content: --bucket=backups-pg
@@ -29,7 +34,7 @@ tests:
         documentIndex: 4
   - it: deletes the old copies too
     values: [backup-copy_on.yaml]
-    documentSelector: {path: metadata.name, value: copy-backups-pg}
+    documentSelector: {path: metadata.name, value: backup-copy-backups-pg}
     asserts:
       - contains:
           path: spec.jobTemplate.spec.template.spec.containers[0].command

@@ -22,7 +22,7 @@ service can say it. user-service is the first one, api-gateway-service the secon
 
 **The smoke test is a part of `healthy` only for user-service in test.** Its chart runs it there as a Job after the sync (`PostSync`), and
 Argo CD writes a sync into the history of the Application only when these Jobs succeeded too. api-gateway-service has no such Job, so its
-`healthy` says nothing about a smoke test. Prod has none for any service; there the analysis of the
+`healthy` says nothing about a smoke test. The [gateway check](gateway-check.md) is such a Job for both services; it is off. Prod has none for any service; there the analysis of the
 canary decides ([gates](service-release.md#a-service-without-a-public-page)).
 
 When anything is unclear, the file is removed and the address answers 404. The log of the container `reporter` says why.

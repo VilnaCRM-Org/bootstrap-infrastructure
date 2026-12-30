@@ -135,7 +135,8 @@ First in test. Every step is a reviewed pull request, except those of the owner.
    the add-on `logs` runs: `logs.enabled: true`, and the NetworkPolicy of that add-on must admit this namespace.
 7. **Values of `observability`:** `{namespace: alert-bridge, ports: [8081]}` in `targets` and `alertmanager.issues.enabled: true`.
    The render refuses the second without the first.
-8. **Prove it:** an alert that fires in test must have an issue. `AlertsReachNobody` ends by itself.
+8. **Prove it:** an alert that fires in test must have an issue. Where Slack is off, `AlertsReachNobody` also ends by itself; where it is on, that alert does not exist and
+   proves nothing.
 9. For the drills: `restoreDrill.report: true`, their names in `drills` of the bridge, and `alertmanager.issues.drills`.
 10. For the kill, in this order: the repository variable `FLAG_KILL_ENABLED` is `true`, else every
     run ends without a kill and without a message; the App `vilna-dispatch` is installed; its Secret `alert-bridge-kill` is

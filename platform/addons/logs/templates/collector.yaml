@@ -8,6 +8,8 @@ metadata:
 data:
   collect.yaml: |
     {{- .Files.Get "files/collect.yaml" | nindent 4 }}
+  names.csv: |
+    {{- .Files.Get "files/names.csv" | nindent 4 }}
   {{- if .Values.archive.enabled }}
   archive.yaml: |
     {{- include "logs.archiveConfig" . | nindent 4 }}
@@ -32,7 +34,7 @@ spec:
       labels:
         {{- include "logs.collectorLabels" . | nindent 8 }}
       annotations:
-        checksum/config: {{ printf "%s%s%s" (.Files.Get "files/collect.yaml") (include "logs.archiveConfig" .) (toJson .Values.archive) | sha256sum }}
+        checksum/config: {{ printf "%s%s%s%s" (.Files.Get "files/collect.yaml") (.Files.Get "files/names.csv") (include "logs.archiveConfig" .) (toJson .Values.archive) | sha256sum }}
     spec:
       automountServiceAccountToken: false
       enableServiceLinks: false

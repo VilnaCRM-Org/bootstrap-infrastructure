@@ -345,6 +345,16 @@ def test_an_add_on_without_workloads_is_named_and_keeps_none(
     assert "take it out of NO_WORKLOADS" in capsys.readouterr().err
 
 
+def test_an_add_on_may_have_no_workload_in_one_environment(
+    repo: Path, capsys: Capture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(gr, "NO_WORKLOADS", frozenset({"demo/test"}))
+    assert run(repo, Runner([obj("v1", "ConfigMap")], alone=True)) == 1
+    errors = capsys.readouterr().err
+    assert "renders no workload in prod" in errors
+    assert "in test" not in errors
+
+
 def test_a_reason_for_test_does_not_hide_a_gap_in_prod(
     repo: Path, capsys: Capture
 ) -> None:

@@ -136,7 +136,7 @@ tests:
 
   - it: the NetworkPolicy allows only the metrics scraper in, and DNS, tunnel, edge and cluster view egress
     values: [../values.yaml, ../values-prod.yaml]
-    set: {enabled: true, clusterView: {enabled: true}}
+    set: {enabled: true, clusterView: {enabled: true, logs: false}}
     template: templates/networkpolicy.yaml
     asserts:
       - equal: {path: spec.policyTypes, value: [Ingress, Egress]}
@@ -205,6 +205,25 @@ tests:
                 podSelector: {matchLabels: {app.kubernetes.io/name: cluster-view}}
             ports: [{protocol: TCP, port: 8080}]
       - lengthEqual: {path: spec.egress, count: 6}
+  - it: with its switch the connector reaches the proxy of the log lines, never the store
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {clusterView: {enabled: true, logs: true}}
+    template: templates/networkpolicy.yaml
+    asserts:
+      - equal:
+          path: spec.egress[4]
+          value:
+            to:
+              - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: logs}}
+                podSelector: {matchLabels: {app.kubernetes.io/name: victoria-logs-reader}}
+            ports: [{protocol: TCP, port: 9428}]
+      - lengthEqual: {path: spec.egress, count: 5}
+  - it: the switch of the view closes the way to the log lines too
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {clusterView: {enabled: false, logs: true}}
+    template: templates/networkpolicy.yaml
+    asserts:
+      - lengthEqual: {path: spec.egress, count: 3}
   - it: one switch closes the way to the cluster view in prod
     values: [../values.yaml, ../values-prod.yaml]
     set: {clusterView: {enabled: false}}

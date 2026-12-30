@@ -80,7 +80,7 @@ spec:
 apiVersion: batch/v1
 kind: CronJob
 metadata:
-  name: copy-{{ $bucket }}
+  name: backup-copy-{{ $bucket }}
   labels:
     app.kubernetes.io/name: backup-copy
 spec:
@@ -92,6 +92,8 @@ spec:
   failedJobsHistoryLimit: 1
   jobTemplate:
     spec:
+      # An old failure is not a live problem, so its record goes after a day.
+      ttlSecondsAfterFinished: 86400
       # The next run copies whatever this one missed.
       backoffLimit: 0
       activeDeadlineSeconds: 3000

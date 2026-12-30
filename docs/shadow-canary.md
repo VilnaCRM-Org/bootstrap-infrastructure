@@ -293,7 +293,7 @@ header that is not on its list, so also these. Whoever turns traces on must firs
 
 ## The host `api`
 
-`api.<domain>` is not served yet, so nothing is built for it (S37.8). This is the contract for the repositories of the
+`api.<domain>` leads to the gateway ([The host api](cloudflare-access.md#the-host-api)). A shadow of it is not built (S37.8). This is the contract for the repositories of the
 backend:
 
 | Host | Who checks the token | Where a valid request goes |
@@ -337,8 +337,8 @@ the edge.
 - The traffic of the tests is **not** part of the canary analysis: a few test requests must not hide or cause a wrong
   error rate of visitors. The result of the tests counts through `github-verify`. This departs from S37.16.
 - `promote.yml` refuses a release that has the shadow canary on in prod and not in test.
-- An abort in test sets no status on the commit: S8.8 dropped it. The alert `CanaryNeedsAttention` fires after 15 minutes,
-  and nobody receives alerts yet.
+- An abort in test sets no status on the commit: S8.8 dropped it. The alert `CanaryNeedsAttention` fires after 15 minutes
+  and goes to [Slack](observability.md#slack).
 - S37.6 also wants the status `deploy/verify` from test. It is built and off: `DEPLOY_STATUS_ENABLED`, and
   `DEPLOYED_VERIFY_REQUIRED` as the gate ([Test gates](test-gates.md)). Until they are on, this rule and the canary that a
   person saw in test are the gate.

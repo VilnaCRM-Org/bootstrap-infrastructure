@@ -53,7 +53,7 @@ the live clusters, before the merge. The names in `allow` are what the check pri
 | `no-budget`, `no-spread` | A PodDisruptionBudget with `maxUnavailable: 1` and `unhealthyPodEvictionPolicy: AlwaysAllow`; `topologySpreadConstraints` over `kubernetes.io/hostname` |
 | `no-containers` | A pod template without a container is a mistake in the chart |
 | `unknown-kind` | Look at what the operator makes of the kind. Then add it to `NO_PODS`, or read it as its pods, in `scripts/platform_workloads.py` |
-| `renders no workload` | The chart hides its pods in that environment. An add-on that has none by design goes into `NO_WORKLOADS` of `scripts/platform_guardrails.py` |
+| `renders no workload` | The chart hides its pods in that environment. An add-on that has none by design goes into `NO_WORKLOADS` of `scripts/platform_guardrails.py`, as `<name>/<env>` when that is so in one environment only |
 | `bad-budget` | Never a budget for one pod, two budgets for the same pods, or one that allows no eviction: a drain would wait for ever |
 
 A reason is for what cannot be fixed, or where the fix does nothing or does harm. It says why. When

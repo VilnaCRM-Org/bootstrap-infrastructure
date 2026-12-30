@@ -2,7 +2,8 @@
 
 Issues [#696](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/696) (S36.14, S36.13). The backups lie in R2, and
 whoever has their token can delete them. So each object gets a second copy in a locked bucket, where nobody can delete or
-overwrite it for 30 days. **Off until the owner switches it on.**
+overwrite it for 30 days. **The copy of the databases is on in prod. The copy of the etcd snapshots is off until the owner
+switches it on.**
 
 | What | Locked copy | Copied by | When |
 | --- | --- | --- | --- |
@@ -70,7 +71,7 @@ No pull request and no agent does these. Do the [drill of the lock](runbooks/liv
 6. After the merge start one copy, and read its log. It must end with `0 failed`:
 
    ```bash
-   kubectl -n backup-copy create job --from=cronjob/copy-backups-pg copy-by-hand
+   kubectl -n backup-copy create job --from=cronjob/backup-copy-backups-pg copy-by-hand
    ```
 
    ```bash

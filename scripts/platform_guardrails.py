@@ -41,14 +41,15 @@ REASONS_FILE = "platform/guardrails/reasons.yaml"
 ENVIRONMENTS = ("test", "prod")
 SECTIONS = ("rbac", "stateful", "scan", "workloads")
 # What this add-on renders holds no pod. Every other one must have one in both
-# environments: an empty render would pass every rule about workloads.
+# environments: an empty render would pass every rule about workloads. `name/env` means
+# none in that environment only.
 NO_WORKLOADS = frozenset(
     {
         "admission-policies",
         "alert-receiver",
         "api-gateway-access",
         "api-gateway-secrets",
-        "backup-copy",
+        "backup-copy/test",
         "cluster-dns",
         "monitoring-crds",
         "namespaces",
@@ -405,7 +406,7 @@ def workload_findings(renders: Renders, reasons: Reasons) -> Iterator[pt.Finding
     """GR006 and GR007."""
     for (name, env), docs in sorted(renders.items()):
         has = any(pw.read(doc) for doc in docs)
-        if has == (name in NO_WORKLOADS):
+        if has == bool({name, f"{name}/{env}"} & NO_WORKLOADS):
             message = (
                 f"renders a workload in {env}: take it out of NO_WORKLOADS"
                 if has

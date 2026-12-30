@@ -249,6 +249,17 @@ test: &test
     metadata: {name: observability-scrape, namespace: argo-rollouts-crm}
     roleRef: *targets-ref
     subjects: *vmagent
+  - &scrape-cert-manager-role
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata: {name: observability-scrape, namespace: cert-manager}
+    rules: *targets
+  - &scrape-cert-manager-binding
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata: {name: observability-scrape, namespace: cert-manager}
+    roleRef: *targets-ref
+    subjects: *vmagent
   - &scrape-cloudflared-role
     apiVersion: rbac.authorization.k8s.io/v1
     kind: Role

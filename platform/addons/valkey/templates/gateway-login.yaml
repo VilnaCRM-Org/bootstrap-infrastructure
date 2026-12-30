@@ -82,7 +82,7 @@ spec:
 apiVersion: batch/v1
 kind: CronJob
 metadata:
-  name: gateway-login
+  name: gateway-login-sync
   namespace: {{ .Values.namespace }}
   labels:
     {{- $labels | nindent 4 }}
@@ -95,6 +95,8 @@ spec:
   failedJobsHistoryLimit: 1
   jobTemplate:
     spec:
+      # An old failure is not a live problem, so its record goes after an hour.
+      ttlSecondsAfterFinished: 3600
       backoffLimit: 0
       # Up to 2 minutes for the SealedSecret and 4 for five silent pods.
       activeDeadlineSeconds: 420

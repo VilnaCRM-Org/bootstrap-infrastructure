@@ -218,7 +218,7 @@ addons:
       path: platform/addons/cluster-view
       upstream: false
       version: 0.1.0
-      digest: sha256:a251be47a0ecbb02bb78b52aa19cfe72f4b8f4f58cf913f588c4615943ee37d0
+      digest: sha256:2a71e4f3f08cdb22072265ce2b3ec1e5d7e4797dc69ffa48d3b143a9f6dd0e75
     # Released is the date of the image. Never below 1.21.5: GHSA-h4q4-5hfg-qpqc and
     # GHSA-w7q8-74xp-j784 are critical.
     released: 2026-12-04
@@ -235,7 +235,7 @@ addons:
       path: platform/addons/cert-manager
       # renovate: datasource=helm registryUrl=https://charts.jetstack.io depName=cert-manager addon=cert-manager
       version: v1.21.4
-      digest: sha256:02982f432beb63013be2c2786c71379670b71d9ee0d9bf671f83e21a6d4c04fb
+      digest: sha256:6f717bb561d395a8557fee98e83f5dbd452024dfcd2b13a8412b9cc08baeb9f3
     released: 2026-12-17
     adopted: 2026-12-27
     images:
@@ -262,7 +262,7 @@ addons:
       path: platform/addons/sealed-secrets
       # renovate: datasource=helm registryUrl=https://bitnami.github.io/sealed-secrets depName=sealed-secrets addon=sealed-secrets
       version: 2.22.0
-      digest: sha256:b90ba342804ed782a5a20980d1068c9b6f7809db7a194e5542b186bd31144b1e
+      digest: sha256:073cdb99e7d125bb760fe07fc36fcd85db3541b1328e2c9591db0af1998f4449
     released: 2026-10-26
     adopted: 2026-12-23
     images:
@@ -307,7 +307,7 @@ addons:
       path: platform/addons/databases
       # renovate: datasource=helm registryUrl=https://cloudnative-pg.github.io/charts depName=cloudnative-pg addon=databases
       version: 0.30.0
-      digest: sha256:468adcfc88495361797c4f9edfc5f64e0bdc9b029f1ecdb71a4a82b66a5a2b08
+      digest: sha256:4fc457e02fa875f443cfb48f5c173d29f72ac962979b0089597c03e202497790
     # CloudNativePG 1.31.0, the youngest part.
     released: 2026-12-10
     adopted: 2026-12-24
@@ -474,7 +474,7 @@ addons:
       path: platform/addons/observability
       # renovate: datasource=helm registryUrl=https://victoriametrics.github.io/helm-charts depName=victoria-metrics-operator addon=observability
       version: 0.69.0
-      digest: sha256:9014f61acd650608de007d4f7a7f8729fc498027d8eec023bfe0616de85f01b0
+      digest: sha256:2441faeba88ce3ac756218ca25ee03f6aa6d31f60027a774f0fa8fad795633bb
     released: 2026-11-27
     adopted: 2026-12-22
     images:
@@ -540,7 +540,7 @@ addons:
       path: platform/addons/logs
       upstream: false
       version: 0.1.0
-      digest: sha256:dd55e2d5084c1017e0a6e67b82e1c80a3a0730bddbcf5ff53e1f5bcdf02025df
+      digest: sha256:de4256b2c976dc73ad53c4e7d27084d6e313a823b3abde7bf491e88a8798ae29
     released: 2026-11-30
     adopted: 2026-12-27
     images:
@@ -563,7 +563,7 @@ addons:
       path: platform/addons/cloudflared
       upstream: false
       version: 0.1.0
-      digest: sha256:b1c02f721889e9b244343e3b4a0b086c76948dc76485289091cdb4f8a33d3399
+      digest: sha256:c362193efb7cba5c3ed663a578621ddf5d2231fed8bd232ffe3b3fe1817ac58a
     released: 2026-12-03
     adopted: 2026-12-21
     images:
@@ -628,7 +628,7 @@ addons:
       path: platform/addons/status-page
       upstream: false
       version: 0.1.0
-      digest: sha256:88271bd11a8a1e5a5698ec2b1b28b3d018929552f20e97ded5e078831930be0c
+      digest: sha256:3fd16236311513a55d7d4d486187d785dc4feb4422a33d824c1d4dd5c645d181
     released: 2026-11-15
     adopted: 2026-12-22
     images:
@@ -666,7 +666,7 @@ addons:
       path: platform/addons/alert-receiver
       upstream: false
       version: 0.1.0
-      digest: sha256:3244c3555e6cf4dde4509e4247355fc0587c5213a4cb46ab58ceddda5de4b8cd
+      digest: sha256:8d204b9747a4590948e40086d935611455e5d9b7fae1cc7a9a74d779678e2c8e
     # Own chart without images; released is the date of the pinned Kubernetes
     # 1.34.13, the only upstream it depends on.
     released: 2026-10-28
@@ -721,7 +721,7 @@ addons:
       path: platform/addons/kafka
       upstream: false
       version: 0.1.0
-      digest: sha256:f46de4d738af3f9337b317b67e7d285386dafe6c8fa78e17bd5fe027c3e20978
+      digest: sha256:d6942986e903dc36e9937dd1b011eddb4a38265685c54b2d2f4c349ba9533ccd
     released: 2026-12-03
     adopted: 2026-12-27
     images:
@@ -744,7 +744,7 @@ addons:
       path: platform/addons/valkey
       upstream: false
       version: 0.1.0
-      digest: sha256:1d0cf990a9db69a8b4b760a368cba25e6cb80d078b2620ef6136b837f1aeece9
+      digest: sha256:a6c178d4f2cf15c7e6e4556aaa67425862667f7299f159c3565a084aa4436a0e
     released: 2026-12-13
     adopted: 2026-12-27
     images:
@@ -786,7 +786,7 @@ addons:
       path: platform/addons/backup-copy
       upstream: false
       version: 0.1.0
-      digest: sha256:a17f5c0142dcd73e32cbde8ae4e06ac870153aaf831c71922e7f74c9ebbb4867
+      digest: sha256:c7782098fe6b12b98efa36366116a6c1455c0788b5e5b442a2159b95dc291e9b
     released: 2026-12-09
     adopted: 2026-12-27
     images:

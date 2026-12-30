@@ -72,6 +72,7 @@ def test_hosts_of_the_test_stack() -> None:
     team = page["teamDomain"].removesuffix(".cloudflareaccess.com")
     config = probe.guard.parse_stack_config(_config("rehearsal"), "rehearsal")
     assert probe.targets(config, probe.access_teams([config])) == [
+        probe.Target(f"api.{zone}", True, team),
         probe.Target(f"app.{zone}", False),
         probe.Target(f"cluster.{zone}", True, team, agents=True),
         probe.Target(f"cluster.{zone}", True, team, agents=True, path="/mcp-readonly"),
@@ -96,7 +97,7 @@ def test_prod_hosts_must_ask_for_a_login_of_the_same_team() -> None:
 def test_prod_gets_the_team_from_the_test_stack_without_its_own_view() -> None:
     document = yaml.safe_load(_config("main"))
     zone = document["config"]["contabo-clusters:zeroTrust"]
-    zone["clusterView"].update(enabled=False, serve=False)
+    zone["clusterView"].update(enabled=False, serve=False, logs=False)
     main = probe.guard.parse_stack_config(yaml.safe_dump(document), "main")
     test = probe.guard.parse_stack_config(_config("rehearsal"), "rehearsal")
     assert probe.access_teams([main]) == {}

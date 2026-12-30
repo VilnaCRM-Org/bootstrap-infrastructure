@@ -1,0 +1,30 @@
+# This Job never starts a pod. When the watch of the Jobs has written it down, the scenario
+# `hooks` starts its releases: from then on the watch misses no event. The test sets the image,
+# the one of its other Jobs.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: ready
+  namespace: hooks
+  labels: {app.kubernetes.io/instance: ready}
+spec:
+  suspend: true
+  template:
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: ready
+          env: [{name: RELEASE, value: none}]
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {cpu: 10m, memory: 16Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}

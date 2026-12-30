@@ -9,13 +9,8 @@ tests:
       - isKind: {of: SealedSecret}
       - equal: {path: metadata.name, value: alertmanager-slack}
       - matchRegex: {path: spec.encryptedData.url, pattern: "^Ag[A-D][A-Za-z0-9+/]{700,}={0,2}$"}
-  - it: is off in prod until it has worked in test
+  - it: writes the sealed address of prod and nothing else
     values: [../values.yaml, ../values-prod.yaml]
-    asserts:
-      - hasDocuments: {count: 0}
-  - it: would write the sealed address of prod and nothing else
-    values: [../values.yaml, ../values-prod.yaml]
-    set: {enabled: true}
     asserts:
       - hasDocuments: {count: 1}
       - isKind: {of: SealedSecret}

@@ -137,6 +137,8 @@ spec:
   failedJobsHistoryLimit: 1
   jobTemplate:
     spec:
+      # An old failure is not a live problem, so its record goes after an hour.
+      ttlSecondsAfterFinished: 3600
       backoffLimit: 0
       activeDeadlineSeconds: 120
       template:

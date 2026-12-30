@@ -1,0 +1,48 @@
+suite: check through the API gateway
+templates:
+  - templates/all.yaml
+release: {namespace: user-service-test}
+values: [../values/valid/minimal.yaml]
+tests:
+  - it: renders nothing by default
+    asserts:
+      - hasDocuments: {count: 4}
+  - it: runs after the sync and the other hooks, once, and fails the sync when it fails
+    set: &on
+      vilna-service.gatewayCheck: {enabled: true, host: api.example.com, origin: "https://app.example.com"}
+    documentSelector: {path: kind, value: Job}
+    asserts:
+      - matchRegex: {path: metadata.name, pattern: '^website-gateway-check-[0-9a-f]{10}$'}
+      - equal: {path: 'metadata.annotations["argocd.argoproj.io/hook"]', value: PostSync}
+      - equal: {path: 'metadata.annotations["argocd.argoproj.io/hook-delete-policy"]', value: 'HookSucceeded,BeforeHookCreation'}
+      - equal: {path: 'metadata.annotations["argocd.argoproj.io/sync-wave"]', value: "5"}
+      - equal: {path: spec.backoffLimit, value: 0}
+      - equal: {path: spec.activeDeadlineSeconds, value: 600}
+      - equal: {path: spec.template.spec.restartPolicy, value: Never}
+  - it: reaches only the gateway and the mail catcher, and no Service selects its pod
+    set: *on
+    documentSelector: {path: kind, value: Job}
+    asserts:
+      - isSubset: {path: spec.template.metadata.labels, content: {app.kubernetes.io/name: website-gateway-check, vilna.io/egress-gateway-check: "true", vilna.io/egress-mail: "true"}}
+      - notExists: {path: 'spec.template.metadata.labels["vilna.io/egress"]'}
+      - equal: {path: spec.template.spec.automountServiceAccountToken, value: false}
+  - it: keeps the log of k6 off, which would hold addresses of accounts
+    set: *on
+    documentSelector: {path: kind, value: Job}
+    asserts:
+      - contains: {path: 'spec.template.spec.containers[0].env', content: {name: K6_LOG_OUTPUT, value: none}}
+      - contains: {path: 'spec.template.spec.containers[0].env', content: {name: CHECK_GATEWAY_URL, value: "http://iam-gateway.api-gateway-test.svc.cluster.local:8080"}}
+      - contains: {path: 'spec.template.spec.containers[0].env', content: {name: CHECK_HOST, value: api.example.com}}
+      - contains: {path: 'spec.template.spec.containers[0].env', content: {name: CHECK_ORIGIN, value: "https://app.example.com"}}
+      - matchRegex: {path: 'spec.template.spec.containers[0].image', pattern: '^docker\.io/grafana/k6@sha256:[0-9a-f]{64}$'}
+  - it: mounts the script of the library
+    set: *on
+    documentSelector: {path: metadata.name, value: website-gateway-check}
+    asserts:
+      - isKind: {of: ConfigMap}
+      - matchRegex: {path: 'data["gateway-check.js"]', pattern: 'export default function run'}
+  - it: refuses any namespace that is not one of test
+    set: *on
+    release: {namespace: user-service}
+    asserts:
+      - failedTemplate: {errorPattern: 'namespace "user-service" is not a -test namespace'}

@@ -37,6 +37,9 @@ GR007 asks more than the audit does, so four more entries have a reason and no f
 the StatefulSets `argocd-application-controller`, `victoria-logs` and `vmalertmanager-metrics`, and of
 `replicator`, which is off.
 
+Added after the audit, by the check itself: `logs/victoria-logs-reader` has one pod in prod. Only the owner and the
+agents read through it, and the store behind it has one pod too.
+
 ## Test: 40
 
 | # | Object | Finding | Why it stays |

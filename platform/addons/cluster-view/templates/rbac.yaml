@@ -76,6 +76,11 @@ rules:
   - apiGroups: [operator.victoriametrics.com]
     resources: [vmagents, vmalerts, vmsingles]
     verbs: [get, list, watch]
+  # The state of the database cluster. Without it the view calls the budget that protects
+  # the primary a problem. The object names its Secrets and holds none.
+  - apiGroups: [postgresql.cnpg.io]
+    resources: [clusters]
+    verbs: [get, list, watch]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding

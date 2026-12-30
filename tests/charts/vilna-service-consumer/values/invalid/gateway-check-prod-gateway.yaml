@@ -1,0 +1,11 @@
+# expect-error: at '/gatewayCheck/gatewayUrl'
+vilna-service:
+  name: user-service
+  image:
+    repository: ghcr.io/vilnacrm-org/user-service
+    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  gatewayCheck:
+    enabled: true
+    host: api.example.com
+    origin: https://app.example.com
+    gatewayUrl: http://iam-gateway.api-gateway.svc.cluster.local:8080

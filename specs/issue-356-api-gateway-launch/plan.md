@@ -53,7 +53,7 @@ The others name the digests and texts they need in their hand-over.
 | 8 | bootstrap: the receiver on, test completely before prod | The sealed address of test comes with H1 and its receiver with H2. For prod two small pull requests: `alert-receiver` on, then `receiver: slack` ([steps](../../docs/observability.md#slack)) | A test alert of prod arrived in Slack |
 | 8a | bootstrap: the exporters of Kafka and Valkey | Both are built and off, and wait for the sealed passwords ([Kafka](../../docs/kafka.md#switch-the-metrics-on), [Valkey](../../docs/valkey.md#switch-the-metrics-on)) | Both are Healthy in prod, or the owner opens the name without them |
 | H2 | bootstrap: `api` in test, behind the login | One host in the stack `rehearsal`. The gateway runs in test | The site probe is good, and conditions 1 to 3 of [Coraza](coraza.md#conditions) are met |
-| H3 | bootstrap: `api` in prod | One host in the stack `main`. After G, 7, 8, 8a and H2, after an administrator signed in in test over the reviewed list only, and after a baseline of the gateway (p95 and error ratio, with date and digest) is recorded | The client address is proven at once, and the site probe is good: **public** |
+| H3 | bootstrap: `api` in prod | One host in the stack `main`. After G, 7, 8 and H2 (8a, the exporters, may follow since 2026-12-30), after an ordinary account signed up and signed in in test over the reviewed list only (changed on 2026-12-30 from an administrator, see [Backend launch](../../docs/backend-launch.md#the-host-api)), and after a baseline of the gateway (p95 and error ratio, with date and digest) is recorded | The client address is proven at once, and the site probe is good: **public** |
 
 ## Only the owner can do
 
