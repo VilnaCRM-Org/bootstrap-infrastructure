@@ -2685,6 +2685,9 @@ def test_the_controller_of_a_service_is_a_copy_of_the_first(
     # The first add-on owns the CRDs.
     del want["argo-rollouts"]["crdAnnotations"]
     assert got["argo-rollouts"].pop("installCRDs") is False
+    # Each controller has an account of its own, with the name of its release.
+    for item, name in ((want, "argo-rollouts"), (got, addon)):
+        assert item["argo-rollouts"]["serviceAccount"].pop("name") == name
     assert got == want
     archive = "charts/argo-rollouts-2.43.12.tgz"
     for name in (archive, "templates/_verify.tpl", "templates/verify.yaml"):

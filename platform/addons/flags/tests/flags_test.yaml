@@ -5,6 +5,7 @@ templates:
   - templates/service.yaml
   - templates/networkpolicy.yaml
   - templates/monitoring.yaml
+  - templates/poddisruptionbudget.yaml
 tests:
   - it: renders nothing in test
     values: [../values.yaml, ../values-test.yaml]
@@ -88,7 +89,8 @@ tests:
     set: *on
     template: templates/deployment.yaml
     asserts:
-      - equal: {path: spec.replicas, value: 1}
+      - equal: {path: spec.replicas, value: 2}
+      - equal: {path: "spec.template.spec.topologySpreadConstraints[0].topologyKey", value: kubernetes.io/hostname}
       - equal: {path: spec.strategy.rollingUpdate, value: {maxUnavailable: 0, maxSurge: 1}}
       - equal: {path: "spec.template.spec.containers[0].lifecycle", value: {preStop: {sleep: {seconds: 5}}}}
       - equal: {path: spec.template.spec.automountServiceAccountToken, value: false}
@@ -96,8 +98,21 @@ tests:
       - lengthEqual: {path: spec.template.spec.containers, count: 2}
       - equal: {path: "spec.template.spec.containers[0].securityContext", value: &hardened {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}, seccompProfile: {type: RuntimeDefault}}}
       - equal: {path: "spec.template.spec.containers[1].securityContext", value: *hardened}
-      - equal: {path: "spec.template.spec.containers[0].resources", value: {requests: {cpu: 20m, memory: 64Mi}, limits: {memory: 128Mi}}}
-      - equal: {path: "spec.template.spec.containers[1].resources", value: {requests: {cpu: 5m, memory: 24Mi}, limits: {memory: 48Mi}}}
+      - equal: {path: "spec.template.spec.containers[0].resources", value: {requests: {cpu: 20m, memory: 64Mi}, limits: {cpu: "1", memory: 128Mi}}}
+      - equal: {path: "spec.template.spec.containers[1].resources", value: {requests: {cpu: 5m, memory: 24Mi}, limits: {cpu: 500m, memory: 48Mi}}}
+  - it: a drain takes one of the two pods in prod
+    values: [../values.yaml, ../values-prod.yaml]
+    set: *on
+    template: templates/poddisruptionbudget.yaml
+    asserts:
+      - equal: {path: spec.maxUnavailable, value: 1}
+      - equal: {path: spec.unhealthyPodEvictionPolicy, value: AlwaysAllow}
+  - it: has no budget for one pod
+    values: [../values.yaml, ../values-test.yaml]
+    set: *on
+    template: templates/poddisruptionbudget.yaml
+    asserts:
+      - hasDocuments: {count: 0}
   - it: a changed configuration rolls the pod
     values: [../values.yaml, ../values-prod.yaml]
     set: *on

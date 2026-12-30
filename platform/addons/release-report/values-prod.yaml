@@ -1,5 +1,6 @@
 enabled: true
 environment: prod
+replicas: 2
 host: vilnacrm.com
 edgeRole: edge-traefik-prod
 # WireGuard address of each k3s server (advertise-address, pulumi/clusters/Pulumi.main.yaml).

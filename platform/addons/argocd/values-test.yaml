@@ -1,4 +1,13 @@
 # test values for Argo CD core. Strategy 3.3: 1 replica per component.
+#
+# Limits, requests, probes and tokens are here first and not in prod: when Argo CD does not
+# start, Git cannot repair it. When test has run with them, `configs` and all below `redis`
+# move to values.yaml, in a pull request of its own
+# (specs/cluster-audit-gates/architecture.md, "Argo CD: test first").
+#
+# Measured on 2026-12-29 in test and prod, at rest: controller 306 MiB, repo-server 179,
+# ApplicationSet 44, notifications 31, Redis 20. The requests are a little more, and
+# scripts/platform_budget.py counts them.
 argo-cd:
   metricsReader:
     enabled: true
@@ -6,9 +15,142 @@ argo-cd:
     enabled: true
   releaseReport:
     applications: [user-service-test, api-gateway-test]
+  configs:
+    params:
+      # More renders at once would go over the memory limit of the repo-server.
+      reposerver.parallelism.limit: "4"
+  redis:
+    resources:
+      requests:
+        cpu: 10m
+        memory: 24Mi
+      limits:
+        cpu: "1"
+        memory: 256Mi
+    livenessProbe:
+      enabled: true
+      periodSeconds: 30
+      timeoutSeconds: 5
+      failureThreshold: 6
+    readinessProbe:
+      enabled: true
+      periodSeconds: 10
+      timeoutSeconds: 5
+      failureThreshold: 3
+  # A Job that ends after some seconds.
+  redisSecretInit:
+    resources:
+      requests:
+        cpu: 10m
+        memory: 32Mi
+      limits:
+        cpu: 500m
+        memory: 256Mi
   controller:
     replicas: 1
+    resources:
+      requests:
+        cpu: 100m
+        memory: 352Mi
+      limits:
+        cpu: "4"
+        memory: 1Gi
+    # The collector of Go works harder below the memory limit.
+    env:
+      - name: GOMEMLIMIT
+        value: 900MiB
+    # Only a process that has not answered for five minutes is started again.
+    livenessProbe:
+      enabled: true
+      initialDelaySeconds: 60
+      periodSeconds: 30
+      timeoutSeconds: 10
+      failureThreshold: 10
+    # Each pod mounts its token by hand, with a life of one hour.
+    automountServiceAccountToken: false
+    volumes: &tokenVolume
+      - name: api-token
+        projected:
+          sources:
+            - serviceAccountToken:
+                path: token
+                expirationSeconds: 3600
+            - configMap:
+                name: kube-root-ca.crt
+                items:
+                  - key: ca.crt
+                    path: ca.crt
+            - downwardAPI:
+                items:
+                  - path: namespace
+                    fieldRef:
+                      fieldPath: metadata.namespace
+    volumeMounts: &tokenMount
+      - name: api-token
+        mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+        readOnly: true
   repoServer:
     replicas: 1
+    resources:
+      requests:
+        cpu: 50m
+        memory: 192Mi
+      limits:
+        cpu: "2"
+        memory: 1Gi
+    # The liveness address asks for a whole gRPC answer. With a cold cache and the CPU limit
+    # that takes longer than the second of the chart, and three of them killed a healthy
+    # pod. Now only a process that has not answered for five minutes is started again.
+    livenessProbe:
+      periodSeconds: 30
+      timeoutSeconds: 10
+      failureThreshold: 10
+    readinessProbe:
+      timeoutSeconds: 5
+    env:
+      - name: GOMEMLIMIT
+        # Helm and Git run beside it and need the rest.
+        value: 600MiB
   applicationSet:
     replicas: 1
+    resources:
+      requests:
+        cpu: 20m
+        memory: 48Mi
+      limits:
+        cpu: "1"
+        memory: 256Mi
+    livenessProbe:
+      enabled: true
+      periodSeconds: 30
+      timeoutSeconds: 5
+      failureThreshold: 6
+    readinessProbe:
+      enabled: true
+      periodSeconds: 10
+      timeoutSeconds: 5
+      failureThreshold: 3
+    automountServiceAccountToken: false
+    extraVolumes: *tokenVolume
+    extraVolumeMounts: *tokenMount
+  notifications:
+    resources:
+      requests:
+        cpu: 10m
+        memory: 40Mi
+      limits:
+        cpu: 500m
+        memory: 256Mi
+    livenessProbe:
+      enabled: true
+      periodSeconds: 30
+      timeoutSeconds: 5
+      failureThreshold: 6
+    readinessProbe:
+      enabled: true
+      periodSeconds: 10
+      timeoutSeconds: 5
+      failureThreshold: 3
+    automountServiceAccountToken: false
+    extraVolumes: *tokenVolume
+    extraVolumeMounts: *tokenMount

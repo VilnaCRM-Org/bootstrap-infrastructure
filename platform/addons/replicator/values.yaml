@@ -39,4 +39,5 @@ kubernetes-replicator:
       cpu: 5m
       memory: 32Mi
     limits:
+      cpu: 500m
       memory: 96Mi

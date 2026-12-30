@@ -49,6 +49,10 @@ spec:
           ports:
             - name: gatus
               containerPort: 8081
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: gatus
           livenessProbe:
             httpGet:
               path: /health

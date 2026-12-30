@@ -1075,3 +1075,33 @@ tests:
             exp_annotations: {summary: "Other machines on the host take more than 30 percent of the CPU of the node n1. Stores and probes there may stall."}
       - {eval_time: 23m, groupname: nodes, alertname: NodeCpuSteal, exp_alerts: []}
       - {eval_time: 30m, groupname: nodes, alertname: NodeCpuStealBurst, exp_alerts: []}
+
+  # n1 gets 80 percent of its two CPUs, n2 90 percent. The pod of node-exporter on n3 is new
+  # after 30 minutes, and both pods report for a while.
+  - name: a host that takes CPU time and does not report it as steal
+    interval: 1m
+    input_series:
+      - series: 'node_cpu_seconds_total{namespace="observability",node="n1",cpu="0",mode="idle"}'
+        values: 0+40x60
+      - series: 'node_cpu_seconds_total{namespace="observability",node="n1",cpu="0",mode="user"}'
+        values: 0+8x60
+      - series: 'node_cpu_seconds_total{namespace="observability",node="n1",cpu="1",mode="idle"}'
+        values: 0+48x60
+      - series: 'node_cpu_seconds_total{namespace="observability",node="n1",cpu="1",mode="steal"}'
+        values: 0x60
+      - series: 'node_cpu_seconds_total{namespace="observability",node="n2",cpu="0",mode="idle"}'
+        values: 0+54x60
+      - series: 'node_cpu_seconds_total{namespace="observability",node="n3",pod="old",cpu="0",mode="idle"}'
+        values: 0+60x30 _x30
+      - series: 'node_cpu_seconds_total{namespace="observability",node="n3",pod="new",cpu="0",mode="idle"}'
+        values: _x30 1800+60x30
+    alert_rule_test:
+      - {eval_time: 10m, groupname: nodes, alertname: NodeCpuMissing, exp_alerts: []}
+      - eval_time: 35m
+        groupname: nodes
+        alertname: NodeCpuMissing
+        exp_alerts: &missing
+          - exp_labels: {severity: warning, node: n1}
+            exp_annotations: {summary: "The node n1 does not get more than 15 percent of its CPU time from the host, which does not show as steal. Stores and probes there may stall."}
+      - {eval_time: 50m, groupname: nodes, alertname: NodeCpuMissing, exp_alerts: *missing}
+      - {eval_time: 50m, groupname: nodes, alertname: NodeCpuSteal, exp_alerts: []}

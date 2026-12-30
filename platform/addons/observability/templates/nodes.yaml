@@ -158,6 +158,16 @@ spec:
             severity: warning
           annotations:
             summary: {{ `Other machines on the host take more than 30 percent of the CPU of the node {{ $labels.node }}. Stores and probes there may stall.` }}
+        # Some hosts do not report steal: on 2026-12-28 it was 0 on main-3 while up to 47 percent
+        # of the time was in no mode at all. While a pod of node-exporter is replaced, the old
+        # and the new series count twice, so the value is negative and nothing fires.
+        - alert: NodeCpuMissing
+          expr: 1 - sum by (node) (rate(node_cpu_seconds_total{namespace="observability"}[10m])) / count by (node) (count by (node, cpu) (node_cpu_seconds_total{namespace="observability"})) > 0.15
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: {{ `The node {{ $labels.node }} does not get more than 15 percent of its CPU time from the host, which does not show as steal. Stores and probes there may stall.` }}
         - alert: NodeMemoryLow
           expr: min by (node) (node_memory_MemAvailable_bytes{namespace="observability"} / node_memory_MemTotal_bytes{namespace="observability"}) < 0.1
           for: 10m

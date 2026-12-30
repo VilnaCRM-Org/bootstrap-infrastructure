@@ -57,7 +57,8 @@ spec:
         spec:
           restartPolicy: Never
           serviceAccountName: inconclusive-reaper
-          automountServiceAccountToken: true
+          # The token is mounted by hand, with a short life.
+          automountServiceAccountToken: false
           enableServiceLinks: false
           securityContext:
             runAsNonRoot: true
@@ -74,8 +75,31 @@ spec:
                   cpu: 10m
                   memory: 32Mi
                 limits:
+                  cpu: 500m
                   memory: 64Mi
               securityContext:
                 {{- include "verify.securityContext" . | nindent 16 }}
+              volumeMounts:
+                - name: api-token
+                  mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+                  readOnly: true
+          volumes:
+            # The kubelet renews the token; it is valid for one hour.
+            - name: api-token
+              projected:
+                sources:
+                  - serviceAccountToken:
+                      path: token
+                      expirationSeconds: 3600
+                  - configMap:
+                      name: kube-root-ca.crt
+                      items:
+                        - key: ca.crt
+                          path: ca.crt
+                  - downwardAPI:
+                      items:
+                        - path: namespace
+                          fieldRef:
+                            fieldPath: metadata.namespace
 {{- end }}
 {{- end }}

@@ -40,6 +40,7 @@ initContainers:
         cpu: 10m
         memory: 32Mi
       limits:
+        cpu: "1"
         memory: 128Mi
     securityContext:
       {{- include "verify.securityContext" . | nindent 6 }}

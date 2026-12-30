@@ -68,6 +68,14 @@ spec:
             httpGet:
               path: /metrics
               port: metrics
+          # Only the port, and only after five minutes: a restart frees nothing for a full queue.
+          livenessProbe:
+            tcpSocket:
+              port: metrics
+            initialDelaySeconds: 30
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 10
           resources:
             {{- toYaml .Values.blocks.resources | nindent 12 }}
           securityContext:

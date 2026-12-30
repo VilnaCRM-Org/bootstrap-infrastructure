@@ -7,7 +7,7 @@ metadata:
   labels:
     {{- include "flags.labels" . | nindent 4 }}
 spec:
-  replicas: 1
+  replicas: {{ .Values.replicas }}
   revisionHistoryLimit: 3
   selector:
     matchLabels:
@@ -33,6 +33,16 @@ spec:
         fsGroup: 65532
         seccompProfile:
           type: RuntimeDefault
+      {{- if gt (int .Values.replicas) 1 }}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              {{- include "flags.selector" . | nindent 14 }}
+          matchLabelKeys: [pod-template-hash]
+      {{- end }}
       containers:
         - name: relay
           image: {{ include "flags.image" .Values.image | quote }}
@@ -99,6 +109,15 @@ spec:
           ports:
             - name: refresh
               containerPort: 9102
+          # Only the port: the page answers 503 while the relay has no flags.
+          readinessProbe:
+            tcpSocket:
+              port: refresh
+          livenessProbe:
+            tcpSocket:
+              port: refresh
+            initialDelaySeconds: 5
+            periodSeconds: 30
           securityContext:
             {{- include "flags.securityContext" . | nindent 12 }}
           resources:

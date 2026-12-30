@@ -50,6 +50,7 @@ GROUPS: dict[str, tuple[str, ...]] = {
         "Tiltfile",
         "tests/fixtures/local/**",
         "scripts/platform_*.py",
+        "scripts/service_render_rules.py",
         "scripts/addon_exemptions.py",
         "scripts/k3s_upgrades.py",
         "pulumi/clusters/k3s-pin.json",

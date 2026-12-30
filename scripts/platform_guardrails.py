@@ -8,7 +8,13 @@
 - GR003 a stateful object of the base revision that the pull request no longer renders,
   unless the pull request is approved;
 - GR004 a CRITICAL finding of Trivy without a reason;
-- GR005 a recorded reason that is malformed or that nothing needs any more.
+- GR005 a recorded reason that is malformed or that nothing needs any more;
+- GR006 an add-on that renders no workload in one environment, or a kind of an operator
+  that nobody has looked at; a container without CPU and memory requests and limits,
+  without a liveness or a readiness probe, or that may run as root, and a pod with a
+  mounted token or a folder of the node, without a reason;
+- GR007 a workload with one pod in prod, or with more but without a budget or a spread
+  over the nodes, and a budget that blocks a drain, without a reason.
 
 The reasons are in ``platform/guardrails/reasons.yaml`` (docs/platform-guardrails.md).
 """
@@ -21,16 +27,37 @@ import shutil
 import sys
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any
 
 import platform_tree as pt
+import platform_workload_risks as pwr
+import platform_workloads as pw
 import yaml
 
 REASONS_FILE = "platform/guardrails/reasons.yaml"
 ENVIRONMENTS = ("test", "prod")
-SECTIONS = ("rbac", "stateful", "scan")
+SECTIONS = ("rbac", "stateful", "scan", "workloads")
+# What this add-on renders holds no pod. Every other one must have one in both
+# environments: an empty render would pass every rule about workloads. `name/env` means
+# none in that environment only.
+NO_WORKLOADS = frozenset(
+    {
+        "admission-policies",
+        "alert-receiver",
+        "api-gateway-access",
+        "api-gateway-secrets",
+        "backup-copy/test",
+        "cluster-dns",
+        "monitoring-crds",
+        "namespaces",
+    }
+)
+# Whose reasons name the single risks, and whose names may end in `*`.
+WITH_RISKS = frozenset({"rbac", "workloads"})
+WITH_PATTERNS = frozenset({"stateful", "workloads"})
 MIN_REASON = 20
 SYNC_OPTIONS = "argocd.argoproj.io/sync-options"
 KEEP = frozenset({"Prune=false", "Delete=false"})
@@ -64,6 +91,8 @@ _LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 # (add-on, environment) to its objects.
 Renders = Mapping[tuple[str, str], Sequence[Mapping[Any, Any]]]
 Object = Mapping[Any, Any]
+# (add-on, object or check) to what needs a reason in each environment.
+Needs = dict[tuple[str, str], dict[str, set[str]]]
 
 
 def objects(text: str) -> list[dict[Any, Any]]:
@@ -222,8 +251,8 @@ def write_scan_input(renders: Renders, out: Path) -> None:
         target.write_text(yaml.safe_dump_all(kept), encoding="utf-8")
 
 
-def scan(trivy: str, directory: Path, runner: pt.Runner) -> dict[str, set[str]]:
-    """Return the CRITICAL check ids of Trivy by add-on.
+def scan(trivy: str, directory: Path, runner: pt.Runner) -> Needs:
+    """Return the CRITICAL check ids of Trivy by add-on, check and environment.
 
     It uses the checks in the pinned binary, so a run needs no network and a new
     check arrives only with a new version.
@@ -238,13 +267,14 @@ def scan(trivy: str, directory: Path, runner: pt.Runner) -> dict[str, set[str]]:
         argv += [f"--{flag}", str(empty)]
     argv.append(str(directory))
     result = pt._call(runner, argv, timeout=SCAN_TIMEOUT_SECONDS)
-    found: dict[str, set[str]] = {}
+    found: Needs = {}
     scanned = set()
     for item in _list(json.loads(result.stdout).get("Results")):
-        name = Path(str(item.get("Target"))).stem
+        path = Path(str(item.get("Target")))
         scanned.add(str(item.get("Target")))
         for failure in _list(item.get("Misconfigurations")):
-            found.setdefault(name, set()).add(str(failure.get("ID")))
+            key = (path.stem, str(failure.get("ID")))
+            found.setdefault(key, {})[path.parent.name] = {""}
     files = [path for path in directory.glob("*/*.yaml") if path.stat().st_size]
     missing = {path.relative_to(directory).as_posix() for path in files} - scanned
     if missing:
@@ -255,13 +285,32 @@ def scan(trivy: str, directory: Path, runner: pt.Runner) -> dict[str, set[str]]:
 # ---------------------------------------------------------------- GR005 reasons
 
 
+@dataclass(frozen=True)
+class Entry:
+    """One recorded reason for one add-on."""
+
+    section: str
+    addon: str
+    what: str
+    allow: frozenset[str]
+    env: str | None
+
+    def covers(self, section: str, addon: str, what: str) -> bool:
+        """Whether the entry is about this object or check."""
+        glob = section in WITH_PATTERNS and fnmatchcase(what, self.what)
+        return (self.section, self.addon) == (section, addon) and (
+            glob or what == self.what
+        )
+
+
 class Reasons:
     """The recorded reasons, and which of them something needed."""
 
     def __init__(self, data: Any) -> None:
         self.findings: list[pt.Finding] = []
-        self._entries: list[tuple[str, str, str, frozenset[str]]] = []
-        self._used: set[int] = set()
+        self._entries: list[Entry] = []
+        # The environments in which something needed the entry.
+        self._used: dict[int, set[str]] = {}
         valid = isinstance(data, dict) and set(data) == set(SECTIONS)
         if not valid:
             self._bad("", f"needs exactly the sections {', '.join(SECTIONS)}")
@@ -275,72 +324,126 @@ class Reasons:
 
     def _add(self, section: str, path: str, entry: Any) -> None:
         keys = {"addon", "reason", "scan" if section == "scan" else "object"}
-        keys |= {"allow"} if section == "rbac" else set()
-        if not isinstance(entry, dict) or set(entry) != keys:
+        keys |= {"allow"} if section in WITH_RISKS else set()
+        if not isinstance(entry, dict) or set(entry) - {"env"} != keys:
             self._bad(path, f"needs exactly the keys {', '.join(sorted(keys))}")
             return
+        env = entry.get("env")
+        if "env" in entry and env not in ENVIRONMENTS:
+            self._bad(path, f"env is one of {', '.join(ENVIRONMENTS)}, or not there")
         if len(str(entry["reason"]).strip()) < MIN_REASON:
             self._bad(path, "the reason is empty or too short to review")
         allow = frozenset(map(str, _list(entry.get("allow"))))
         what = str(entry.get("object", entry.get("scan")))
         for name in _list(entry["addon"]) or [entry["addon"]]:
-            self._entries.append((section, str(name), what, allow))
+            self._entries.append(Entry(section, str(name), what, allow, env))
 
-    def missing(self, section: str, addon: str, what: str, need: set[str]) -> set[str]:
-        """Return the part of ``need`` without a reason; ``{""}`` is a plain yes/no."""
-        left = set(need)
-        for index, (kind, name, pattern, allow) in enumerate(self._entries):
-            glob = section == "stateful" and fnmatchcase(what, pattern)
-            if (kind, name) != (section, addon) or not (glob or what == pattern):
-                continue
-            covered = need & (allow or {""})
-            left -= covered
-            if covered and (not allow or allow <= need):
-                self._used.add(index)
-        return left
+    def missing(
+        self, section: str, addon: str, what: str, needs: Mapping[str, set[str]]
+    ) -> dict[str, list[str]]:
+        """Return each risk without a reason, and in which environments.
+
+        ``needs`` has the risks by environment; ``{""}`` is a plain yes or no.
+        """
+        left = {(env, risk) for env, need in needs.items() for risk in need}
+        for index, entry in enumerate(self._entries):
+            if entry.covers(section, addon, what):
+                left -= self._explained(index, entry, needs)
+        found: dict[str, list[str]] = {}
+        for env, risk in sorted(left, reverse=True):
+            found.setdefault(risk, []).append(env)
+        return dict(sorted(found.items()))
+
+    def _explained(
+        self, index: int, entry: Entry, needs: Mapping[str, set[str]]
+    ) -> set[tuple[str, str]]:
+        """Return what one entry covers, and note where something needed all of it."""
+        allow = entry.allow or {""}
+        envs = [env for env in needs if entry.env in (None, env)]
+        covered = {(env, risk) for env in envs for risk in needs[env] & allow}
+        if allow == {risk for _, risk in covered}:
+            self._used.setdefault(index, set()).update(env for env, _ in covered)
+        return covered
 
     def stale(self) -> Iterator[pt.Finding]:
         """Yield the reasons that nothing needs, or that allow more than needed."""
-        for index, (section, name, what, _allow) in enumerate(self._entries):
-            if index not in self._used:
-                message = f"{name} {what}: nothing needs this reason, or all of it"
-                yield pt.Finding("GR005", REASONS_FILE, section, message)
+        for index, entry in enumerate(self._entries):
+            used = self._used.get(index, set())
+            if not used:
+                message = "nothing needs this reason, or all of it"
+            elif used == {"test"} and entry.env is None:
+                message = "only test needs this reason: add `env: test`"
+            else:
+                continue
+            message = f"{entry.addon} {entry.what}: {message}"
+            yield pt.Finding("GR005", REASONS_FILE, entry.section, message)
 
 
 def _finding(rule: str, addon: str, path: str, message: str) -> pt.Finding:
     return pt.Finding(rule, f"{pt.ADDONS_DIR}/{addon}", path, message)
 
 
+def _unexplained(
+    needs: Needs, section: str, reasons: Reasons
+) -> Iterator[tuple[str, str, str, str]]:
+    """Yield the add-on, the object, the risk and where, for each without a reason."""
+    for (name, what), by_env in sorted(needs.items()):
+        for risk, envs in reasons.missing(section, name, what, by_env).items():
+            yield name, what, risk, f"without a recorded reason ({', '.join(envs)})"
+
+
+def workload_needs(renders: Renders) -> Needs:
+    """Return what each workload lacks; prod alone has more than one node."""
+    needs: Needs = {}
+    for (name, env), docs in renders.items():
+        for doc, risks in pwr.workload_risks(docs, name, many=env == "prod"):
+            by_env = needs.setdefault((name, object_id(doc, name)), {})
+            by_env.setdefault(env, set()).update(risks)
+    return needs
+
+
+def workload_findings(renders: Renders, reasons: Reasons) -> Iterator[pt.Finding]:
+    """GR006 and GR007."""
+    for (name, env), docs in sorted(renders.items()):
+        has = any(pw.read(doc) for doc in docs)
+        if has == bool({name, f"{name}/{env}"} & NO_WORKLOADS):
+            message = (
+                f"renders a workload in {env}: take it out of NO_WORKLOADS"
+                if has
+                else f"renders no workload in {env}, so nothing here was checked"
+            )
+            yield _finding("GR006", name, "workloads", message)
+    for name, what, risk, text in _unexplained(
+        workload_needs(renders), "workloads", reasons
+    ):
+        rule = "GR007" if risk in pwr.DISRUPTION else "GR006"
+        yield _finding(rule, name, "workloads", f"{what}: {risk} {text}")
+
+
 def rbac_findings(renders: Renders, reasons: Reasons) -> Iterator[pt.Finding]:
-    """GR001. An object can differ by environment: a reason covers the sum of both."""
-    risks: dict[tuple[str, str], set[str]] = {}
-    for (name, _env), docs in renders.items():
-        for what, need in rbac_risks(docs, name).items():
-            risks.setdefault((name, what), set()).update(need)
-    for (name, what), need in sorted(risks.items()):
-        for risk in sorted(reasons.missing("rbac", name, what, need)):
-            message = f"{what}: {risk} without a recorded reason"
-            yield _finding("GR001", name, "rbac", message)
+    """GR001."""
+    needs: Needs = {}
+    for (name, env), docs in renders.items():
+        for what, risks in rbac_risks(docs, name).items():
+            needs.setdefault((name, what), {})[env] = risks
+    for name, what, risk, text in _unexplained(needs, "rbac", reasons):
+        yield _finding("GR001", name, "rbac", f"{what}: {risk} {text}")
 
 
 def reason_findings(
-    renders: Renders, scanned: Mapping[str, set[str]], reasons: Reasons
+    renders: Renders, scanned: Needs, reasons: Reasons
 ) -> list[pt.Finding]:
-    """GR001, GR002, GR004 and GR005 on the enabled renders."""
-    found = list(rbac_findings(renders, reasons))
-    loose = {
-        (n, what) for (n, _env), docs in renders.items() for what in unkept(docs, n)
-    }
-    for name, what in sorted(loose):
-        if reasons.missing("stateful", name, what, {""}):
-            message = f"{what}: stateful without Prune=false,Delete=false"
-            found.append(_finding("GR002", name, SYNC_OPTIONS, message))
-    for name, check in sorted(
-        (n, check) for n, ids in scanned.items() for check in ids
-    ):
-        if reasons.missing("scan", name, check, {""}):
-            message = f"CRITICAL {check} without a recorded reason"
-            found.append(_finding("GR004", name, "trivy", message))
+    """Every rule but GR003 on the enabled renders."""
+    found = [*rbac_findings(renders, reasons), *workload_findings(renders, reasons)]
+    loose: Needs = {}
+    for (name, env), docs in renders.items():
+        for what in unkept(docs, name):
+            loose.setdefault((name, what), {})[env] = {""}
+    for name, what, _, _ in _unexplained(loose, "stateful", reasons):
+        message = f"{what}: stateful without Prune=false,Delete=false"
+        found.append(_finding("GR002", name, SYNC_OPTIONS, message))
+    for name, check, _, text in _unexplained(scanned, "scan", reasons):
+        found.append(_finding("GR004", name, "trivy", f"CRITICAL {check} {text}"))
     return [*found, *reasons.findings, *reasons.stale()]
 
 

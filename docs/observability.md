@@ -151,6 +151,7 @@ The owner accepted both, and that `ServerErrors` counts 5 minutes from 5 errors 
 | `NodeMissing` | Fewer nodes than `nodes.count` report for 5 minutes | critical |
 | `NodeCpuSteal` | Other machines of the host take more than 10 percent of the CPU for 15 minutes | warning |
 | `NodeCpuStealBurst` | The same more than 30 percent over 2 minutes, for 1 minute. It can stall a store or a probe | warning |
+| `NodeCpuMissing` | More than 15 percent of the CPU time of a node is in no mode at all for 15 minutes: the host took it and does not report it as steal | warning |
 | `NodeMemoryLow`, `NodeDiskLow` | Less than 10 percent of the memory or 15 percent of the disk is free | critical |
 | `NodeDiskGrow` | A disk is more than 70 percent full for 6 hours. Free room, or plan to [grow](runbooks/grow-rule.md) | warning |
 | `NodeOomKill` | The kernel killed a process for memory in the last 15 minutes | warning |
@@ -540,31 +541,31 @@ allowed host, so a visitor could read every path of the store and also delete it
 
 | Pod | Request, test | Limit, test | Request, prod | Limit, prod |
 | --- | --- | --- | --- | --- |
-| Operator | 64 MiB | 256 MiB | 64 MiB | 256 MiB |
+| Operator, two pods in prod | 64 MiB | 256 MiB | 128 MiB | 512 MiB |
 | VictoriaMetrics | 192 MiB | 384 MiB | 256 MiB | 512 MiB |
-| vmagent and its sidecar | 80 MiB | 256 MiB | 80 MiB | 256 MiB |
-| vmalert and its sidecar | 64 MiB | 192 MiB | 64 MiB | 192 MiB |
+| vmagent and its sidecar, two pods in prod | 112 MiB | 256 MiB | 224 MiB | 512 MiB |
+| vmalert and its sidecar, two pods in prod | 48 MiB | 192 MiB | 96 MiB | 384 MiB |
 | Alertmanager and its sidecar | 48 MiB | 160 MiB | 48 MiB | 160 MiB |
 | kube-state-metrics | 32 MiB | 96 MiB | 32 MiB | 96 MiB |
 | node-exporter, each node | 16 MiB | 64 MiB | 16 MiB | 64 MiB |
-| Perses | 96 MiB | 256 MiB | 96 MiB | 256 MiB |
-| metrics-view (vmauth) | 16 MiB | 64 MiB | 16 MiB | 64 MiB |
+| Perses | 64 MiB | 256 MiB | 64 MiB | 256 MiB |
+| metrics-view (vmauth), two pods in prod | 16 MiB | 64 MiB | 32 MiB | 128 MiB |
 | blackbox exporter, off | (16 MiB) | (64 MiB) | (16 MiB) | (64 MiB) |
-| Total | 608 MiB | 1728 MiB | 704 MiB | 1984 MiB |
+| Total, three nodes in prod | 592 MiB | 1728 MiB | 928 MiB | 2752 MiB |
 
 `scripts/platform_budget.py check`, a part of `make test-platform-tenancy`, adds up what all
 add-ons and the quotas of the tenants request (S4.9). It fails, and names the add-on, when one
 requests more than its share of the plan, when an add-on brings pods of a kind that it cannot
 count, such as a CronJob, or when the sum is above 60 percent of the memory or 70
-percent of the CPUs of the nodes that are left with one node down. On 2026-12-24:
+percent of the CPUs of the nodes that are left with one node down. On 2026-12-29:
 
 | Cluster | Judged with | Memory requests | Memory if every limit is reached | CPU requests |
 | --- | --- | --- | --- | --- |
-| Test | its one node, 24 GB | 5.1 GB (21 percent) | 9.0 GB | 1.5 (18 percent) |
-| Prod | 2 of 3 nodes, 48 GB | 6.4 GB (13 percent) | 12.4 GB | 2.7 (17 percent) |
+| Test | its one node, 24 GB | 9.4 GB (39 percent) | 20.8 GB | 3.3 (42 percent) |
+| Prod | 2 of 3 nodes, 48 GB | 16.6 GB (35 percent) | 34.0 GB | 6.4 (40 percent) |
 
-These are the values in Git, not a measurement. Argo CD sets no request and no limit, so it counts
-with the 0.45 GB of the plan and no CPU, and nothing would stop it from using more. k3s and the system count
+These are the values in Git, not a measurement. Argo CD requests in test what it was measured to use on 2026-12-29,
+0.69 GB. In prod it requests nothing yet, so its whole share of 0.95 GB counts, and no limit of its CPU or memory exists there. k3s and the system count
 with estimates of their memory only: 2.35 GB for test and 1.03 GB for each node of prod. A few add-ons request more
 than the plan gave them, first of all Argo Rollouts with 268 MB instead of 70 MB. The check allows
 what is set now, and the comment at `SHARES` in the script names each of them.

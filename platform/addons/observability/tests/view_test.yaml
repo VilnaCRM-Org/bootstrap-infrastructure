@@ -65,6 +65,21 @@ tests:
           value: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
       - contains: {path: 'spec.template.spec.containers[0].args', content: -httpInternalListenAddr=:8081}
       - exists: {path: 'spec.template.spec.containers[0].resources.limits.memory'}
+      - equal: {path: 'spec.template.spec.containers[0].resources.limits.cpu', value: 500m}
+      - equal: {path: 'spec.template.spec.containers[0].livenessProbe.httpGet', value: {path: /health, port: internal}}
+  - it: prod keeps one pod of the proxy when a node goes away
+    template: templates/view.yaml
+    asserts:
+      - {equal: {path: spec.replicas, value: 2}, documentSelector: {path: kind, value: Deployment}}
+      - equal: {path: 'spec.template.spec.topologySpreadConstraints[0].whenUnsatisfiable', value: DoNotSchedule}
+        documentSelector: {path: kind, value: Deployment}
+      - {equal: {path: spec.maxUnavailable, value: 1}, documentSelector: {path: kind, value: PodDisruptionBudget}}
+  - it: one pod of the proxy has no budget, which would stop a drain
+    set: {view.replicas: 1}
+    template: templates/view.yaml
+    asserts:
+      - {hasDocuments: {count: 5}}
+      - {notExists: {path: spec.template.spec.topologySpreadConstraints}, documentSelector: {path: kind, value: Deployment}}
   - it: measures the flush of the disk without the right to list all pods
     template: templates/nodes.yaml
     asserts:

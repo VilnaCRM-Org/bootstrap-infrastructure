@@ -299,6 +299,8 @@ tests:
       - equal:
           path: "spec.template.spec.containers[0].env"
           value: [{name: READER_PASSWORD, valueFrom: {secretKeyRef: {name: victoria-logs-reader-login-1, key: password}}}]
+      - equal: {path: "spec.template.spec.containers[0].livenessProbe.tcpSocket.port", value: internal}
+      - equal: {path: "spec.template.spec.containers[0].resources.limits.cpu", value: 500m}
   - it: a new password of the readers has a new Secret, and the pod starts anew with it
     template: templates/reader.yaml
     set: {reader: {enabled: true, encryptedPassword: AgE, secretName: victoria-logs-reader-login-2}}

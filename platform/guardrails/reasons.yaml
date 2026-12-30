@@ -1,7 +1,10 @@
-# The reviewed reasons of the guardrail gates GR001, GR002 and GR004
+# The reviewed reasons of the guardrail gates GR001, GR002, GR004, GR006 and GR007
 # (docs/platform-guardrails.md, scripts/platform_guardrails.py). An add-on object that
 # needs an entry fails CI without one, and an entry that nothing needs fails it too
 # (GR005). A change here is a security decision: a maintainer reviews it.
+#
+# `env: test` or `env: prod` limits an entry to one environment. What only test needs must
+# say so, or it would hide the same gap in prod.
 #
 # platform/rbac/ pins the exact rules of most add-ons (PT015). This file says why.
 
@@ -97,6 +100,7 @@ rbac:
       (docs/release-report.md). It reads no Secret and writes nothing.
   - addon: argocd
     object: RoleBinding/status-page-reader
+    env: test
     allow:
       - binds:Role/status-page-reader:ServiceAccount/status-page/status-page
     reason: The status page reads the state of the Applications (docs/status-page.md).
@@ -180,6 +184,7 @@ rbac:
       Secret.
   - addon: edge
     object: ClusterRole/edge-traefik-test
+    env: test
     allow: [cluster-wide, secret-read]
     reason: &traefik >-
       Applies only in a namespace whose owner binds it (docs/edge.md). Traefik loads no
@@ -252,6 +257,7 @@ rbac:
     reason: *unseal
   - addon: sealed-secrets
     object: Role/core-service-test/sealed-secrets-unseal
+    env: test
     allow: [secret-read]
     reason: *unseal
   - addon: sealed-secrets
@@ -260,6 +266,7 @@ rbac:
     reason: *unseal
   - addon: sealed-secrets
     object: Role/notification-service-test/sealed-secrets-unseal
+    env: test
     allow: [secret-read]
     reason: *unseal
   - addon: sealed-secrets
@@ -268,10 +275,12 @@ rbac:
     reason: *unseal
   - addon: sealed-secrets
     object: Role/user-service-test/sealed-secrets-unseal
+    env: test
     allow: [secret-read]
     reason: *unseal
   - addon: sealed-secrets
     object: Role/kafka-test/sealed-secrets-unseal
+    env: test
     allow: [secret-read]
     reason: *unseal
   - addon: sealed-secrets
@@ -280,6 +289,7 @@ rbac:
     reason: *unseal
   - addon: sealed-secrets
     object: Role/valkey-test/sealed-secrets-unseal
+    env: test
     allow: [secret-read]
     reason: *unseal
   - addon: sealed-secrets
@@ -347,3 +357,241 @@ scan:
   - addon: policy-controller
     scan: KSV-0114
     reason: Writes the authority into its three own webhook configurations; see rbac above.
+
+# What a workload lacks (GR006, GR007), by object. A name may end in `*`. Read "Workloads"
+# in docs/platform-guardrails.md first: a fix comes before a reason.
+# allow, GR006: <what>:<container> with cpu-request, cpu-limit, memory-request, memory-limit,
+# liveness, readiness or root; token, host-path:<path>, no-containers, unknown-kind.
+# GR007: single-replica, no-budget, no-spread, bad-budget.
+workloads:
+  # Probes
+  - addon:
+      - argo-rollouts
+      - argo-rollouts-api-gateway
+      - argo-rollouts-core-service
+      - argo-rollouts-crm
+      - argo-rollouts-notification-service
+      - argo-rollouts-user-service
+    object: Deployment/argo-rollouts*
+    allow: [readiness:argo-rollouts]
+    reason: >-
+      Upstream took the probe out (argoproj/argo-rollouts#4704): it read all metrics, which is
+      expensive. No Service sends requests to the pod, and the liveness probe judges it.
+  - addon: cert-manager
+    object: Deployment/cert-manager
+    allow: [readiness:cert-manager-controller]
+    reason: >-
+      v1.21.4 documents only a liveness address, and the chart has no value for a readiness
+      probe. Nothing sends requests to the controller.
+  - addon: cert-manager
+    object: Deployment/cert-manager-cainjector
+    allow: [liveness:cert-manager-cainjector, readiness:cert-manager-cainjector]
+    reason: >-
+      The chart of v1.21.4 has no value for a probe of this pod, and nothing sends requests to
+      it. When the leader stops to renew its lease, the second pod takes over.
+  # Tokens
+  - addon: argocd
+    object: Job/argocd-redis-secret-init
+    allow: [token]
+    reason: >-
+      The chart has no value for a volume of this Job. It writes one Secret and ends after some
+      seconds.
+  - addon: edge
+    object: Deployment/traefik
+    allow: [token]
+    reason: >-
+      The chart 43.3.1 writes automountServiceAccountToken as a fixed value. Traefik needs the
+      token to read the routes, and platform/rbac/edge.yaml pins its rights.
+  - addon: replicator
+    object: Deployment/replicator
+    allow: [token, single-replica]
+    reason: >-
+      The chart has no value for a volume, and a fixed number of one pod without a leader
+      election. While it is away, only a new certificate arrives later in edge.
+  # The node
+  - addon: logs
+    object: DaemonSet/vector
+    allow:
+      - host-path:/var/lib/vector-logs
+      - host-path:/var/log/kubernetes/audit
+      - host-path:/var/log/pods
+      - root:vector
+    reason: >-
+      The log files of a node belong to root, and a collector has to read them there. It has no
+      capability, no token and a read-only root; only its own folder is writable.
+  # First in test, then in prod (2026-12-29, #712)
+  - addon: argocd
+    object: StatefulSet/argocd-application-controller
+    env: prod
+    allow:
+      - liveness:application-controller
+      - token
+      - cpu-limit:application-controller
+      - cpu-request:application-controller
+      - memory-limit:application-controller
+      - memory-request:application-controller
+    reason: &argocdTestFirst >-
+      Since 2026-12-29 (#712): Git cannot repair an Argo CD that does not start, so test runs
+      with this first. Prod gets it in a pull request of its own, which removes these six entries.
+  - addon: argocd
+    object: Deployment/argocd-applicationset-controller
+    env: prod
+    allow:
+      - single-replica
+      - token
+      - liveness:applicationset-controller
+      - readiness:applicationset-controller
+      - cpu-limit:applicationset-controller
+      - cpu-request:applicationset-controller
+      - memory-limit:applicationset-controller
+      - memory-request:applicationset-controller
+    reason: *argocdTestFirst
+  - addon: argocd
+    object: Deployment/argocd-notifications-controller
+    env: prod
+    allow:
+      - token
+      - liveness:notifications-controller
+      - readiness:notifications-controller
+      - cpu-limit:notifications-controller
+      - cpu-request:notifications-controller
+      - memory-limit:notifications-controller
+      - memory-request:notifications-controller
+    reason: *argocdTestFirst
+  - addon: argocd
+    object: Deployment/argocd-redis
+    env: prod
+    allow:
+      - liveness:redis
+      - readiness:redis
+      - cpu-limit:redis
+      - cpu-request:redis
+      - memory-limit:redis
+      - memory-request:redis
+    reason: *argocdTestFirst
+  - addon: argocd
+    object: Deployment/argocd-repo-server
+    env: prod
+    allow:
+      - single-replica
+      - cpu-limit:copyutil
+      - cpu-request:copyutil
+      - memory-limit:copyutil
+      - memory-request:copyutil
+      - cpu-limit:repo-server
+      - cpu-request:repo-server
+      - memory-limit:repo-server
+      - memory-request:repo-server
+    reason: *argocdTestFirst
+  - addon: argocd
+    object: Job/argocd-redis-secret-init
+    env: prod
+    allow:
+      - cpu-limit:secret-init
+      - cpu-request:secret-init
+      - memory-limit:secret-init
+      - memory-request:secret-init
+    reason: *argocdTestFirst
+  # One pod in prod
+  - addon: argocd
+    object: StatefulSet/argocd-application-controller
+    allow: [single-replica]
+    reason: >-
+      A second pod is a shard and no standby: it would take over clusters, and there is one.
+      While the pod moves to another node, no sync starts and everything keeps running.
+  - addon: argocd
+    object: Deployment/argocd-notifications-controller
+    allow: [single-replica]
+    reason: >-
+      It has no leader election, so two pods would send every message twice, and the chart has
+      a fixed number of one.
+  - addon: argocd
+    object: Deployment/argocd-redis
+    allow: [single-replica]
+    reason: >-
+      A cache that fills again. Two pods need the chart redis-ha: three Redis with Sentinel and
+      three HAProxy.
+  - addon: cluster-view
+    object: Deployment/cluster-view
+    allow: [single-replica]
+    reason: >-
+      Each pod keeps its own history and sessions in memory, so with two the answers would
+      change from one request to the next. Only the owner and the agents read it.
+  - addon: sealed-secrets
+    object: Deployment/sealed-secrets-controller
+    allow: [single-replica]
+    reason: >-
+      Upstream does not support two pods (bitnami/sealed-secrets#62), and the chart has a fixed
+      number of one. The unsealed Secrets stay while it is away.
+  - addon: logs
+    object: StatefulSet/victoria-logs
+    allow: [single-replica]
+    reason: >-
+      The store of one node keeps its data on one local volume. Two copies need the cluster
+      version, twice the disk and a collector that writes to both.
+  - addon: logs
+    object: Deployment/victoria-logs-reader
+    allow: [single-replica]
+    reason: >-
+      Only the owner and the agents read through it, and the store behind it has one pod too.
+      The collection of the logs does not depend on it.
+  - addon: observability
+    object: VMSingle/metrics
+    allow: [single-replica]
+    reason: >-
+      The store of one node keeps its data on one local volume. Two copies need VMCluster, or
+      a second store with twice the 268 MB and the 10 GB, and an agent that writes to both.
+  - addon: observability
+    object: VMAlertmanager/metrics
+    allow: [single-replica]
+    reason: >-
+      Two pods must find each other on port 9094, with network rules of their own, or each one
+      sends every message. When its node is lost, no message goes out until the pod runs again.
+  - addon: observability
+    object: Deployment/kube-state-metrics
+    allow: [single-replica]
+    reason: >-
+      Two pods report every object twice, with another address of the pod, so every sum in the
+      rules and dashboards would double.
+  - addon: observability
+    object: Deployment/perses
+    allow: [single-replica]
+    reason: >-
+      Nobody reaches the dashboards but a person with a port-forward, which goes to one pod.
+      A second one would only wait and take 67 MB.
+  - addon: [mail-test, status-page, uptime-page]
+    object: Deployment/*
+    allow: [single-replica]
+    reason: Runs only in test, which has one node; PT017 refuses the add-on in prod.
+  # The stores: a change restarts them, so it comes in a pull request of its own.
+  - addon: databases
+    object: Cluster/pg
+    allow: [cpu-limit:postgres, no-spread]
+    reason: &stores >-
+      A change restarts the store. It comes in a pull request of its own, with its own time
+      and way back (specs/cluster-audit-gates).
+  - addon: databases
+    object: ObjectStore/pg
+    allow: [cpu-limit:barman-cloud]
+    reason: *stores
+  - addon: databases
+    object: Pooler/pg-pooler
+    allow: [cpu-limit:pgbouncer, liveness:pgbouncer]
+    reason: *stores
+  - addon: kafka
+    object: StatefulSet/kafka
+    allow: [cpu-limit:kafka, no-spread]
+    reason: *stores
+  - addon: kafka
+    object: StatefulSet/kafka-test/kafka
+    env: test
+    allow: [cpu-limit:kafka]
+    reason: *stores
+  - addon: valkey
+    object: StatefulSet/valkey*
+    allow: [cpu-limit:valkey]
+    reason: *stores
+  - addon: valkey
+    object: StatefulSet/valkey*
+    allow: [no-spread]
+    reason: *stores

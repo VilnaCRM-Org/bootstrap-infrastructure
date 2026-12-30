@@ -6,12 +6,17 @@ metadata:
   labels:
     {{- include "release-report.labels" . | nindent 4 }}
 spec:
-  replicas: 1
+  replicas: {{ .Values.replicas }}
   selector:
     matchLabels:
       {{- include "release-report.selector" . | nindent 6 }}
+  # The new pod answers before the old one goes: a look without a report starts the soak of
+  # every service again.
   strategy:
-    type: Recreate
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
   template:
     metadata:
       labels:
@@ -20,6 +25,16 @@ spec:
         checksum/content: {{ print (.Files.Get "files/report.py") (.Files.Get "files/static-web-server.toml") | sha256sum }}
     spec:
       serviceAccountName: release-report
+      {{- if gt (int .Values.replicas) 1 }}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              {{- include "release-report.selector" . | nindent 14 }}
+          matchLabelKeys: [pod-template-hash]
+      {{- end }}
       # The token is mounted by hand, and only into the reporter.
       automountServiceAccountToken: false
       enableServiceLinks: false
@@ -43,6 +58,15 @@ spec:
               value: {{ .Values.intervalSeconds | quote }}
           securityContext:
             {{- include "release-report.securityContext" . | nindent 12 }}
+          # The kubelet starts it again when it has written nothing for five minutes. A broken
+          # API server is no reason: a round without an answer counts too.
+          livenessProbe: &alive
+            exec:
+              command: [sh, -c, 'test -n "$(find /report/.alive -mmin -5)"']
+            initialDelaySeconds: 10
+            periodSeconds: 60
+            timeoutSeconds: 5
+          readinessProbe: *alive
           resources:
             {{- toYaml .Values.resources.reporter | nindent 12 }}
           volumeMounts:

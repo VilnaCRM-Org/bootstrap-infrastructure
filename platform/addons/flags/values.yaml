@@ -1,6 +1,7 @@
 # GO Feature Flag relay proxy. Disabled by default: an environment renders nothing
 # until a reviewed change enables it (docs/feature-flags.md, "Switch on").
 enabled: false
+replicas: 1
 # repository, tag and digest equal the pins of addons.flags (PT009).
 image:
   repository: docker.io/gofeatureflag/go-feature-flag
@@ -58,10 +59,12 @@ resources:
       cpu: 20m
       memory: 64Mi
     limits:
+      cpu: "1"
       memory: 128Mi
   refresh:
     requests:
       cpu: 5m
       memory: 24Mi
     limits:
+      cpu: 500m
       memory: 48Mi

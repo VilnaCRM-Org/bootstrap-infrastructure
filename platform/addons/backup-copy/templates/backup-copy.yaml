@@ -124,7 +124,7 @@ spec:
                 {{- end }}
               resources:
                 requests: {cpu: 50m, memory: 64Mi}
-                limits: {memory: 256Mi}
+                limits: {cpu: "2", memory: 256Mi}
               securityContext:
                 allowPrivilegeEscalation: false
                 readOnlyRootFilesystem: true

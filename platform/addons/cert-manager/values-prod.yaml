@@ -51,6 +51,14 @@ cert-manager:
   podDisruptionBudget:
     enabled: true
     minAvailable: 1
+  topologySpreadConstraints:
+    - maxSkew: 1
+      topologyKey: kubernetes.io/hostname
+      whenUnsatisfiable: DoNotSchedule
+      labelSelector:
+        matchLabels:
+          app.kubernetes.io/component: controller
+      matchLabelKeys: [pod-template-hash]
   affinity:
     podAntiAffinity:
       requiredDuringSchedulingIgnoredDuringExecution:
@@ -63,6 +71,14 @@ cert-manager:
     podDisruptionBudget:
       enabled: true
       minAvailable: 1
+    topologySpreadConstraints:
+      - maxSkew: 1
+        topologyKey: kubernetes.io/hostname
+        whenUnsatisfiable: DoNotSchedule
+        labelSelector:
+          matchLabels:
+            app.kubernetes.io/component: webhook
+        matchLabelKeys: [pod-template-hash]
     affinity:
       podAntiAffinity:
         requiredDuringSchedulingIgnoredDuringExecution:
@@ -70,3 +86,17 @@ cert-manager:
             labelSelector:
               matchLabels:
                 app.kubernetes.io/component: webhook
+  # The leader works, the other one waits.
+  cainjector:
+    replicaCount: 2
+    podDisruptionBudget:
+      enabled: true
+      maxUnavailable: 1
+    topologySpreadConstraints:
+      - maxSkew: 1
+        topologyKey: kubernetes.io/hostname
+        whenUnsatisfiable: DoNotSchedule
+        labelSelector:
+          matchLabels:
+            app.kubernetes.io/component: cainjector
+        matchLabelKeys: [pod-template-hash]
