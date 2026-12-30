@@ -56,6 +56,9 @@ config:
     clusterView:
       enabled: true
       serve: true
+      # The safe log records under /logs/ (docs/kube-access.md, "Logs"). Only together with
+      # `reader` of the add-on logs and `clusterView.logs` of the add-on cloudflared.
+      logs: true
       teamDomain: billowing-feather-7733.cloudflareaccess.com
   # Cloudflare edge TLS and managed WAF (issue 691, S36.9). On before
   # the public hosts, so that the first visitor meets it; see
