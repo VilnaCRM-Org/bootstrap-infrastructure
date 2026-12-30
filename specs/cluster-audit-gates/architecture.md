@@ -75,9 +75,10 @@ The first version left the shares as they were and gave them as a reason. That i
 | | Requests | Of the nodes | The limit of 60 percent | Left |
 | --- | --- | --- | --- | --- |
 | Test, one node | 9,426 MB | 39 percent | 14,400 MB | 4,974 MB |
-| Prod, two of three nodes | 16,599 MB | 35 percent | 28,800 MB | 12,201 MB |
+| Prod, two of three nodes | 16,683 MB | 35 percent | 28,800 MB | 12,117 MB |
 
-Before this change `main` had 9,239 MB in test and 15,797 MB in prod. The [plan of the backend](../../docs/backend-launch.md)
+Before this change `main` had 9,239 MB in test and 15,797 MB in prod. The total of prod also has the 84 MB of
+the backup copy and the reader of the logs, which came later. The [plan of the backend](../../docs/backend-launch.md)
 adds about 0.8 GB in test for services that do not run yet, so about 4.1 GB stay free there. The restore
 drill, on in test since #1009, takes 0.6 GB of it for some minutes every hour.
 

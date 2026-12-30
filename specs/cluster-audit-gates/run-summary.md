@@ -8,10 +8,10 @@
 | Stories 1 to 5 | Done, first pull request |
 | Story 6, the stores | Done as one pull request, now split into three |
 | Acceptance review by another session | FAIL on 2026-12-29 for the first version. Second look: `6de1d4b57` PASS with points, the stores FAIL on one setting (`switchoverDelay`). Third look: **PASS** for `94560916d` (this part) and `ee8ad02c7` (the stores), with small points, which are in now |
-| Security review by another session | First part PASS for the head `8934b7f33` only; stores PASS on content, not as one merge. The new heads are **open** |
+| Security review by another session | First part PASS for the head `8934b7f33` only; stores PASS on content, not as one merge. **PASS** on 2026-12-31 for `aed5ec512`, with `main` of #1028 merged in. Its three small points are for a later change: a projected token that is too long, the token of a CNPG `Cluster`, and `privileged` or `hostNetwork` |
 | Canary E2E | Success at `662c31374`, [run 52391168213](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/runs/52391168213) |
 | Rollout of three-node stores under load | Done on GitHub runners, [the numbers](architecture.md#the-second-part-the-stores) |
-| Merge and look at the clusters | **Open**: not before #996 and #997 |
+| Merge and look at the clusters | **Open**: #1029 (the projects) goes first |
 
 ## What came up while building
 
@@ -62,7 +62,8 @@ Then:
 
 1. `databases`, `logs`, `observability` and `release-report` are Synced at the merged commit, in test and prod. If the projects came
    in the same merge and one of them is not, its project came too late: any commit on `main` at least 15 minutes later starts it again.
-2. Read the audit again. Expected are 50 findings in test and 63 in prod; after the stores and Argo CD in prod 44 and 21.
+2. Read the audit again. Expected are 50 findings in test and 64 in prod; after the stores and Argo CD in prod 44 and 22.
+   One more than in the table: the reader of the logs has one pod and came after the audit.
 3. For a day, watch the containers with a new limit, first Traefik, cloudflared, VictoriaMetrics and, in test, Argo CD: in the
    cluster view their CPU and memory against the limit, their restarts and `OOMKilled`. The limits rest on one look at rest.
    **Throttled CPU periods are not collected**: that needs the right to read the metrics of the kubelet, an owner decision. Until then
