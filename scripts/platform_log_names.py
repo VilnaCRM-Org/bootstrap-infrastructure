@@ -33,7 +33,7 @@ FILE = re.compile(r"crates/(?:[a-z0-9_-]+/)+[a-z0-9_]+\.rs")
 CRATE = re.compile(r"[a-z][a-z0-9_]*")
 
 # The services whose texts may be read. Each one more needs a person who reads its rows.
-MESSAGES = frozenset({"user-service"})
+MESSAGES = frozenset({"api-gateway-service", "user-service"})
 # A raw string, a string, or a character. A lifetime is no character.
 QUOTED = r'\bb?r(?P<raw>#*)".*?"(?P=raw)|"(?:[^"\\]|\\.)*"|\'(?:[^\'\\]|\\.[^\']*)\''
 # What is no code, or a call. The end of a comment needs a count, because they nest.

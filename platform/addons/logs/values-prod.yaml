@@ -4,6 +4,11 @@ store:
   retention: 3d
   storage: 10Gi
   maxDisk: 8GiB
+# The safe records of the four services for people and AI agents (docs/kube-access.md, "Logs").
+# Together with `clusterView.logs` of the add-on cloudflared.
+reader:
+  enabled: true
+  encryptedPassword: AgBBA8f3hVq9GlIEPP6e9PGiJnOnOuyNUws8+VWy20uZoafmxdzUXCP5vK2cjpacmjhfJrELW6Jf/PWO3FsANLFMlQETo1bz4SrXuETJ7xGztHYixNu9zHEYFMrUWG4u5z9JSxvYHdJqx770wyKDyCrD6QZYPPfTEXNdMZR2reiWTrJ7yqWe9viixTXPTifDGmsOjAKxfJxnnclbv2eGqAl1OFX/pBG4KY6ivWneF2/hPJD5HhoC6jWGI3kM01ObNAz4XF/9bYg0RVyr2qQ29/eE6EB/F6meUFdlnWbZXHAjpnqiY5VNFSO3WD/74L43oWiK1wFtxQRN3NUB/ksqFDTrZoQrwkOifBPUPb7P45m0ykjAGPvsC3wWf04oOgrZzMw7aLTyQTvfUO68fFwXBs1vkTo9Nt3/i2kV3L4A9xAcX99CLCLqqNMY8Va3V88aa+67mGwNOLlSdBLziVO4nPWnMly/V8z2u7LpbqBsm+iZdhj/EALpFncfsfq/BlEsZKtwSOenOZKgC/ltg2/V/F8P0Oh14hMeowMzzA0H97s4npGEOO5ZQKLZ30wRu9/HRPxOIgn/pTJkBu77G2+hNwqOEkckdioPeRFR3pSzIXPTJCck4s791SIbpcmGFWldJMwh2X7V8LmS5GAkFdUVpqMn4CpykOxaMG2uGmIg8Wnv8QxqYVBZT49A4liLcKkKHNtnOCE5lb4NAWS05k7xJKL23w1YGgVOIPyIArH2DEF7fYmLTO8M0icFFQisVGnldQr7cnTgWXUT6mSyh18kh6uf
 # Never `gateway` here: the store has no login (PT017).
 proxy:
   enabled: true

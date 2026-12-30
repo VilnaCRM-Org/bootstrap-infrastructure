@@ -136,7 +136,7 @@ tests:
 
   - it: the NetworkPolicy allows only the metrics scraper in, and DNS, tunnel, edge and cluster view egress
     values: [../values.yaml, ../values-prod.yaml]
-    set: {enabled: true, clusterView: {enabled: true}}
+    set: {enabled: true, clusterView: {enabled: true, logs: false}}
     template: templates/networkpolicy.yaml
     asserts:
       - equal: {path: spec.policyTypes, value: [Ingress, Egress]}

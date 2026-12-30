@@ -27,26 +27,30 @@ IMAGES = r"repository: (\S+/(?:victoria-logs|vmauth))\n\s+tag: (\S+)\n\s+digest:
 QUERY = "/logs/select/logsql/query"
 STREAM = "_msg_field=message&_time_field=timestamp&_stream_fields=kind,namespace,mask"
 LINES = [
-    {"kind": "safe", "namespace": "user-service", "mask": "1", "message": "open"},
-    {"kind": "safe", "namespace": "user-service", "mask": "0", "message": "closed-old"},
-    {"kind": "safe", "namespace": "kafka", "mask": "1", "message": "closed-kafka"},
-    {"kind": "safe", "namespace": "crm", "mask": "1", "message": "closed-crm"},
+    {"kind": "safe", "namespace": "user-service", "mask": "2", "message": "open-user"},
+    {"kind": "safe", "namespace": "api-gateway", "mask": "2", "message": "open-gate"},
+    {"kind": "safe", "namespace": "website", "mask": "2", "message": "open-website"},
+    {"kind": "safe", "namespace": "crm", "mask": "2", "message": "open-crm"},
+    {"kind": "safe", "namespace": "user-service", "mask": "1", "message": "closed-old"},
+    {"kind": "safe", "namespace": "kafka", "mask": "2", "message": "closed-kafka"},
+    {"kind": "safe", "namespace": "crm-test", "mask": "2", "message": "closed-test"},
     {
         "kind": "safe",
         "namespace": "user-service-x",
-        "mask": "1",
+        "mask": "2",
         "message": "closed-name",
     },
     {
         "kind": "app",
         "namespace": "user-service",
-        "mask": "1",
+        "mask": "2",
         "message": "closed-masked",
     },
     {"kind": "app", "namespace": "user-service", "message": "closed-unmasked"},
     {"kind": "audit", "message": "closed-audit"},
     {"kind": "auth", "namespace": "user-service", "message": "closed-auth"},
 ]
+OPEN = [line["message"] for line in LINES if line["message"].startswith("open")]
 # Questions that try to reach the other lines.
 TRICKS = [
     {"query": "*"},
@@ -57,9 +61,9 @@ TRICKS = [
     {"query": "*", "extra_filters": 'kind:="audit"'},
     {"query": 'namespace:in({kind="auth"} | fields namespace)'},
     {"query": '* | union ({kind="audit"})'},
-    {"query": '{kind="app",mask="1"}'},
+    {"query": '{kind="app",mask="2"}'},
     {"query": '* or {namespace="kafka"}'},
-    {"query": '* or {namespace="crm"}'},
+    {"query": '* or {namespace="crm-test"}'},
     {"query": '* | join by (namespace) ({kind="auth"} | fields namespace, _msg)'},
 ]
 CLOSED = [
@@ -116,8 +120,8 @@ def problems(store: str, proxy: str, login: str) -> list[str]:
     if any(line["message"] not in everything for line in LINES):
         found.append("the store does not hold every line, so this proves nothing")
     status, text = ask(proxy + QUERY, TRICKS[0], login)
-    if status != 200 or "open" not in text:
-        found.append(f"a reader does not get the safe record: {status}")
+    if status != 200 or any(message not in text for message in OPEN):
+        found.append(f"a reader does not get each safe record: {status}")
     for form in TRICKS:
         address = f"{proxy}{QUERY}?{urllib.parse.urlencode(form)}"
         for answer in (ask(proxy + QUERY, form, login), ask(address, None, login)):

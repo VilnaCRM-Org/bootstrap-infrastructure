@@ -44,12 +44,15 @@ CODE = "zxq9hidden"
 # An invented login. It is put together here, because in one piece the secret scan takes
 # it for a real one.
 LOGIN = ":".join(("admin", WORD))
-# The only service that writes a trace id, and whose constant texts are on the list.
+# The only service that writes a trace id.
 OURS = "user-service"
+GATEWAY = "api-gateway"
+# The services whose constant texts are on the list.
+TEXTS = (OURS, GATEWAY)
 EVENT = "a registration could not be stored"
 FIXED = {
     "kind": "safe",
-    "mask": "1",
+    "mask": "2",
     "node": "node-test",
     "container": "app",
     "stream": "stdout",
@@ -222,8 +225,10 @@ def wrong(record: dict[str, Any], names: dict[str, set[str]]) -> list[str]:
         "duration_ms": record.get("duration_ms", 0) in range(3_600_001),
         "trace_id": bool(TRACE_FORM.fullmatch(record.get("trace_id", TRACE))),
         "event": record.get("event", EVENT) in names["message"],
-        "only one service": record.get("namespace") == OURS
-        or not {"trace_id", "event"} & set(record),
+        "trace id of one service": record.get("namespace") == OURS
+        or "trace_id" not in record,
+        "text of two services": record.get("namespace") in TEXTS
+        or "event" not in record,
         "module": record.get("module", "sqlx") in names["module"] | names["crate"],
         "source_file": record.get("source_file", PLACE) in names["file"],
         "source_line": record.get("source_line", 1) in lines,
@@ -306,11 +311,15 @@ def problems(
             text = json.dumps(record)
             if bad or WORD in text or CODE in text:
                 result.append(f"{name}: {bad} of {line} in {text}")
-    for (line, wanted), record in zip(KNOWN, found.get(OURS, [])[1:], strict=False):
-        fixed = {*FIXED, "timestamp", "namespace", "pod", "message"}
-        kept = {key: value for key, value in record.items() if key not in fixed}
-        if kept != wanted:
-            result.append(f"not {wanted} but {kept} of {line}")
+    fixed = {*FIXED, "timestamp", "namespace", "pod", "message"}
+    for name in TEXTS:
+        # The gateway gives the same, without a trace id.
+        hidden = set() if name == OURS else {"trace_id"}
+        for (line, full), record in zip(KNOWN, found.get(name, [])[1:], strict=False):
+            wanted = {key: full[key] for key in full if key not in hidden}
+            kept = {key: value for key, value in record.items() if key not in fixed}
+            if kept != wanted:
+                result.append(f"{name}: not {wanted} but {kept} of {line}")
     return result
 
 
@@ -324,7 +333,7 @@ def main() -> int:
         # The same lines, without a trace id and without a text.
         "crm": [*known, *WAYS],
         "website": random_records(300),
-        "api-gateway": named(),
+        GATEWAY: [*known, *WAYS, *random_records(1000), *named()],
         **dict.fromkeys(CLOSED, known),
     }
     found = problems(sent, collect(image, sent))

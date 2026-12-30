@@ -81,8 +81,8 @@ proxy:
     limits:
       memory: 64Mi
 
-# vmauth between the connector and the store, for people and AI agents: files/reader.yaml. Off
-# until the owner has sealed a password (docs/kube-access.md, "Logs"). The image is `proxy.image`.
+# vmauth between the connector and the store, for people and AI agents: files/reader.yaml. It
+# needs a password that the owner has sealed (docs/kube-access.md, "Logs"). The image is `proxy.image`.
 reader:
   enabled: false
   # A new number for each new password, also in the seal. The new pod waits for this Secret,
