@@ -93,7 +93,7 @@ There are three copies of a line, and only the last is for readers:
 | Copy | Masked | Who may read it |
 | --- | --- | --- |
 | Pod logs in Kubernetes, what Radar shows as "Logs" | No. Radar v1.23.1 reads them from the Kubernetes API only. It has no rules for them in the browser, only a few patterns for agents, without addresses and mail addresses, and it cannot read a log store | Nobody |
-| Masked text in the log store, `kind="app"`, 3 days in prod | Yes, by the collector on the node, before a line is stored. Known classes of secrets pass ([list](edge-and-logs.md#what-the-logs-hold)) | Nobody |
+| Masked text in the log store, `kind="app"`, 3 days in prod | Yes, by the collector on the node, before a line is stored. Known classes of secrets pass ([list](edge-and-logs.md#what-the-logs-hold)) | No view and no agent. An administrator with `kubectl` on the cluster can, for example for the [address probe](edge.md) |
 | Safe record in the log store, `kind="safe"` | Holds no text of the program, except constant sentences from a reviewed list | `log-reader`, at `/logs/` of the host of the view |
 
 **Which namespaces.** Raw pod logs are open for none:
