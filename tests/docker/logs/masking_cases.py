@@ -477,6 +477,42 @@ DECISION = {
     "status": 403,
     "client_address": "203.0.113.9",
 }
+# The access line of the gateway that scripts/api_address_probe.py reads back after it
+# went through the collector: each client address and the one form that the store holds.
+PROBE_ID = "address-probe-0123456789abcdef"
+ADDRESSES = (
+    ("203.0.113.7", "203.0.x.x"),
+    ("2001:db8:1234:5678::1", "2001:db8:xx"),
+    ("2001:db8:1:2:3:4:5:6", "2001:db8:x"),
+    ("2001::5", "2001:x"),
+)
+
+
+def access_line(name: str, address: str) -> str:
+    """The access line of the gateway: collected_line in its collected_sink.rs."""
+    line = {
+        "kind": "record",
+        "lane": "audit",
+        "method": "GET",
+        "host": "api.vilnacrm.com",
+        "route_template": "/api/users",
+        "status": 401,
+        "request_id": name,
+        "subject_id": None,
+        "decision": "deny",
+        "reason": "credential_missing",
+        "caller_digest": "0a1b2c3d",
+        "client_address": address,
+    }
+    return json.dumps(line)
+
+
+def read_back(title: str, sent: str, stored: str, gone: str) -> Any:
+    """A case: the store holds exactly this JSON of the line of the gateway."""
+    same = f"assert_eq!(parse_json!(.message), parse_json!({quoted(stored)}))"
+    checks = ["text = encode_json(.)", same]
+    checks.append(f"assert!(!contains(text, {quoted(gone)}), text)")
+    return case(title, sent, PODS[5], checks)
 
 
 # Pieces for random lines. None of them, in any order, may bring MARK out.
@@ -655,6 +691,16 @@ def cases() -> list[Any]:
     checks.append(f"assert!(contains(text, {quoted('203.0.x.x')}), text)")
     name = "keep a decision of the gateway, which iam-control reads back"
     found.append(case(name, sent, PODS[5], checks))
+    for own, short in ADDRESSES:
+        sent, stored = access_line(PROBE_ID, own), access_line(PROBE_ID, short)
+        found.append(read_back(f"keep the probe's line: {own}", sent, stored, own))
+    # An older name of a field of the gateway: its value goes, the address stays short.
+    own, short = ADDRESSES[0]
+    older = ("caller_digest", "credential_digest_prefix")
+    sent = access_line(PROBE_ID, own).replace(*older)
+    stored = access_line(PROBE_ID, short).replace(*older)
+    stored = stored.replace("0a1b2c3d", SECRET_MARK)
+    found.append(read_back("mask the older digest field", sent, stored, "0a1b2c3d"))
     # Both are labels next to the masked text, so no free text may get there.
     for form, trace in (("a word", "MARKMARK12"), ("a UUID", f"{UUID}01")):
         text = json.dumps({"trace_id": trace, "level": "MARKER", "message": FAILED})
