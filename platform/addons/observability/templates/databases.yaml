@@ -76,6 +76,24 @@ spec:
           annotations:
             summary: >-
               {{ "{{ $labels.pod }}" }} has too few synchronous standbys, so commits wait.
+        # The primary still accepts commits, but the next loss could stop them. Either the
+        # instance says itself that PostgreSQL is not up, or its slot on the primary is idle;
+        # that also reports an instance that is gone. On a standby, the slots are only copies.
+        - alert: DatabaseStandbyNotStreaming
+          expr: >-
+            max by (pod) (cnpg_collector_up{ {{- $own }}}) == 0
+            or max by (pod) (label_replace(
+              cnpg_pg_replication_slots_active{ {{- $own }},slot_name=~"_cnpg_pg_.+"} == 0
+              and on (pod) cnpg_pg_replication_in_recovery{ {{- $own }}} == 0,
+              "pod", "pg-$1", "slot_name", "_cnpg_pg_(.+)"
+            ))
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: >-
+              {{ "{{ $labels.pod }}" }} has not followed the primary for 15 minutes. See
+              docs/databases.md, "A standby does not come back".
         - alert: MetricsSourceMissing
           expr: absent(cnpg_collector_up{ {{- $own }}} == 1)
           for: 5m
