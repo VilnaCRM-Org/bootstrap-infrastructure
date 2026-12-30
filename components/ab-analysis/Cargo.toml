@@ -10,7 +10,7 @@ description = "Ends experiments that harm users or last too long (S37.12)"
 [dependencies]
 aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys", "alloc"] }
 base64 = "0.23"
-jiff = { version = "0.2", default-features = false, features = ["std", "serde"] }
+jiff = { version = "1.1", default-features = false, features = ["std", "serde"] }
 # No compression, because the shipper sends none. That keeps C libraries out.
 rskafka = { version = "0.6", default-features = false, features = ["transport-tls"] }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }

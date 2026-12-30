@@ -10,7 +10,7 @@ description = "Turns alerts and restore drills into GitHub issues, and a broken 
 [dependencies]
 aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys", "alloc"] }
 base64 = "0.23"
-jiff = { version = "0.2", default-features = false, features = ["std", "serde"] }
+jiff = { version = "1.1", default-features = false, features = ["std", "serde"] }
 regex = "1"
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 serde = { version = "1", features = ["derive"] }
