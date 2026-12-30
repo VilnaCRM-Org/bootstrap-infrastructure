@@ -12,6 +12,21 @@ gateway:
   # The synthetic load needs the tunnel mode and the metrics store.
   loadNamespaces: []
 traefik:
+  # Without a tunnel nobody may bring this header, because the gateway behind the listener
+  # `api` believes it. The chart refuses that listener without the rule.
+  ports:
+    web:
+      http:
+        middlewares: [drop-forwarded@file, drop-client-address@file]
+  providers:
+    file:
+      content:
+        http:
+          middlewares:
+            drop-client-address:
+              headers:
+                customRequestHeaders:
+                  CF-Connecting-IP: ""
   service:
     spec:
       type: LoadBalancer

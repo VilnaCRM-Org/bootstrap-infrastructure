@@ -123,6 +123,8 @@ What a backend gets:
 
 The header check has not run in test or prod yet, so the last condition is open everywhere.
 
+In test the pods of the [gateway check](gateway-check.md#rights) may reach the gateway without the edge, with any address.
+
 The trust rests on the edge NetworkPolicy: in tunnel mode
 only pods labelled `app.kubernetes.io/name: cloudflared` in namespace
 `cloudflared` can reach Traefik.
@@ -399,40 +401,99 @@ kubectl --context <context> delete -f "$F"
   `kubectl --context <context> -n website-test get pod,service,httproute edge-echo`
   must find nothing. The pod stops after 30 minutes, but the Service and the route stay.
 
-Prod has no backend that needs the address yet. The first one is the gateway, and its proof shows no header to a visitor.
+In prod the gateway needs the address: its limits and those of user-service count by it. Its proof shows no header to a visitor.
 
 ### Prove the client address of the gateway
 
 S16.11. `scripts/api_address_probe.py` only reads. It sends one plain request and one for each of seven forged address
-headers to `/version.json` of the host `api`, and then compares the log of the gateway with the real address.
+headers to `/api/users` of the host `api`, without a login of the service, and then compares the log of the gateway with the
+real address. The gateway refuses these requests with 401. It logs every refusal, but only a sample of what it lets through.
 
 ```bash
 uv run python scripts/api_address_probe.py ask --host api.vilnacrm.com --record api-address.json
 ```
 
-It prints a ray id for each request. Run it in a private folder outside the repository: only you can read the record. Get the lines of the gateway with these ray ids from the log store, one JSON object
-per line, into a file. `<name>` is the field in which the gateway writes the client address that its limits use. Then:
+In test the host asks for a login. A member of the team logs in first, and does this before prod is opened:
 
 ```bash
-uv run python scripts/api_address_probe.py check --record api-address.json --log gateway-lines.json --field <name>
+cloudflared access login --quiet https://api.vilnacrmtest.com
 ```
 
-- **Only the second command is a proof.** It passes when each request that reached the gateway has a line with the real
-  address in that field, in full or in the short form of the collector, and no line has the forged one. Cloudflare may refuse a forged
-  request with 403; that is good too. If the gateway itself answered 403, its log has the ray id, and the check fails.
-- The gateway must write the ray id (`CF-Ray`) and the client address of a request into one line, and answer
-  `/version.json` without a login, with `no-store`.
+```bash
+CF_ACCESS_TOKEN="$(cloudflared access token -app=https://api.vilnacrmtest.com)" uv run python scripts/api_address_probe.py ask --host api.vilnacrmtest.com --record api-address.json
+```
+
+Each request has an id of its own, which begins with `address-probe`. Run it in a private folder outside the repository: only you
+can read the record. Wait a minute, open the [log store](edge-and-logs.md#turn-on-the-log-store) from an admin machine and save the lines of
+the gateway. Its namespace is `api-gateway`, in test `api-gateway-test`:
+
+```bash
+kubectl -n logs port-forward service/victoria-logs 9428
+```
+
+```bash
+curl -fsS http://127.0.0.1:9428/select/logsql/query --data-urlencode 'query=_time:1h namespace:="api-gateway" "address-probe"' -o gateway-lines.json
+```
+
+If more than an hour has passed, write a longer time. Then:
+
+```bash
+uv run python scripts/api_address_probe.py check --record api-address.json --log gateway-lines.json
+```
+
+- **Only `check` is a proof.** It passes when each request that reached the gateway has an access record with the real
+  address in `client_address`, in full or in the short form of the collector, and no line has the forged one. Cloudflare may refuse a forged
+  request with 403; that is good too.
+- The short form keeps two numbers of an address of IPv4. So it shows that the gateway sees neither the forged address nor one of
+  the cluster, but not which computer of that network asked.
+- "No line" or "no access record" says nothing about the address. Search again with a longer time, then run `ask` again
+  with a new record file. **If there is still no record after 15 minutes, the proof has failed:** in prod [close the host](#close-the-host-api).
+- The gateway must repeat the id of the request in `X-Request-Id` and write it with the client address into one line.
+  `ask` stops when it does not repeat it.
 - The record holds your own public address. Do not commit it, and delete both files after the check.
-- **In test the host asks for a login,** so the first command fails there. A member of the team opens
-  `https://api.vilnacrmtest.com/version.json` in a browser after the login and `https://www.cloudflare.com/cdn-cgi/trace` for
-  the own address, and compares it with the line of the gateway. A forged header needs a request with the cookie of that
-  login; do not put the cookie into a file or a chat.
+
+#### Without the log
+
+Where nobody can read the log, the limit of user-service shows the same: it counts password resets by client address, 5 in an hour. The routes of
+user-service must be there. Use networks with different public addresses, for example the office and a phone: two in test, **three in prod**.
+
+**The host decides who gets the token.** In test, log in as above, set `CF_ACCESS_TOKEN` and take `HOST=api.vilnacrmtest.com`. In prod, run
+`unset CF_ACCESS_TOKEN` first and take `HOST=api.vilnacrm.com`. In `bash`, on the first network:
+
+```bash
+HOST=api.vilnacrmtest.com
+# Only the host of test gets the token.
+token=""
+[ "$HOST" = api.vilnacrmtest.com ] && token="cf-access-token: ${CF_ACCESS_TOKEN}"
+reset() {
+  curl -4 -s -o /dev/null -w '%{http_code}\n' "https://${HOST}/api/reset-password" -H 'Content-Type: application/json' "$@" \
+    -H @<(printf '%s\n' "$token") -d "{\"email\":\"probe-$(openssl rand -hex 8)@example.com\"}"
+}
+for i in 1 2 3 4 5 6; do reset; done
+for name in CF-Connecting-IP CF_Connecting_IP True-Client-IP X-Forwarded-For X-Real-IP X_Real_IP; do reset -H "$name: 198.51.100.66"; done
+reset -H 'Forwarded: for=198.51.100.66'
+```
+
+Then at once on the other networks, with the same `HOST`, `token` and `reset() {…}`:
+
+- Test: one `reset` on the second network.
+- Prod: the loop of six on the second network, then one `reset` on the third. Prod has two Traefik pods and two `cloudflared` pods. If the gateway
+  counted by the address of a pod, two networks could pass by luck, one on each pod. After two used limits, the third could not.
+
+- **It passes** when the first network gets 204 five times and then 429, each of the seven forged headers gets 429, or 403 from Cloudflare, and
+  the last network gets 204. In prod the second network must also get 204 five times and then 429.
+- A forged header with 204 means that a client can choose its address. 429 at the first request of another network means that clients share one.
+  **In both cases the proof has failed:** in prod [close the host](#close-the-host-api).
+- Any other answer proves nothing. Fewer than five times 204 means that somebody asked from this address before: wait an hour, or use another network.
+- Finish within 10 minutes, because one request comes back every 12. Each request needs its own e-mail, as above: a second limit counts by e-mail.
+- No mail goes out, because no account has such a random e-mail. Nobody behind the first address can reset a password until the limit is free again.
+- It shows that networks are told apart and that no header changes the address. It does not show which address the gateway writes into its log.
 
 ### The host api
 
 The edge has the listener `api`, and only `api-gateway-test`, in prod `api-gateway`, may attach a route.
 `platform/addons/edge/tests/values/api-host.yaml` holds the same lines for the check of the edge.
-The name does not resolve before [Cloudflare](cloudflare-access.md#the-host-api) has it, in either environment.
+The name resolves only after [Cloudflare](cloudflare-access.md#the-host-api) has it. Both stack files list it.
 
 **Traefik loads no route at all, of any host, until it can read every namespace in its list.** So for each environment:
 
@@ -445,7 +506,32 @@ The name does not resolve before [Cloudflare](cloudflare-access.md#the-host-api)
 4. After the restart every host that worked before still answers. If one does not, revert the change: the Gateway loses
    the listener and Traefik the namespace.
 
-Between this and the first route of the gateway, the host answers 404 inside the cluster. Nothing outside can ask for it.
+Between this and the first route of the gateway, the host answers 404. Nothing outside can ask for it before Cloudflare has the name.
+
+### Close the host api
+
+This is the way back after the name is public. The owner [accepted it](../specs/issue-356-api-gateway-launch/coraza.md#conditions) on 2026-12-30,
+in place of taking away the route. The host answers 404, the gateway keeps running, and the record stays. The route itself cannot go: the
+chart of the gateway always renders it, and Argo CD puts a deleted one back. So the edge stops admitting it, with one pull request:
+
+1. In `values-prod.yaml` of the edge, for test in `values-test.yaml`, take out what the listener `api` needs. The chart refuses a part of it:
+   - `gateway.listeners.api`, and the namespace of the gateway in `gateway.loadNamespaces` and in
+     `traefik.providers.kubernetesGateway.namespaces`;
+   - `http.middlewares` of `traefik.ports.load`, and the middleware `drop-client-address`.
+2. Change the tests that expect the listener: those in `platform/addons/edge/tests` and
+   `test_check_renders_both_environments_enabled`. Then write the new digest of the chart into `platform/versions.yaml`.
+3. Merge. **Traefik restarts once, for all hosts**, so the website and the CRM are touched for a moment. Follow
+   [Restart Traefik](#restart-traefik), but do not wait for a canary when the host must close now: a canary may then abort.
+4. From outside, `https://api.vilnacrm.com/version.json` answers 404. In test only a request with a login sees that.
+
+Until the listener is back, release no version of the gateway: its canary has no load.
+
+**It takes as long as a pull request takes.** So before the host opens in prod, this pull request is ready, green and approved, and
+stays open until the client address is proven. Only `serve: false` ([Cloudflare](cloudflare-access.md#public-hosts-s310)) is there without a prepared
+change, and it takes the website and the CRM offline too.
+
+It renders, and the check of the edge accepts it. It has not been tried on a cluster; test comes first
+([condition 3](../specs/issue-356-api-gateway-launch/coraza.md#conditions)).
 
 ### Withdraw
 

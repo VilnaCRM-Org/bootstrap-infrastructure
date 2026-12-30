@@ -261,6 +261,17 @@ def test_overlays_change_the_snapshot_only(tree: Path) -> None:
     assert local_values(ROOT, "edge") != edge
 
 
+def test_the_local_edge_drops_the_header_that_the_gateway_believes(tree: Path) -> None:
+    """The chart refuses the listener ``api`` without it, and then no cluster starts."""
+    lc.apply_overlays(ROOT, tree, [], [], {})
+    local = local_values(tree, "edge")["traefik"]
+    path = ROOT / pt.ADDONS_DIR / "edge/values-test.yaml"
+    test = yaml.safe_load(path.read_text(encoding="utf-8"))["traefik"]
+    assert local["providers"]["file"] == test["providers"]["file"]
+    # In test the entry point without a tunnel is the one of the load, here ``web``.
+    assert local["ports"]["web"]["http"] == test["ports"]["load"]["http"]
+
+
 def test_a_service_without_a_host_gets_no_listener() -> None:
     service = lc.load_services(ROOT / lc.SERVICES_FILE)["user-service"]
     assert set(lc.edge_overlay([service])["gateway"]["listeners"]) == set(lc.API_HOSTS)

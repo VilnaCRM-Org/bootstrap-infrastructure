@@ -87,7 +87,7 @@ tests:
     values: [../values/valid/migration-expand.yaml]
     documentSelector: &job {path: kind, value: Job}
     asserts:
-      - equal: {path: metadata.name, value: &name user-service-migrate-b364821660}
+      - equal: {path: metadata.name, value: &name user-service-migrate-dcc84c62fc}
   - it: gives it another name with another image
     values: [../values/valid/migration-expand.yaml]
     set: {vilna-service.image.digest: "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}

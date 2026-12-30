@@ -11,8 +11,8 @@ anybody can read in public DNS. The zone id and name come from ``zeroTrust``.
   proves the domain to the relay, two DKIM CNAMEs and DMARC.
 
 ``scripts/contabo_preapply_guard.py`` (``mail_expected``) holds an independent copy of
-the exact records. TXT contents carry their quotes, the form that Cloudflare stores. No
-record was ever applied: the preview after the first ``up`` must show no change.
+the exact records. TXT contents carry their quotes, the form that Cloudflare stores: the
+preview after the first ``up`` in prod showed no change.
 """
 
 from __future__ import annotations

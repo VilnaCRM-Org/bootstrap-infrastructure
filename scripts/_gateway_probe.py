@@ -13,6 +13,7 @@ address of the gateway").
 
 from __future__ import annotations
 
+import re
 import urllib.error
 import urllib.request
 from collections.abc import Mapping, Sequence
@@ -24,6 +25,8 @@ from _site_probe import UNCACHED
 
 TIMEOUT = 15
 MARKER = "X-IAM-Policy-Version"
+# The token of a person for Cloudflare Access.
+TOKEN = re.compile(r"[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+")
 # Routes of user-service. The gateway admits a visitor to the first two only.
 HEALTH, VERSION, PRIVATE = "/api/health", "/version.json", "/api/users"
 UNKNOWN = "/verify/no-such-route"

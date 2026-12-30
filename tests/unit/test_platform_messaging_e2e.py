@@ -126,8 +126,8 @@ class Cluster:
             (r"get pods -n valkey -o json", self.pods("valkey-0", "valkey-sentinel-0")),
             (r"exec -n kafka deployment/kafka-exporter", self.exporter),
             (r"logs -n valkey job/exporter-user-2", "valkey-0: no change\n" * 4),
-            (r"logs -n valkey job/gateway-login-1", "valkey-0: changed\n" * 5),
-            (r"logs -n valkey job/gateway-login-2", "valkey-0: no change\n" * 5),
+            (r"logs -n valkey job/gateway-login-sync-1", "valkey-0: changed\n" * 5),
+            (r"logs -n valkey job/gateway-login-sync-2", "valkey-0: no change\n" * 5),
             (r"helm template valkey ", SEALED),
             (r"--user api-gateway-service ping", self.gateway_ping),
             (r"-n observability vmagent .*:9121/scrape", METRICS),
@@ -182,7 +182,9 @@ class Cluster:
 
     def gateway_ping(self, _command: str) -> str:
         """Refuse the login until a Job has set it."""
-        ran = any("logs -n valkey job/gateway-login" in call for call in self.calls)
+        ran = any(
+            "logs -n valkey job/gateway-login-sync" in call for call in self.calls
+        )
         return "PONG" if ran else "WRONGPASS"
 
     def write_files(self, command: str) -> str:
@@ -413,8 +415,8 @@ def test_metrics_of_valkey_that_are_wrong_fail(
     [
         (r"gateway-service ping", "PONG", "valkey-0: the login is still there"),
         (r"gateway-service ping", "WRONGPASS", "valkey-0: the login does not work"),
-        (r"job/gateway-login-1", "valkey-0: changed\n", "the first run"),
-        (r"job/gateway-login-2", "valkey-0: changed\n" * 5, "the second run"),
+        (r"job/gateway-login-sync-1", "valkey-0: changed\n", "the first run"),
+        (r"job/gateway-login-sync-2", "valkey-0: changed\n" * 5, "the second run"),
     ],
 )
 def test_a_login_of_the_gateway_that_is_wrong_fails(
@@ -428,17 +430,17 @@ def test_a_login_of_the_gateway_that_is_wrong_fails(
 def test_no_scheduled_run_gives_the_login_back_first(
     cluster: Cluster, run: Any
 ) -> None:
-    active = iter(('[{"name":"gateway-login-29974846"}]', "", ""))
-    cluster.add(r"get cronjob -n valkey gateway-login", lambda _c: next(active))
+    active = iter(('[{"name":"gateway-login-sync-29974846"}]', "", ""))
+    cluster.add(r"get cronjob -n valkey gateway-login-sync", lambda _c: next(active))
     me.valkey_login_drill(run)
     calls = cluster.calls
     steps = [
         next(i for i, call in enumerate(calls) if text in call)
         for text in (
-            'gateway-login -p {"spec": {"suspend": true}}',
+            'gateway-login-sync -p {"spec": {"suspend": true}}',
             "acl deluser",
-            "--from=cronjob/gateway-login",
-            'gateway-login -p {"spec": {"suspend": false}}',
+            "--from=cronjob/gateway-login-sync",
+            'gateway-login-sync -p {"spec": {"suspend": false}}',
         )
     ]
     assert steps == sorted(steps)

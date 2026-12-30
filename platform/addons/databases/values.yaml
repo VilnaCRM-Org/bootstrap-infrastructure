@@ -152,6 +152,12 @@ backup:
       cpu: "1"
       memory: 384Mi
 
+# Rebuilds one standby that does not come back (docs/databases.md): `instance`, such as pg-1,
+# and the UID of its broken volume claim. With another volume it does nothing. Off again after.
+standbyRepair:
+  instance: ""
+  volumeUid: ""
+
 # A restore into a second cluster, `pg-restore`, and a Job that compares it with `pg`
 # (docs/runbooks/postgres-restore.md). It never changes `pg` or its archive. Turned off
 # again, Argo CD deletes the copy with its volume.
@@ -197,6 +203,11 @@ annotations:
     argocd.argoproj.io/sync-wave: "3"
   # Part of every sync, after its account and script and before the cluster.
   tlsCopy:
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    argocd.argoproj.io/sync-wave: "1"
+  # Before the cluster too, which is not healthy until the standby is back.
+  standbyRepair:
     argocd.argoproj.io/hook: Sync
     argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
     argocd.argoproj.io/sync-wave: "1"

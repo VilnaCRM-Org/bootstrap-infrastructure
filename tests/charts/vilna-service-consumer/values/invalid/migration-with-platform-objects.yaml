@@ -1,4 +1,4 @@
-# expect-error: vilna-service: workers, migration and routeRegister cannot be combined with platformObjects.enabled
+# expect-error: vilna-service: workers, migration, routeRegister and gatewayCheck cannot be combined with platformObjects.enabled
 vilna-service:
   name: user-service
   image:

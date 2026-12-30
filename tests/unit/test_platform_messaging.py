@@ -926,4 +926,4 @@ def test_the_login_of_the_gateway_restarts_no_store(env: str) -> None:
     changed = {key for key in on if on[key] != off.get(key)}
     assert set(off) <= set(on)
     assert changed & set(off) == {("SealedSecret", "valkey-acl")}
-    assert ("CronJob", "gateway-login") in changed
+    assert ("CronJob", "gateway-login-sync") in changed

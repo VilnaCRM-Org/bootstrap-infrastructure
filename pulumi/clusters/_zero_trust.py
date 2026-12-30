@@ -18,7 +18,8 @@ the stack, so no API token enters Pulumi state.
 * ``clusterView.enabled`` true (issue 375): one more Access application, with managed
   OAuth for the AI agents, and CNAME for ``cluster.<zone>``. No route yet, so a login
   that passes gets a 404. ``clusterView.serve`` true adds the tunnel rule, always with
-  the login check of the connector.
+  the login check of the connector. ``clusterView.logs`` true adds a second rule with
+  the same check, for the path ``/logs/`` of the same host: the masked log lines.
 * ``publicHosts.apiLogin.enabled`` true (S16.5, not in the prod stack): one more Access
   application, for ``api.<zone>``. In the test stack the public host ``api`` needs it,
   and its tunnel rule then always carries the login check of the connector.
@@ -123,7 +124,10 @@ STATUS_SETTING_KEYS = frozenset({"enabled", "teamDomain"})
 # clusters. Fixed host and origin, and also past Traefik.
 VIEW_KEY = "cluster-view"
 VIEW_SERVICE = "http://cluster-view.cluster-view.svc.cluster.local:80"
-VIEW_SETTING_KEYS = frozenset({"enabled", "serve", "teamDomain"})
+VIEW_SETTING_KEYS = frozenset({"enabled", "logs", "serve", "teamDomain"})
+# The proxy of the log store that asks for a login and shows only masked lines.
+LOGS_PATH = "^/logs/"
+LOGS_SERVICE = "http://victoria-logs-reader.logs.svc.cluster.local:9428"
 AGENT_LOGIN_LIFETIME = "15m"
 # The public uptime page (issue 475). It runs in the test cluster and measures prod, and
 # its address is in the zone of prod. Fixed host and origin, past Traefik. No other host
@@ -306,6 +310,14 @@ def _check_team_domain(name: str, raw: dict[str, Any]) -> None:
         )
 
 
+def _check_view_switches(raw: dict[str, Any]) -> None:
+    """Refuse a switch of the cluster view without the one that it stands on."""
+    if raw.get("serve") is True and raw["enabled"] is not True:
+        raise ValueError("zeroTrust.clusterView.serve requires enabled: true")
+    if raw.get("logs") is True and raw.get("serve") is not True:
+        raise ValueError("zeroTrust.clusterView.logs requires serve: true")
+
+
 def _view_enabled(settings: dict[str, Any]) -> bool:
     """Return whether the cluster view is declared; it needs the team of the login."""
     raw = settings.get("clusterView")
@@ -317,13 +329,12 @@ def _view_enabled(settings: dict[str, Any]) -> bool:
         or set(raw) - VIEW_SETTING_KEYS
     ):
         raise ValueError(
-            "zeroTrust.clusterView must be an object with only enabled, serve "
-            "and teamDomain"
+            "zeroTrust.clusterView must be an object with only enabled, logs, "
+            "serve and teamDomain"
         )
     _check_team_domain("clusterView", raw)
+    _check_view_switches(raw)
     enabled = raw["enabled"] is True
-    if raw.get("serve") is True and not enabled:
-        raise ValueError("zeroTrust.clusterView.serve requires enabled: true")
     if enabled and raw.get("teamDomain") is None:
         raise ValueError("zeroTrust.clusterView requires teamDomain")
     return enabled and _access_ready(settings)
@@ -609,15 +620,21 @@ def _login_check(domain: str, app: Any) -> dict[str, Any]:
 
 
 def _view_rules(settings: dict[str, Any], app: Any) -> list[dict[str, Any]]:
-    """Return the ingress rule of the cluster view, only with ``serve``.
+    """Return the ingress rules of the cluster view, only with ``serve``.
+
+    With ``logs`` the path of the log lines comes first, because the first match counts.
 
     The login check is not optional here: without it, an application removed by hand
     would show the cluster to everybody.
     """
     if app is None or settings["clusterView"].get("serve") is not True:
         return []
-    rule = {"hostname": _hostname(VIEW_KEY, settings), "service": VIEW_SERVICE}
-    return [{**rule, **_login_check(settings["clusterView"]["teamDomain"], app)}]
+    host = {"hostname": _hostname(VIEW_KEY, settings)}
+    check = _login_check(settings["clusterView"]["teamDomain"], app)
+    rules = [{**host, "service": VIEW_SERVICE, **check}]
+    if settings["clusterView"].get("logs") is True:
+        rules.insert(0, {**host, "path": LOGS_PATH, "service": LOGS_SERVICE, **check})
+    return rules
 
 
 def _ingress_rules(

@@ -50,7 +50,7 @@ tests:
         type: log
         log_fields:
           file: /var/log/pods/website_web-1_0a1b/web/3.log
-          message: '2026-12-24T10:00:00Z stdout F GET /x?api_key=MARKER1&b=2 from 198.51.100.7 and 2001:db8::7 and 2a02::beef:7 traceId=4bf92f3577b34da6a3ce929d0e0e4736 Authorization: Basic TUFSS0VSCg== jwt eyJhbGciOi.eyJzdWIiOi.MARKER token: MARKER2 ghp_MARKERMARKER took 12:30:45'
+          message: '2026-12-24T10:00:00Z stdout F GET /x?code=MARKER1&b=2 from 198.51.100.7 and 2001:db8::7 and 2a02::beef:7 traceId=4bf92f3577b34da6a3ce929d0e0e4736 Basic TUFSS0VSCg== jwt eyJhbGciOi.eyJzdWIiOi.MARKER ghp_MARKERMARKER took 12:30:45 api_key=MARKER2&b=2 token: MARKER3'
     outputs:
       - extract_from: container_lines
         conditions:
@@ -58,8 +58,8 @@ tests:
             source: |-
               assert_eq!(.trace_id, "4bf92f3577b34da6a3ce929d0e0e4736")
               text = string!(.message)
-              assert!(contains(text, "GET /x?api_key=[secret]&b=2 from 198.51.x.x"), text)
-              assert!(contains(text, "took 12:30:45"), text)
+              assert!(contains(text, "GET /x?code=[secret]&b=2 from 198.51.x.x"), text)
+              assert!(ends_with(text, "took 12:30:45 api_key [secret]"), text)
               for_each(["MARKER", "TUFS", "db8::7", "beef", "eyJ", ".100.7"]) -> |_i, bad| {
                 assert!(!contains(text, bad), text)
               }

@@ -46,7 +46,7 @@ tests:
     documentSelector: {path: kind, value: Job}
     asserts:
       # Issue 923. The hash also changes with the defaults of the library; then put it here once.
-      - equal: {path: metadata.name, value: &name provision-user-service-0d0e7decb6}
+      - equal: {path: metadata.name, value: &name provision-user-service-2e0a2cab6d}
       - equal: {path: 'metadata.annotations["argocd.argoproj.io/hook"]', value: Sync}
       # Not HookFailed: the log of a failed Job must stay.
       - equal:

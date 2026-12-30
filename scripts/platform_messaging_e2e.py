@@ -1258,7 +1258,7 @@ def valkey_login_drill(run: Run) -> None:
     run.kube.run("patch", "secret", "-n", VALKEY, "valkey-acl", "-p", patch)
     service = "api-gateway-service"
     # A scheduled run would give the login back before the first run of the drill.
-    pause_cronjob(run, "gateway-login", True)
+    pause_cronjob(run, "gateway-login-sync", True)
     for pod, port in ports.items():
         script = (
             'REDISCLI_AUTH="$(cat /run/valkey/password)" valkey-cli --tls --cacert '
@@ -1267,10 +1267,12 @@ def valkey_login_drill(run: Run) -> None:
         run.kube.run("exec", "-n", VALKEY, pod, "--", "sh", "-c", script)
         text = ask(run, service, pod, "ping", port)
         expect("WRONGPASS" in text, f"{pod}: the login is still there: {text}")
-    first, second = (run_cronjob(run, "gateway-login", number) for number in (1, 2))
+    first, second = (
+        run_cronjob(run, "gateway-login-sync", number) for number in (1, 2)
+    )
     expect(first.count(": changed") == len(ports), f"the first run: {first}")
     expect(second.count(": no change") == len(ports), f"the second run: {second}")
-    pause_cronjob(run, "gateway-login", False)
+    pause_cronjob(run, "gateway-login-sync", False)
     for pod, port in ports.items():
         text = ask(run, service, pod, "ping", port)
         expect(text == "PONG", f"{pod}: the login does not work: {text}")

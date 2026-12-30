@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import email.message
 import json
+import re
 import sys
 import urllib.error
 from pathlib import Path
@@ -13,13 +14,18 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT / "tests/docker/logs"))
 
 import api_address_probe as probe  # noqa: E402
 
+# The lines that `make test-platform-logs` sends through the real collector.
+import masking_cases as collected  # noqa: E402
+
 HOST = "api.vilnacrm.com"
 OWN = "203.0.113.7"
-FIELD = "client_ip"
-FRESH = {"Cache-Control": "private, no-store", "CF-Cache-Status": "DYNAMIC"}
+TEST = "api.vilnacrmtest.com"
+LOGIN = "aaa.bbb.ccc"
+GATEWAY = {probe.MARKER: "7"}
 
 
 def _message(values: dict[str, str]) -> email.message.Message:
@@ -49,9 +55,9 @@ class Site:
     def __init__(self, **change: Any) -> None:
         self.trace = f"h={HOST}\nip={OWN}\nts=1\n".encode()
         self.refused: set[str] = set()
-        self.status = 200
-        self.headers = dict(FRESH)
-        self.ray = True
+        self.status = 401
+        self.headers = dict(GATEWAY)
+        self.echo = True
         self.calls: list[Any] = []
         for name, value in change.items():
             setattr(self, name, value)
@@ -62,13 +68,30 @@ class Site:
         if call.full_url.endswith(probe.TRACE_PATH):
             return _Answer(200, {}, self.trace)
         sent = {name.lower() for name, _value in call.header_items()}
-        status = 403 if sent & {item.lower() for item in self.refused} else self.status
-        ray = {"CF-Ray": f"ray{len(self.calls):013d}-FRA"} if self.ray else {}
-        headers = self.headers | ray
-        if status != 200:
+        status, headers = self.status, dict(self.headers)
+        if sent & {item.lower() for item in self.refused}:
+            status, headers = 403, {}
+        elif self.echo:
+            headers["X-Request-Id"] = call.get_header("X-request-id")
+        if status >= 300:
             message = _message(headers)
             raise urllib.error.HTTPError(call.full_url, status, "x", message, None)
         return _Answer(status, headers, b"{}")
+
+
+def _event(name: str) -> str:
+    """Return the metric event of the same request: builder.rs, telemetry.rs."""
+    span = {"request_id": name, "decision": "deny", "name": "gateway.request"}
+    line = {
+        "level": "INFO",
+        "metric": "gateway_decisions_total",
+        "reason": "credential_missing",
+        "value": 1,
+        "target": "metrics",
+        "span": span,
+        "spans": [span],
+    }
+    return json.dumps({"_msg": json.dumps(line), "kind": "app"})
 
 
 def _log(record: dict[str, Any], address: str = "203.0.x.x") -> str:
@@ -76,10 +99,20 @@ def _log(record: dict[str, Any], address: str = "203.0.x.x") -> str:
     lines = [{"_msg": "other", "list": [1, {"a": probe.FORGED}]}]
     for item in record["requests"]:
         if item["reached"]:
-            raw = json.dumps({"ray": item["ray"], "client_ip": address})
-            more = {"tags": [{"status": 200}], "note": "{no json"}
-            lines.append({"_msg": raw, "http.client_ip": address, "more": more})
+            more = {"tags": [{"status": 401}], "note": "{no json"}
+            flat = {"log.client_address": address, "more": more, "kind": "app"}
+            lines.append(json.loads(_event(item["id"])))
+            lines.append({"_msg": collected.access_line(item["id"], address), **flat})
     return "\n\n".join(json.dumps(line) for line in lines)
+
+
+class _GatewayRefuses(Site):
+    """A gateway that answers 403 itself as soon as an address header is forged."""
+
+    def __call__(self, call: Any, timeout: int) -> _Answer:
+        forged = any(probe.FORGED in value for _name, value in call.header_items())
+        self.status = 403 if forged else 401
+        return super().__call__(call, timeout)
 
 
 def test_ask_sends_each_forged_header_alone() -> None:
@@ -89,8 +122,10 @@ def test_ask_sends_each_forged_header_alone() -> None:
     headers = [item["header"] for item in record["requests"]]
     assert headers == [probe.PLAIN, *probe.HEADERS]
     assert all(item["reached"] for item in record["requests"])
-    assert len({item["ray"] for item in record["requests"]}) == len(headers)
-    assert not any("-" in item["ray"] for item in record["requests"])
+    names = [item["id"] for item in record["requests"]]
+    assert len(set(names)) == len(headers)
+    # The gateway takes only this form, and repeats it (request_id.rs).
+    assert all(re.fullmatch(r"address-probe-[0-9a-f]{16}", name) for name in names)
     trace, plain, *forged = site.calls
     for call in (trace, plain):
         assert probe.FORGED not in str(call.header_items())
@@ -98,7 +133,10 @@ def test_ask_sends_each_forged_header_alone() -> None:
         values = [value for _n, value in call.header_items() if probe.FORGED in value]
         want = f"for={probe.FORGED}" if name == "Forwarded" else probe.FORGED
         assert values == [want]
-    assert len({call.full_url for call in site.calls}) == len(site.calls)
+    sent = [call.get_header("X-request-id") for call in (plain, *forged)]
+    assert sent == names
+    assert {call.full_url for call in (plain, *forged)} == {f"https://{HOST}/api/users"}
+    assert not any(call.has_header("Cf-access-token") for call in site.calls)
 
 
 def test_a_refusal_outside_counts_only_for_a_forged_header() -> None:
@@ -106,8 +144,11 @@ def test_a_refusal_outside_counts_only_for_a_forged_header() -> None:
     reached = {item["header"]: item["reached"] for item in record["requests"]}
     assert reached["CF-Connecting-IP"] is False
     assert sum(reached.values()) == len(probe.HEADERS)
-    with pytest.raises(probe.ProbeError, match="status 403 or a cached"):
+    with pytest.raises(probe.ProbeError, match="status 403, no refusal"):
         probe.ask(Site(status=403), HOST)
+    # The gateway itself refused the forged header: that is not Cloudflare.
+    with pytest.raises(probe.ProbeError, match="gateway: CF-Connecting-IP"):
+        probe.ask(_GatewayRefuses(), HOST)
 
 
 @pytest.mark.parametrize(
@@ -115,13 +156,15 @@ def test_a_refusal_outside_counts_only_for_a_forged_header() -> None:
     [
         ({"trace": b"h=x"}, "status 200, no address"),
         ({"trace": b"ip=<script>"}, "status 200, no address"),
-        ({"status": 302}, "status 302 or a cached"),
-        ({"status": 502}, "status 502 or a cached"),
-        ({"headers": {**FRESH, "Cache-Control": "public"}}, "or a cached"),
-        ({"headers": {**FRESH, "CF-Cache-Status": "HIT"}}, "or a cached"),
-        ({"headers": {**FRESH, "Age": "4"}}, "or a cached"),
-        ({"headers": {}}, "or a cached"),
-        ({"ray": False}, "without a ray id"),
+        ({"status": 200}, "status 200, no refusal"),
+        ({"status": 302}, "status 302, no refusal"),
+        ({"status": 502}, "status 502, no refusal"),
+        ({"headers": {}}, "status 401, no refusal"),
+        ({"echo": False}, "did not take the request id"),
+        (
+            {"headers": {**GATEWAY, "X-Request-Id": "old"}, "echo": False},
+            "did not take the request id",
+        ),
     ],
 )
 def test_an_unclear_answer_is_a_problem(change: dict[str, Any], message: str) -> None:
@@ -152,41 +195,77 @@ def test_a_failed_trace_and_a_network_error_are_problems() -> None:
         ("2001:db8:1::7", "2001:db8:1::7"),
         ("2001:db8:1::7", "2001:db8:x"),
         ("2001:db8:1::7", "2001:db8::/32"),
+        ("2001:db8:1234:5678::1", "2001:db8:xx"),
+        ("2001:db8:1:2:3:4:5:6", "2001:db8:x"),
+        ("2001::5", "2001:x"),
     ],
 )
 def test_every_form_of_the_collector_is_a_proof(own: str, logged: str) -> None:
     record = probe.ask(Site(trace=f"ip={own}".encode()), HOST)
-    assert probe.problems(record, _log(record, logged), FIELD) == []
+    assert probe.problems(record, _log(record, logged)) == []
+
+
+def test_the_short_form_follows_the_rules_of_the_collector(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert len(probe.shorten_rules()) == 2
+    empty = tmp_path / "collect.yaml"
+    empty.write_text("sinks: {}\n", encoding="utf-8")
+    monkeypatch.setattr(probe, "COLLECTOR", empty)
+    with pytest.raises(probe.ProbeError, match="no rule that shortens"):
+        probe.spellings("2001:db8::1")
+
+
+@pytest.mark.parametrize(("own", "stored"), collected.ADDRESSES)
+def test_a_line_of_the_gateway_survives_the_collector(own: str, stored: str) -> None:
+    """What the real collector stores (masking_cases.py) proves the address."""
+    record = probe.ask(Site(trace=f"ip={own}".encode()), HOST)
+    assert stored in probe.spellings(own)
+    lines = [collected.access_line(item["id"], stored) for item in record["requests"]]
+    assert not any(own in line for line in lines)
+    log = "\n".join(json.dumps({"_msg": line, "kind": "app"}) for line in lines)
+    assert probe.problems(record, log) == []
+
+
+def test_only_the_access_record_proves_the_address() -> None:
+    record = probe.ask(Site(), HOST)
+    events = "\n".join(_event(item["id"]) for item in record["requests"])
+    found = probe.problems(record, events)
+    assert len(found) == len(record["requests"])
+    assert all("no access record of the gateway" in text for text in found)
+    # Another line of the request with the forged address is still a defect.
+    line = json.dumps({"_msg": f"{record['requests'][0]['id']} {probe.FORGED}"})
+    assert probe.problems(record, f"{_log(record)}\n{line}") == [
+        "none: the line has the forged address"
+    ]
 
 
 def test_each_defect_of_the_log_is_reported() -> None:
     record = probe.ask(Site(refused={"Forwarded"}), HOST)
     log = _log(record)
-    assert probe.problems(record, log, FIELD) == []
-    plain = record["requests"][0]["ray"]
-    assert probe.problems(record, log.replace(plain, "gone"), FIELD) == [
-        f"none: no line of the gateway with ray id {plain}"
+    assert probe.problems(record, log) == []
+    plain = record["requests"][0]["id"]
+    assert probe.problems(record, log.replace(plain, "gone")) == [
+        f"none: no line of the gateway with request id {plain}"
     ]
-    forged = probe.problems(record, _log(record, "198.51.x.x"), FIELD)
+    forged = probe.problems(record, _log(record, "198.51.x.x"))
     assert "none: the line has the forged address" in forged
-    wrong = f"none: the field {FIELD} is not the real address"
+    wrong = "none: the field client_address is not the real address"
     assert wrong in forged
-    # A longer address, another field, and no such field.
+    # A longer address, two addresses, and the one of the proxy.
     for address in ("203.0.113.70", f"203.0.x.x, {probe.FORGED}", "10.42.0.9"):
-        assert wrong in probe.problems(record, _log(record, address), FIELD)
-    assert "none: the field peer is not the real address" in probe.problems(
-        record, log, "peer"
-    )
-    ray = record["requests"][-1]["ray"]
-    line = json.dumps({"_msg": f"trace {ray} from 203.0.x.x"})
-    assert probe.problems(record, f"{log}\n{line}", FIELD) == [
+        assert wrong in probe.problems(record, _log(record, address))
+    assert wrong in probe.problems(record, log.replace("client_address", "peer"))
+    refused = record["requests"][-1]["id"]
+    line = json.dumps({"_msg": f"request {refused} from 203.0.x.x"})
+    assert probe.problems(record, f"{log}\n{line}") == [
         "Forwarded: refused outside, but the gateway has a line"
     ]
     with pytest.raises(probe.ProbeError, match="not one JSON object"):
-        probe.problems(record, "plain text", FIELD)
+        probe.problems(record, "plain text")
     record["requests"] = []
     with pytest.raises(probe.ProbeError, match="not complete"):
-        probe.problems(record, log, FIELD)
+        probe.problems(record, log)
 
 
 def test_main_runs_both_steps_and_never_prints_an_address(
@@ -197,17 +276,19 @@ def test_main_runs_both_steps_and_never_prints_an_address(
     assert probe.main(asking, Site(refused={"Forwarded"})) == 0
     log.write_text(_log(json.loads(record.read_text("utf-8"))), encoding="utf-8")
     checking = ["check", "--record", str(record), "--log", str(log)]
-    checking += ["--field", FIELD]
     assert record.stat().st_mode & 0o777 == 0o600
     assert probe.main(checking) == 0
     good = capsys.readouterr().out
     assert "The client address is not proven yet" in good
-    assert "- Forwarded: refused outside, ray id " in good
+    assert "- Forwarded: refused outside, request id " in good
     assert "ok: 7 requests have the real address, none a forged one" in good
     log.write_text("", encoding="utf-8")
     assert probe.main(checking) == 1
     log.write_text("{", encoding="utf-8")
     assert probe.main(checking) == 1
+    log.unlink()
+    assert probe.main(checking) == 1
+    assert "log.json: FileNotFoundError" in capsys.readouterr().out
     assert probe.main(asking, Site()) == 1
     assert "exists: delete it" in capsys.readouterr().out
     record.unlink()
@@ -219,3 +300,27 @@ def test_main_runs_both_steps_and_never_prints_an_address(
 def test_only_the_two_hosts_of_the_gateway_can_be_asked() -> None:
     with pytest.raises(SystemExit):
         probe.main(["ask", "--host", "example.com", "--record", "x"], Site())
+
+
+def test_the_host_of_test_needs_a_login_that_no_file_and_no_output_holds(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    record = tmp_path / "record.json"
+    asking = ["ask", "--host", TEST, "--record", str(record)]
+    for value in ("", "not a token"):
+        monkeypatch.setenv("CF_ACCESS_TOKEN", value)
+        assert probe.main(asking, Site()) == 1
+        assert "must hold the token" in capsys.readouterr().out
+    monkeypatch.setenv("CF_ACCESS_TOKEN", LOGIN)
+    site = Site()
+    assert probe.main(asking, site) == 0
+    assert len(site.calls) == len(probe.HEADERS) + 2
+    assert all(call.get_header("Cf-access-token") == LOGIN for call in site.calls)
+    assert LOGIN not in record.read_text("utf-8") + capsys.readouterr().out
+    # The public host never gets it.
+    record.unlink()
+    public = Site()
+    assert probe.main(["ask", "--host", HOST, "--record", str(record)], public) == 0
+    assert not any(call.has_header("Cf-access-token") for call in public.calls)
