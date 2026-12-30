@@ -84,7 +84,7 @@ snapshots. This is read from its source. On the test node the owner saw both S3 
 
 ### Logs
 
-**In prod the reader runs, and its address is the last step** ([step 3](#open-the-way)): until then nobody gets to it. Test has none. The owner decided on 2026-12-28 that AI agents may read the logs of the applications in prod, read only, with
+**Open in prod, for safe records only.** Test has no reader. The owner decided on 2026-12-28 that AI agents may read the logs of the applications in prod, read only, with
 tokens, IP addresses and mail addresses hidden: "Of course, prevent such leaks in logs through the code and ci checks". And: "We don't
 allow strictly to log any sensitive information". On 2026-12-30 the owner said yes to the safe records of user-service, api-gateway, the website and the CRM in prod.
 

@@ -4158,16 +4158,21 @@ def test_committed_cluster_view_is_served_behind_the_login() -> None:
     """Issue 375: both stacks serve the view, each behind its own login."""
     root = Path(__file__).resolve().parents[2] / "pulumi" / "clusters"
     committed = {
-        "main": {"team": "billowing-feather-7733", "serve": True},
-        "rehearsal": {"team": "billowing-feather-7733", "serve": True},
+        "main": {"team": "billowing-feather-7733", "serve": True, "logs": True},
+        "rehearsal": {"team": "billowing-feather-7733", "serve": True, "logs": False},
     }
     for name, state in committed.items():
         text = (root / f"Pulumi.{name}.yaml").read_text(encoding="utf-8")
         parsed = guard.parse_stack_config(text, name)
-        assert {"team": parsed.view_access_team, "serve": parsed.view_serve} == state
+        assert state == {
+            "team": parsed.view_access_team,
+            "serve": parsed.view_serve,
+            "logs": parsed.view_logs,
+        }
         view = yaml.safe_load(text)["config"]["contabo-clusters:zeroTrust"]
-        # No `logs` yet: it waits for the password (docs/kube-access.md, "Logs").
-        assert set(view["clusterView"]) == guard.ZT_VIEW_SETTING_KEYS - {"logs"}
+        # Test has no reader of the logs yet (docs/kube-access.md, "Logs").
+        closed = set() if state["logs"] else {"logs"}
+        assert set(view["clusterView"]) == guard.ZT_VIEW_SETTING_KEYS - closed
 
 
 VIEW_AGENT_LOGIN = {
