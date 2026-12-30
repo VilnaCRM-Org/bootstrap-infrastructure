@@ -105,6 +105,7 @@ WAYS = (
     f"at crates/service/src/{CODE}.rs:12 and crates/service/../{CODE}/main.rs:1",
 )
 ANSWER = "http.response.status_code"
+KIND = "error.kind"
 Case = tuple[str, dict[str, Any]]
 # What an incident needs, and the whole of what a reader sees of it.
 KNOWN: tuple[Case, ...] = (
@@ -176,20 +177,20 @@ KNOWN: tuple[Case, ...] = (
                 "level": "WARN",
                 "operation": OPERATION,
                 "dependency": "message_broker",
-                "error.kind": "timeout",
+                KIND: "timeout",
                 "error.code": CODE,
                 "error": WORD,
             }
         ),
         {"level": "warn", **CAUSE},
     ),
-    (json.dumps({"operation": WORD, "dependency": WORD, "error.kind": WORD}), {}),
+    (json.dumps({"operation": WORD, "dependency": WORD, KIND: WORD}), {}),
     (
         json.dumps(
             {
                 "operation": f"{OPERATION}.{CODE}",
                 "dependency": ["database"],
-                "error.kind": f"timeout {WORD}",
+                KIND: f"timeout {WORD}",
             }
         ),
         {},
@@ -216,7 +217,7 @@ def random_records(count: int = 3000) -> list[str]:
     rng = random.Random(1007)  # nosec B311 - made-up lines
     fields = ["level", "target", "trace_id", "status", ANSWER, "duration_ms", "panic"]
     fields += ["message", "source_file", "module", "span", "kind"]
-    fields += ["operation", "dependency", "error.kind"]
+    fields += ["operation", "dependency", KIND]
     pieces = ["", WORD, CODE, "service", "::", "ERROR", "crates/", PLACE, ":12", " "]
     pieces += [
         EVENT,
