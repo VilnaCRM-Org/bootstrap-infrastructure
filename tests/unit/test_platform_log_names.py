@@ -231,3 +231,26 @@ def test_the_make_target_reads_the_services_of_the_list() -> None:
     for service in ("user-service", "api-gateway-service"):
         assert f" .artifacts/log-names/{service}" in target
         assert f"\nsource,{service}@" in text
+
+
+def test_the_platform_rows_are_made_anew_and_the_others_stay(
+    checkout: Path, tmp_path: Path
+) -> None:
+    out = tmp_path / "names.csv"
+    assert names.main(["--out", str(out), str(checkout)]) == 0
+    services = names.read_rows(out)
+    with out.open("a", encoding="utf-8") as file:
+        file.write("sentence,a line that no script says\n")
+    assert names.main(["--platform", "--out", str(out)]) == 0
+    rows = names.read_rows(out)
+    assert set(rows) == {*services, *names.platform_rows()}
+    assert [kind for kind, _ in rows[:2]] == ["source", "component"]
+    # Both in one run.
+    again = ["--platform", "--out", str(tmp_path / "two.csv"), str(checkout)]
+    assert names.main(again) == 0
+    assert names.read_rows(tmp_path / "two.csv") == rows
+
+
+def test_the_script_needs_something_to_do() -> None:
+    with pytest.raises(SystemExit):
+        names.main([])

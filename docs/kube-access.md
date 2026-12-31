@@ -86,7 +86,8 @@ snapshots. This is read from its source. On the test node the owner saw both S3 
 
 **Open in prod, for safe records only.** Test has no reader. The owner decided on 2026-12-28 that AI agents may read the logs of the applications in prod, read only, with
 tokens, IP addresses and mail addresses hidden: "Of course, prevent such leaks in logs through the code and ci checks". And: "We don't
-allow strictly to log any sensitive information". On 2026-12-30 the owner said yes to the safe records of user-service, api-gateway, the website and the CRM in prod.
+allow strictly to log any sensitive information". On 2026-12-30 the owner said yes to the safe records of user-service, api-gateway, the website and the CRM in prod,
+and on 2026-12-31 to those of all parts of the infrastructure, read only.
 
 There are three copies of a line, and only the last is for readers:
 
@@ -94,7 +95,7 @@ There are three copies of a line, and only the last is for readers:
 | --- | --- | --- |
 | Pod logs in Kubernetes, what Radar shows as "Logs" | No. Radar v1.23.1 reads them from the Kubernetes API only. It has no rules for them in the browser, only a few patterns for agents, without addresses and mail addresses, and it cannot read a log store | Nobody |
 | Masked text in the log store, `kind="app"`, 3 days in prod | Yes, by the collector on the node, before a line is stored. Known classes of secrets pass ([list](edge-and-logs.md#what-the-logs-hold)) | No view and no agent. An administrator with `kubectl` on the cluster can, for example for the [address probe](edge.md) |
-| Safe record in the log store, `kind="safe"` | Holds no text of the program, except constant sentences from a reviewed list | In prod `log-reader`, at `/logs/` of the host of the view, for the four services. In test nobody |
+| Safe record in the log store, `kind="safe"` | Holds no text of the program, except constant sentences from a reviewed list | In prod `log-reader`, at `/logs/` of the host of the view, for the four services and the platform. In test nobody |
 
 **Which namespaces.** Raw pod logs are open for none:
 
@@ -102,13 +103,13 @@ There are three copies of a line, and only the last is for readers:
 | --- | --- | --- | --- |
 | website, CRM | Closed | The output is clean by a review of the code on 2026-12-28. Their log settings must be pinned first, and that release must replace every pod | Open |
 | user-service, api-gateway | Closed | They wrote full client addresses and digests. The fixes are on their way in their repositories | Open |
-| Every platform namespace: edge, cloudflared, databases, kafka, valkey, kube-system and so on | Closed | Nobody reviewed the output of these programs | None is made |
+| Every platform namespace: edge, cloudflared, databases, kafka, valkey, kube-system and so on | Closed | Nobody reviewed the output of these programs | Open for warnings, errors and the failures of our own scripts ([below](#records-of-the-platform)) |
 
 To open one, its row goes into `CLEAN_LOGS` of `tests/unit/test_log_masking.py` with the reviewed release, together with a Role for `pods/log` in this
 one namespace. Kubernetes also shows the lines of the container before the current one, so every pod must be of that release or later.
 
 **The reader** `victoria-logs-reader` is a vmauth in the namespace `logs`. It takes one login, answers `query`, `hits` and `stats_query`, and joins
-the filter `{kind="safe",mask="3",namespace in ("api-gateway","crm","user-service","website")}` to every question. So it never shows the masked text of a program, the audit log, the
+the filter `{kind="safe",mask="4",namespace in (...)}` to every question, with the four services and the namespaces of the platform that have pods in prod. So it never shows the masked text of a program, the audit log, the
 sign-in events or another namespace, such as those of test, and never a record from before the current rules. Each service more is a pull request of its own, which changes
 `files/reader.yaml` and the list in `tests/unit/test_log_masking.py`. That makes the order safe: whoever opens the way too early sees nothing. `make test-platform-logs-reader` proves it with the real programs.
 
@@ -122,7 +123,8 @@ sign-in events or another namespace, such as those of test, and never a record f
 | `event` | a constant text of an error or a warning, only for user-service and api-gateway, and only when the whole message is the same as a row of the list |
 | `operation`, `dependency`, `error_kind` | why a call failed, only for api-gateway: an operation of the list such as `kafka.metadata`, and two words of fixed lists such as `message_broker` and `timeout` |
 | `module`, `source_file` with `source_line` | a name of `platform/addons/logs/files/names.csv`. For another module of a known library the name of the library |
-| `withheld`, `unlisted` | the line was not whole; a module or file was there and is not in the list |
+| `component`, `reason`, `exception`, `error_code`, `sql_state` | only for the platform, [below](#records-of-the-platform) |
+| `withheld`, `unlisted` | the line was not whole, or for the platform may be only the end of one; a module, file or component was there and is not in the list |
 | `message` | put together from the fields above |
 
 `make platform-log-names` makes the list from the source of user-service and api-gateway on `main`: files, modules and the libraries of `Cargo.lock`, and the
@@ -139,6 +141,42 @@ What an agent can find with it:
 | website, CRM | that their web server logs an error, and when | everything else. They are static files, so errors in the browser are in no log here |
 
 When the sentence is not enough, the fix is a clearer constant text in the service, not a wider list here.
+
+#### Records of the platform
+
+A program of the platform writes names, addresses and SQL into its messages, so no message goes on. A record says when, where and how bad,
+and which part of the program it was. Everything else is a number or a row of the list:
+
+| Program | Fields besides time, namespace, pod, container and `level` |
+| --- | --- |
+| Our own scripts: backup copy, restore drill, standby repair, copies of certificates, logins of Kafka and Valkey, release report | `event`, the sentence with `*` for each value; `reason`, the text of the error in the same way; `status`; `exception`, the class; `error_code` of R2, such as `SlowDown`; for a crash `source_file` and `source_line` |
+| PostgreSQL | `sql_state`, one of the codes of PostgreSQL 19 |
+| CloudNativePG, Barman, PgBouncer | `component`, the logger, such as `wal-archive` |
+| Kafka | `component`, the class, such as `kafka.server.ReplicaManager` |
+| VictoriaMetrics, VictoriaLogs and their agents | `component`, the package, such as `lib/promscrape` |
+| Valkey | `event` for a decision of Sentinel, such as `+switch-master` |
+| CoreDNS, cert-manager, Traefik | `component`: the plugin, the controller, or `kubernetesgateway` |
+| metrics-server, kube-state-metrics, cert-manager, Alertmanager and others that write their source | `source_file` and `source_line` of a known file, such as `reflector.go`. With the pinned version it names the message |
+| Argo CD, Argo Rollouts, sealed-secrets, cloudflared, nginx, Perses, the exporters | the level alone |
+
+- **Only warnings and errors**, so the small store does not fill. A line without a level that is no failure of our scripts gets no record at all,
+  not even a counted one: the output of Radar and Gatus, the trace of a Java error. `fatal` and `panic` count as `error`.
+- **Never there:** the access lines of Traefik, the requests that Cloudflare blocked, the sign-in and audit events, and the log of the collector itself.
+- **The first line of a container** has `withheld: "no start"`, because after a restart of the collector it could be the end of a longer line. For the platform
+  the known words of it are still there: a Job that fails at once writes no other line. A line above 16 KiB gives no record.
+- **The namespaces** are those of the add-on `namespaces` with argocd, cloudflared and kube-system. A new one does not open by itself: a unit test asks for it.
+- **A killed Job:** `error: the run was stopped before its end` means that Kubernetes ended the backup copy, for example after its 50 minutes. A process that runs out
+  of memory writes nothing; the state of the pod says `OOMKilled`.
+
+The sentences come from the source of the scripts: `make platform-log-names-own` reads the syntax tree of the Python files and the lines with `echo` to stderr, and puts `*`
+for every value. A unit test fails when a script says something new and the list was not made again. **Read every new `sentence` and `reason` row in the review.**
+With the messages of the services there may be 250 of these texts, so `LEFT_OUT` in `scripts/platform_log_own.py` names what is not listed and why. Such a line still gets the record
+of a broader row, such as `error: *`. The words of other programs are in `scripts/platform_log_programs.csv`, taken from the pinned releases in its rows `upstream`. No message of them is listed.
+
+```bash
+cloudflared access curl https://cluster.vilnacrm.com/logs/select/logsql/query --config ~/.config/vilna-logs/curlrc \
+  --data-urlencode 'query=_time:1d {namespace="backup-copy"} | sort by (_time) | limit 200'
+```
 
 #### Open the way
 

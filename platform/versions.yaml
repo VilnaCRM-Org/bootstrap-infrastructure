@@ -540,7 +540,7 @@ addons:
       path: platform/addons/logs
       upstream: false
       version: 0.1.0
-      digest: sha256:de4256b2c976dc73ad53c4e7d27084d6e313a823b3abde7bf491e88a8798ae29
+      digest: sha256:e862c918781cf2d81b6aab5de78f15472bdc8d0d61dcd57c6588d99e0ef1a85a
     released: 2026-11-30
     adopted: 2026-12-27
     images:
@@ -786,7 +786,7 @@ addons:
       path: platform/addons/backup-copy
       upstream: false
       version: 0.1.0
-      digest: sha256:c7782098fe6b12b98efa36366116a6c1455c0788b5e5b442a2159b95dc291e9b
+      digest: sha256:10684e6e137c6d1c648414e37a7d7f31a84bb1d833ab411cb4e984977f4765b5
     released: 2026-12-09
     adopted: 2026-12-27
     images:

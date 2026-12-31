@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import base64
 import inspect
+import os
+import signal
 import sys
 from datetime import timedelta
 from pathlib import Path
@@ -79,6 +81,28 @@ def test_one_bad_object_does_not_stop_the_others(
     assert bc.main(["copy", "--bucket", "backups-etcd", "--go"]) == 1
     assert "error: main/a: GET on backups-etcd" in capsys.readouterr().err
     assert len(fake.buckets[ETCD_COPY]) == 1
+
+
+def test_a_run_never_ends_without_a_line(
+    fake: FakeR2, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Nothing else tells why a Job failed; the text of an error may hold a value."""
+    command = ["copy", "--bucket", "backups-etcd", "--go"]
+    fake.put("backups-etcd", "main/a", b"a")
+    fake.put("backups-etcd", "main/b", b"b")
+
+    def broken(*_args: object) -> None:
+        raise KeyError("a value")
+
+    monkeypatch.setattr(bc, "move", broken)
+    assert bc.main(command) == 1
+    assert capsys.readouterr().err == "error: the run broke (KeyError)\n"
+    # The cluster ends the run: not only this object fails, the whole run ends.
+    monkeypatch.setattr(bc, "move", lambda *_: os.kill(os.getpid(), signal.SIGTERM))
+    assert bc.main(command) == 1
+    text = "error: the run was stopped before its end\n"
+    assert capsys.readouterr().err == text
+    assert not fake.buckets[ETCD_COPY]
 
 
 def test_the_check_fails_after_an_hour(

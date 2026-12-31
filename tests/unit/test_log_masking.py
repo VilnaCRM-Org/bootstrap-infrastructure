@@ -89,6 +89,7 @@ RULES = {
     "1": "4bf3a2a3f0c9bd79886c42925c1739e218d9da687e7c31a0d4f0eec5e48a925a",
     "2": "17a2eb404daba13f3b980db29b01d7fffbe1cb6b5d7d5169ccaee26c19ddd8ae",
     "3": "d5e285854821a99a356cbb7180d86c217c0fe042043d4852d19bb436b54b96c7",
+    "4": "84a21eb5fb2fe22331ee5b1c33d1e481b1a6fbaed52448f4b8a987898740da51",
 }
 STEPS = ("container_whole", "container_lines", "safe_lines")
 
@@ -223,19 +224,34 @@ def test_a_changed_rule_has_a_new_version() -> None:
     assert version == max(RULES, key=int)
 
 
-def test_a_reader_sees_only_services_that_were_opened() -> None:
-    """Some of the namespaces of the collector, and none of the platform.
+def running(env: str | None = None) -> set[str]:
+    """The namespaces with pods of the platform, in one environment or in any."""
+    found = load(ROOT / "platform/addons/namespaces/values.yaml")["namespaces"]
+    if env:
+        file = ROOT / f"platform/addons/namespaces/values-{env}.yaml"
+        found = {k for k, v in load(file)["namespaces"].items() if v["enabled"]}
+    # These three are older than the add-on `namespaces`. And one holds only Secrets.
+    return {*found, "argocd", "cloudflared", "kube-system"} - {"api-gateway-secrets"}
 
-    A service opens in a pull request of its own, which also changes this list.
+
+def test_a_reader_sees_only_what_was_opened() -> None:
+    """The services and the parts of the platform of prod, by the owner on 2026-12-30
+    and 2026-12-31.
+
+    A service opens in a pull request of its own, which also changes this list. A new
+    namespace of the platform needs a look at the form of its lines first.
     """
     form = r"includes\((\[[^\]]*\]), path\.namespace\)"
-    ((listed),) = re.findall(form, program("safe_lines"))
+    listed, platform, scripts = re.findall(form, program("safe_lines"))
     services = ("api-gateway", "crm", "user-service", "website")
     wanted = sorted(name + end for name in services for end in ("", "-test"))
     assert json.loads(listed) == wanted
-    # The four in prod, by the owner on 2026-12-30. None of test.
-    assert reader_filter()[1] == list(services)
-    assert set(reader_filter()[1]) <= set(wanted)
+    assert json.loads(platform) == sorted(running())
+    # Where our own scripts run.
+    assert set(json.loads(scripts)) <= running()
+    # None of test.
+    assert reader_filter()[1] == sorted({*services, *running("prod")})
+    assert not [name for name in reader_filter()[1] if name.endswith("-test")]
 
 
 def test_the_safe_record_is_made_of_known_parts() -> None:
@@ -252,12 +268,19 @@ def test_the_safe_record_is_made_of_known_parts() -> None:
         *("stream", "withheld", "level", "trace_id", "status", "duration_ms"),
         *("module", "source_file", "source_line", "unlisted", "message", "event"),
         *("operation", "dependency", "error_kind"),
+        *("component", "reason", "exception", "error_code", "sql_state"),
     }
     # A text of an error may hold anything, so it is not even looked at.
     read = set(re.findall(r"\bentry\.(\w+)", text))
     assert read == {
         *("level", "trace_id", "status", "duration_ms", "target", "message"),
         *("operation", "dependency"),
+        # Of the platform: names that are looked up, and what marks an access line.
+        *("record", "logger", "controller", "component", "providerName"),
+        *("RequestHost", "ClientAddr", "DownstreamStatus"),
+    }
+    assert set(re.findall(r"\binner\.(\w+)", text)) == {
+        *("level", "error_severity", "sql_state_code"),
     }
     # Each of them only as a word of a list.
     assert text.count("entry.operation") == text.count("entry.dependency") == 1
@@ -267,7 +290,19 @@ def test_the_safe_record_is_made_of_known_parts() -> None:
     }
     assert text.count("entry.message") == 1
     assert '{"kind": "message", "name": string(entry.message) ?? ""}' in text
-    for name in ("text", "entry", "plain", "line", "place", "found"):
+    names = (
+        "text",
+        "entry",
+        "plain",
+        "line",
+        "place",
+        "found",
+        "inner",
+        "said",
+        "rest",
+    )
+    names += ("word", "part", "klog", "logfmt", "metrics", "broker", "cache", "thrown")
+    for name in names:
         assert not re.search(rf"record\.\w+ = {name}\b", text)
 
 
@@ -284,12 +319,24 @@ def test_the_names_of_the_safe_record_have_a_known_source() -> None:
         # What the gateway did when a call failed, such as `kafka.metadata`.
         "operation": r"[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+",
         "module": r"[a-z][a-z0-9_]*(?:::[a-z][a-z0-9_]*)*",
+        # A line of our own scripts, and the text of their errors, `*` for a value.
+        "sentence": r"(?!.*\d{4})[A-Za-z*][A-Za-z0-9 ,.:()*'-]{3,199}",
+        "reason": r"(?!.*\d{4})[A-Za-z*][A-Za-z0-9 ,.:()*'-]{3,199}",
+        "script": r"[a-z0-9_-]+\.py",
+        "exception": r"[A-Za-z][A-Za-z0-9]{3,39}",
+        # Words of other programs, from scripts/platform_log_programs.csv.
+        "upstream": r"[A-Za-z-]+/[a-z-]+@[0-9a-f]{40}|VictoriaMetrics/\w+@[0-9a-f]{40}",
+        "component": r"[A-Za-z][A-Za-z0-9_./-]{1,79}",
+        "gofile": r"[a-z0-9_]+\.go",
+        "sentinel": r"[+-][a-z-]+",
+        "sqlstate": r"[0-9A-Z]{5}",
     }
     assert {kind for kind, _ in rows} == set(forms)
     assert not [row for row in rows if not re.fullmatch(forms[row[0]], row[1])]
     assert sum(kind == "source" for kind, _ in rows) == 2
     # A person reads each of them in the review.
-    assert 0 < sum(kind == "message" for kind, _ in rows) <= 250
+    texts = {"message", "sentence", "reason"}
+    assert 0 < sum(kind in texts for kind, _ in rows) <= 250
 
 
 def test_a_reader_needs_a_login_and_can_only_ask() -> None:

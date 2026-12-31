@@ -21,6 +21,23 @@ tests:
                 "duration_ms": 12.3, "bytes": 11, "router": "r@kubernetesgateway",
                 "trace_id": "8f1c2d3e4f5a6b7c-FRA", "country": "DE"
               })
+  - name: what may be a part of a line goes to the safe record only, and no text of it to the store
+    inputs:
+      - insert_at: container_lines
+        type: log
+        log_fields:
+          file: /var/log/pods/backup-copy_copy-1_0a1b/copy/0.log
+          message: '2026-12-24T10:00:00Z stderr F '
+          withheld: no start
+          start: 'error: MARKER'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              assert_eq!(.message, "[withheld: no start]")
+              assert!(!contains(encode_json(.), "MARKER"))
+              true
   - name: a program line keeps its trace id and loses credentials and addresses
     inputs:
       - insert_at: container_lines
