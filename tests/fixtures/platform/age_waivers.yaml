@@ -1,0 +1,41 @@
+# The two age waivers that `platform/versions.yaml` had until 2026-12-31, for the tests of
+# rule PV016, and the days on which those releases were first adopted.
+adopted:
+  edge: 2026-12-22
+  cert-manager: 2026-12-27
+age_waivers:
+  - addon: edge
+    chart:
+      version: 43.3.1
+      archive_sha256: dab046af32b64911ab9be7f5406aefef7547f6a47b226362967c56577a9d4142
+    images:
+      - name: docker.io/traefik
+        tag: v3.8.3
+        digest: sha256:06107e29a84b949f5c194b49407c5d09370ebc7e43d4fb1ae2b4652231cf7fb7
+    released: 2026-12-17
+    approved_by: Kravalg
+    approved: 2026-12-22
+    reason: Latest version with security fixes (three advisories); it already passed the k3d edge harness.
+    expires: 2026-12-31
+  - addon: cert-manager
+    chart:
+      version: v1.21.4
+      archive_sha256: 5c5c7bc9ef81192ea5b4e3f32cf5d1524557d39c26b86ef4f3ebd96429750ae2
+    images:
+      - name: quay.io/jetstack/cert-manager-controller
+        tag: v1.21.4
+        digest: sha256:797e6681925f16de9db1661c1aa59404ee47588e0a0a2ab2223a5747bc81a287
+      - name: quay.io/jetstack/cert-manager-webhook
+        tag: v1.21.4
+        digest: sha256:28d1af89de94754473c10924624a9089cf6eaaf5881e119ec2ea89a53ce71924
+      - name: quay.io/jetstack/cert-manager-cainjector
+        tag: v1.21.4
+        digest: sha256:453ca3e493397081a3331ae22109eda02c37cda0f6798d6117c2645f3127f520
+      - name: quay.io/jetstack/cert-manager-acmesolver
+        tag: v1.21.4
+        digest: sha256:f057492e8473fdb09018bd534fa293dfe554356a90a0e753b3bdd3b680a7c3fa
+    released: 2026-12-17
+    approved_by: Kravalg
+    approved: 2026-12-27
+    reason: First version with the fix of CVE-2026-97054; Kafka and Valkey in test wait for it.
+    expires: 2026-12-31

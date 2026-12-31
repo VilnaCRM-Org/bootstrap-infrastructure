@@ -356,7 +356,7 @@ transforms:
         level = downcase(to_string(entry.level) ?? "")
         if includes(levels, level) { record.level = level }
       }
-      if record.kind == "app" { record.mask = "4" }
+      if record.kind == "app" { record.mask = "5" }
       . = compact(record)
   # The record that people and AI agents may read (files/reader.yaml). It is built from known
   # parts only: nothing of the text of the program goes on, not even masked. Each field is a
@@ -379,7 +379,7 @@ transforms:
       line = parse_regex!(.message, r'^(?P<time>\S+) (?P<stream>stdout|stderr) [FP] (?P<text>(?s).*)$')
       record = {
         "kind": "safe",
-        "mask": "4",
+        "mask": "5",
         "timestamp": parse_timestamp!(line.time, "%+"),
         "node": get_env_var("VECTOR_NODE_NAME") ?? "unknown",
         "namespace": path.namespace,
@@ -446,8 +446,9 @@ transforms:
         if includes(["e", "error", "err", "f", "fatal", "ftl", "crit", "critical", "alert", "emerg", "emergency", "panic", "pnc", "dpanic"], word) { level = "error" }
 
         # The failures of our own scripts. A row of the list stands for the line, and what is
-        # behind a `*` of it is not written. Of the rows that fit, the longest counts.
-        if word == "" && entry == {} && text != "" && includes(["backup-copy", "databases", "flags", "kafka", "kafka-test", "release-report", "valkey", "valkey-test"], path.namespace) && !match(text, r'^\s+at ') {
+        # behind a `*` of it is not written. Of the rows that fit, the longest counts. They
+        # write a failure to stderr, or with FAIL in front: all else on stdout is a success.
+        if word == "" && entry == {} && (line.stream == "stderr" || starts_with(text, "FAIL")) && text != "" && includes(["backup-copy", "databases", "flags", "kafka", "kafka-test", "release-report", "valkey", "valkey-test"], path.namespace) && !match(text, r'^\s+at ') {
           said = strip_whitespace(text)
           rows = find_enrichment_table_records("names", {"kind": "sentence"}) ?? []
           rows = append(rows, find_enrichment_table_records("names", {"kind": "reason"}) ?? [])

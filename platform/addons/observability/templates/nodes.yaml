@@ -167,7 +167,7 @@ spec:
           labels:
             severity: warning
           annotations:
-            summary: {{ `The node {{ $labels.node }} does not get more than 15 percent of its CPU time from the host, which does not show as steal. Stores and probes there may stall.` }}
+            summary: {{ `The node {{ $labels.node }} gets less than 85 percent of the time of its CPUs. The host does not run our virtual CPUs, and the kernel does not see it, so steal can show 0. Stores and probes there may stall. Compare with the other nodes. When only this one is short for hours, write to the provider.` }}
         - alert: NodeMemoryLow
           expr: min by (node) (node_memory_MemAvailable_bytes{namespace="observability"} / node_memory_MemTotal_bytes{namespace="observability"}) < 0.1
           for: 10m

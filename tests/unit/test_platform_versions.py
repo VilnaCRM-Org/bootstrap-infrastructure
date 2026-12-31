@@ -931,7 +931,7 @@ def test_committed_real_pins_pass_with_the_committed_renovate_config() -> None:
     found = pv.run_check(
         ROOT / "platform/versions.yaml",
         root=ROOT,
-        deps=deps(dt.date(2026, 12, 27)),
+        deps=deps(dt.date(2026, 12, 31)),
         renovate_config=str(ROOT / ".github/renovate.json"),
     )
     assert found == []
@@ -1760,13 +1760,23 @@ WAIVER_DAY = dt.date(2026, 12, 27)
 WAIVER_END = dt.date(2026, 12, 31)
 
 
+def waived_document() -> Any:
+    """The committed pins as they were with both waivers."""
+    path = ROOT / "tests/fixtures/platform/age_waivers.yaml"
+    before = yaml.safe_load(path.read_text(encoding="utf-8"))
+    doc = real_pins_document()
+    for name, day in before["adopted"].items():
+        doc["addons"][name]["adopted"] = day
+    return {**doc, "age_waivers": before["age_waivers"]}
+
+
 def waiver_findings(
     change: Callable[[Any], Any] = lambda _doc: None,
     today: dt.date = WAIVER_DAY,
     **context: Any,
 ) -> list[str]:
-    """Rules and paths for the committed pins after ``change``."""
-    doc = real_pins_document()
+    """Rules and paths for the pins with both waivers after ``change``."""
+    doc = waived_document()
     change(doc)
     ctx = pv.Context("pins", today, context.get("root", ROOT), False)
     found = pv.check_document(ctx, doc, None)
@@ -1779,7 +1789,15 @@ VOID = ["PV016 age_waivers[0]", "PV007 addons.edge.adopted"]
 BOTH = ["PV007 addons.cert-manager.adopted", "PV007 addons.edge.adopted"]
 
 
-def test_the_committed_waiver_covers_exactly_the_edge_pin() -> None:
+def test_the_committed_pins_need_no_waiver_any_more(capsys: Any) -> None:
+    doc = real_pins_document()
+    assert "age_waivers" not in doc
+    argv = ["check", "--pins", str(ROOT / pv.PINS_PATH), "--repo-root", str(ROOT)]
+    assert pv.main(argv, clock=lambda: max(WAIVER_END, dt.date.today())) == 0
+    assert "::warning" not in capsys.readouterr().out
+
+
+def test_the_first_waiver_covers_exactly_the_edge_pin() -> None:
     assert waiver_findings() == []
     without = waiver_findings(lambda doc: doc["age_waivers"].pop(0))
     assert without == ["PV007 addons.edge.adopted"]
@@ -1881,10 +1899,15 @@ def test_the_waivers_must_be_a_list_in_the_real_pin_file() -> None:
     assert "PV001" in {item.rule for item in pv.check_document(ctx, doc, None)}
 
 
-def test_the_end_date_warns_and_never_fails_by_itself(capsys: Any) -> None:
+def test_the_end_date_warns_and_never_fails_by_itself(
+    tmp_path: Path, capsys: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
     for today in (WAIVER_END, dt.date(2027, 3, 1)):
         assert waiver_findings(today=today) == []
-    argv = ["check", "--pins", str(ROOT / pv.PINS_PATH), "--repo-root", str(ROOT)]
+    pins = pins_file(tmp_path, waived_document())
+    # Only the real file gets the reminder, and this one stands for it.
+    monkeypatch.setattr(pv, "_is_real_pins", lambda *_args: True)
+    argv = ["check", "--pins", str(pins), "--repo-root", str(ROOT)]
     assert pv.main(argv, clock=lambda: WAIVER_DAY) == 0
     assert "::warning" not in capsys.readouterr().out
     assert pv.main(argv, clock=lambda: WAIVER_END) == 0
@@ -1944,7 +1967,7 @@ def test_the_second_waiver_covers_only_cert_manager() -> None:
 @pytest.mark.parametrize("instead", [True, False])
 def test_a_release_that_the_owner_did_not_approve_gets_no_waiver(instead: bool) -> None:
     """Every value fits the pin of cloudflared, but the release is not on the list."""
-    root = real_pins_document()
+    root = waived_document()
 
     def young(doc: Any) -> None:
         pin = doc["addons"]["cloudflared"]

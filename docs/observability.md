@@ -151,7 +151,7 @@ The owner accepted both, and that `ServerErrors` counts 5 minutes from 5 errors 
 | `NodeMissing` | Fewer nodes than `nodes.count` report for 5 minutes | critical |
 | `NodeCpuSteal` | Other machines of the host take more than 10 percent of the CPU for 15 minutes | warning |
 | `NodeCpuStealBurst` | The same more than 30 percent over 2 minutes, for 1 minute. It can stall a store or a probe | warning |
-| `NodeCpuMissing` | More than 15 percent of the CPU time of a node is in no mode at all for 15 minutes: the host took it and does not report it as steal | warning |
+| `NodeCpuMissing` | A node gets less than 85 percent of the time of its CPUs for 15 minutes: the host does not run our virtual CPUs and does not report it as steal. Compare with the other nodes, and write to the provider when only one is short for hours. A new pod of node-exporter and a missing scrape do not fire it | warning |
 | `NodeMemoryLow`, `NodeDiskLow` | Less than 10 percent of the memory or 15 percent of the disk is free | critical |
 | `NodeDiskGrow` | A disk is more than 70 percent full for 6 hours. Free room, or plan to [grow](runbooks/grow-rule.md) | warning |
 | `NodeOomKill` | The kernel killed a process for memory in the last 15 minutes | warning |
@@ -178,7 +178,7 @@ A backend service brings its own alerts. These two see a short stall, which thos
 | Alert | Fires when | Severity |
 | --- | --- | --- |
 | `PodsLoseReadiness` | Pods failed their readiness and came back, twice or more in 15 minutes. Pods that a release takes away do not count | warning |
-| `RateLimitStoreFails` | user-service only: Valkey did not answer the rate limiter once in 10 minutes. The same metric aborts a canary | warning |
+| `RateLimitStoreFails` | user-service only: Valkey, the shared store of the rate limits and lockouts, did not answer once in 10 minutes. PostgreSQL takes its place, so sign-in goes on (ADR 0014 of user-service); a request gets a 503 only when both do not answer. The same metric aborts a canary | warning |
 
 vmagent reads every 30 seconds, so a shorter loss can stay unseen. When one fires, look at the same minute at `NodeCpuStealBurst`, the flush time of the
 disks (dashboard of the platform), the pods of Valkey and the log lines of the service.

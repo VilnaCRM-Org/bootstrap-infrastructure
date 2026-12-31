@@ -109,7 +109,7 @@ To open one, its row goes into `CLEAN_LOGS` of `tests/unit/test_log_masking.py` 
 one namespace. Kubernetes also shows the lines of the container before the current one, so every pod must be of that release or later.
 
 **The reader** `victoria-logs-reader` is a vmauth in the namespace `logs`. It takes one login, answers `query`, `hits` and `stats_query`, and joins
-the filter `{kind="safe",mask="4",namespace in (...)}` to every question, with the four services and the namespaces of the platform that have pods in prod. So it never shows the masked text of a program, the audit log, the
+the filter `{kind="safe",mask="5",namespace in (...)}` to every question, with the four services and the namespaces of the platform that have pods in prod. So it never shows the masked text of a program, the audit log, the
 sign-in events or another namespace, such as those of test, and never a record from before the current rules. Each service more is a pull request of its own, which changes
 `files/reader.yaml` and the list in `tests/unit/test_log_masking.py`. That makes the order safe: whoever opens the way too early sees nothing. `make test-platform-logs-reader` proves it with the real programs.
 
@@ -161,6 +161,8 @@ and which part of the program it was. Everything else is a number or a row of th
 
 - **Only warnings and errors**, so the small store does not fill. A line without a level that is no failure of our scripts gets no record at all,
   not even a counted one: the trace of a Java error, the output of Gatus. `fatal` and `panic` count as `error`.
+- **A script of ours fails on stderr, or on stdout with `FAIL` in front.** What else it writes to stdout is a success, such as `tls-copy: the certificate in … is up to date`, and gives no
+  record. So a `tls-copy: *` is always a copy that failed. `tests/fixtures/platform/quiet_texts.json` lists all that each script writes to stdout; a unit test fails for a new text there until a person has read it.
 - **Radar gives no record**, because its lines have no level. No record of `cluster-view` does not mean that it has no errors.
 - **There is no rate limit.** A program that writes errors without a pause makes a record of each line, and the store can then drop its oldest day before the time of retention is over.
 - **Never there:** the access lines of Traefik, the requests that Cloudflare blocked, the sign-in and audit events, and the log of the collector itself.
