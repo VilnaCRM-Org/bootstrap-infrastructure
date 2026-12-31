@@ -130,7 +130,11 @@ SHELL_PRINTF = re.compile(r"\bprintf '(?P<text>[^'\\]*)\\n' .*>&2")
 SHELL_PROBLEM = re.compile(rf"\bproblem {SHELL_TEXT}")
 # What makes a line of a script a failure, in whatever form it is written.
 SHELL_FAILS = re.compile(r""">&2|/dev/stderr|\becho .FAIL(?!.*>&2)|\bproblem ["'$]""")
-SHELL_QUIET = re.compile(r'\becho "((?:[^"\\]|\\.)*)"(?!\s*>&2)')
+# Any echo or printf that does not end on stderr, with the first word that it writes.
+SHELL_QUIET = re.compile(
+    r"""\b(?:echo|printf)(?: -\w+)* (?P<word>"(?:[^"\\]|\\.)*"|'[^']*'|[^\s"';|&)]+)"""
+    r"""(?![^\n]*>&2)"""
+)
 SHELL_COMMENT = re.compile(r"^\s*#.*", re.MULTILINE)
 SHELL_VALUE = re.compile(r'\\?"?(?:\$\{[^}"]+\}|\$\w+)\\?"?|%s')
 
@@ -325,7 +329,7 @@ def quiet_rows(path: Path) -> set[str]:
     if path.suffix == ".py":
         said = printed(ast.parse(source))
     else:
-        found = [m[1] for m in SHELL_QUIET.finditer(source)]
+        found = [m["word"].strip("\"'") for m in SHELL_QUIET.finditer(source)]
         said = [SHELL_VALUE.sub("*", re.sub(r"\$\(.*", "*", t)) for t in found]
     return {text for text in said if not text.startswith("FAIL")}
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import json
 import re
 from pathlib import Path
 
@@ -14,6 +15,7 @@ from test_platform_tree_support import ROOT
 import platform_log_names as names
 import platform_log_own as own
 
+QUIET = ROOT / "tests/fixtures/platform/quiet_texts.json"
 SOURCE = '''
 import sys
 
@@ -270,15 +272,32 @@ def test_no_success_of_a_script_is_a_failure_in_the_records() -> None:
     assert _sentence("stderr", "user-service: written") is None
 
 
-def test_every_failure_on_stdout_starts_with_fail() -> None:
-    """Else the collector takes it for a success. One is left out, and says why."""
-    late = {
-        row
+def test_every_text_on_stdout_was_reviewed_as_no_failure() -> None:
+    """The collector takes stdout without FAIL for a success, so a person must agree.
+
+    A new text belongs in the list only when it tells of no failure. Else it goes to
+    stderr. `restore drill FAILED` may stay: a line with FAIL in front comes before it.
+    """
+    reviewed = json.loads(QUIET.read_text(encoding="utf-8"))
+    addons = ROOT / "platform/addons"
+    found = {
+        path.relative_to(addons).as_posix(): sorted(own.quiet_rows(path))
         for path in own.scripts_of(ROOT)
-        for row in own.quiet_rows(path)
-        if "FAIL" in row
     }
+    assert {name: rows for name, rows in found.items() if rows} == reviewed
+    late = {row for rows in reviewed.values() for row in rows if "FAIL" in row}
     assert late == {"restore drill FAILED"} <= own.LEFT_OUT
+
+
+@pytest.mark.parametrize(
+    "line", ['echo "no login"', "echo 'no login'", "printf 'no login\\n'", "echo no"]
+)
+def test_a_failure_that_loses_its_stderr_is_seen(tmp_path: Path, line: str) -> None:
+    script = tmp_path / "a.sh"
+    script.write_text(f"{line} >&2\n", encoding="utf-8")
+    assert own.quiet_rows(script) == set()
+    script.write_text(f"{line}\n", encoding="utf-8")
+    assert len(own.quiet_rows(script)) == 1
 
 
 def test_a_longer_row_stands_for_the_shorter_one(tmp_path: Path) -> None:

@@ -1,0 +1,141 @@
+{
+  "backup-copy/files/backup_copy.py": [
+    "* objects of * are late",
+    "* objects of * without a copy, * failed",
+    "* objects of *, * bytes",
+    "* old copies of *, * not deleted",
+    "* the * with *",
+    "refused, as it must be: *",
+    "the key pair works: * objects in *"
+  ],
+  "databases/files/restore-check.sh": [
+    "*",
+    "* *",
+    "*: restored tables, rows and checksums:",
+    "OK: * is the same in pg",
+    "PASSED",
+    "pg-restore answers *"
+  ],
+  "databases/files/standby-repair.py": [
+    "standby-repair: nothing to do, *",
+    "standby-repair: the operator rebuilds *"
+  ],
+  "databases/files/tls-copy.py": [
+    "tls-copy: the certificate in * is up to date"
+  ],
+  "kafka/files/exporter-user.sh": [
+    "SCRAM-SHA-512=iterations=8192,password=*",
+    "changed: *",
+    "changes: *",
+    "default.api.timeout.ms=60000",
+    "sasl.jaas.config=org.apache.kafka.common.security.scram.ScramLoginModule required username=* password=*;",
+    "sasl.mechanism=SCRAM-SHA-512",
+    "security.protocol=SASL_SSL",
+    "ssl.truststore.location=*/tls/ca.crt",
+    "ssl.truststore.type=PEM"
+  ],
+  "kafka/files/provision.sh": [
+    "%.0f",
+    "SCRAM-SHA-512=iterations=8192,password=*",
+    "changed: *",
+    "changes: *",
+    "default.api.timeout.ms=60000",
+    "sasl.jaas.config=org.apache.kafka.common.security.scram.ScramLoginModule required username=* password=*;",
+    "sasl.mechanism=SCRAM-SHA-512",
+    "security.protocol=SASL_SSL",
+    "ssl.truststore.location=*/tls/ca.crt",
+    "ssl.truststore.type=PEM"
+  ],
+  "kafka/files/start.sh": [
+    "advertised.listeners=CLIENT://*:9093,REPLICATION://*:9094",
+    "node.id=*"
+  ],
+  "kafka/files/tls-copy.py": [
+    "tls-copy: the certificate in * is up to date"
+  ],
+  "restore-drill/files/restore-drill/collect.sh": [
+    "\\t"
+  ],
+  "restore-drill/files/restore-drill/restore_drill.py": [
+    "  note: *; look if that can be right",
+    "  note: every table changed meanwhile, so no content was compared",
+    "PASS *: * tables, * rows, * *",
+    "note: the message was not written (*)",
+    "note: the report was not sent (*)",
+    "restore drill FAILED",
+    "restore drill passed",
+    "restore: *",
+    "restored in * seconds",
+    "the report was sent"
+  ],
+  "valkey/files/cache.sh": [
+    "*",
+    "appendonly no",
+    "primaryauth *",
+    "primaryuser platform",
+    "replica-announce-ip *",
+    "replicaof * 6379",
+    "save \\\"\\"
+  ],
+  "valkey/files/common.sh": [
+    "*",
+    "*.*",
+    "port 0",
+    "tls-auth-clients no",
+    "tls-ca-cert-file /etc/valkey/tls/ca.crt",
+    "tls-cert-file /etc/valkey/tls/tls.crt",
+    "tls-key-file /etc/valkey/tls/tls.key",
+    "tls-port *",
+    "tls-protocols \\\"TLSv1.2 TLSv1.3\\",
+    "tls-replication yes",
+    "user * on #* *",
+    "user default reset",
+    "user platform on #* ~* &* +@all"
+  ],
+  "valkey/files/exporter-user.sh": [
+    "*",
+    "*: changed",
+    "*: no change",
+    "*\\n"
+  ],
+  "valkey/files/gateway-login.sh": [
+    "*",
+    "*: changed",
+    "*: no change"
+  ],
+  "valkey/files/history.sh": [
+    "*",
+    "appendfsync everysec",
+    "appendonly yes",
+    "cluster-announce-hostname *",
+    "cluster-announce-ip *",
+    "cluster-config-file /data/nodes.conf",
+    "cluster-enabled yes",
+    "cluster-node-timeout 5000",
+    "cluster-preferred-endpoint-type hostname",
+    "primaryauth *",
+    "primaryuser platform",
+    "tls-cluster yes"
+  ],
+  "valkey/files/sentinel.sh": [
+    "*",
+    "dir /tmp",
+    "protected-mode no",
+    "sentinel announce-hostnames yes",
+    "sentinel announce-ip *",
+    "sentinel announce-port 26379",
+    "sentinel auth-pass valkey *",
+    "sentinel auth-user valkey platform",
+    "sentinel down-after-milliseconds valkey 5000",
+    "sentinel failover-timeout valkey 30000",
+    "sentinel known-replica valkey * 6379",
+    "sentinel monitor valkey * 6379 2",
+    "sentinel parallel-syncs valkey 1",
+    "sentinel resolve-hostnames yes",
+    "sentinel sentinel-pass *",
+    "sentinel sentinel-user platform"
+  ],
+  "valkey/files/tls-copy.py": [
+    "tls-copy: the certificate in * is up to date"
+  ]
+}

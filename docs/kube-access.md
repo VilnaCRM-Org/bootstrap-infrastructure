@@ -162,7 +162,7 @@ and which part of the program it was. Everything else is a number or a row of th
 - **Only warnings and errors**, so the small store does not fill. A line without a level that is no failure of our scripts gets no record at all,
   not even a counted one: the trace of a Java error, the output of Gatus. `fatal` and `panic` count as `error`.
 - **A script of ours fails on stderr, or on stdout with `FAIL` in front.** What else it writes to stdout is a success, such as `tls-copy: the certificate in … is up to date`, and gives no
-  record. So a `tls-copy: *` is always a copy that failed. A unit test holds each script to that.
+  record. So a `tls-copy: *` is always a copy that failed. `tests/fixtures/platform/quiet_texts.json` lists all that each script writes to stdout; a unit test fails for a new text there until a person has read it.
 - **Radar gives no record**, because its lines have no level. No record of `cluster-view` does not mean that it has no errors.
 - **There is no rate limit.** A program that writes errors without a pause makes a record of each line, and the store can then drop its oldest day before the time of retention is over.
 - **Never there:** the access lines of Traefik, the requests that Cloudflare blocked, the sign-in and audit events, and the log of the collector itself.
