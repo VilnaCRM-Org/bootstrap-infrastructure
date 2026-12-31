@@ -171,8 +171,8 @@ def test_nothing_goes_around_the_rules() -> None:
             readers.setdefault(source, set()).add(name)
     assert readers["containers"] == {"container_whole"}
     assert readers["container_whole"] == {"container_lines", "safe_lines"}
-    # The counter of Kafka and Valkey reads the safe records, never a line, and it is the
-    # only way of a record to the metrics.
+    # The counter of Kafka and Valkey reads the safe records, never a line, and it is
+    # the only way of a record to the metrics.
     assert readers["safe_lines"] == {"store", "store_labels"}
     assert readers["store_labels"] == {"store_records"}
     assert readers["store_records"] == {"metrics_endpoint"}

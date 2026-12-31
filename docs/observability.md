@@ -311,27 +311,59 @@ messaging:
 
 ### Metrics of Kafka
 
-The target `{namespace: kafka, ports: [9308]}` (`kafka-test` in test) reads the
-[exporter](kafka.md#alerts) of the add-on kafka and adds two alerts. vmagent needs the Role
-`observability-scrape` there, which also belongs into `platform/rbac/observability.yaml`.
+The target `{namespace: kafka, ports: [9308, 9115]}` (`kafka-test` in test) reads the
+[exporter](kafka.md#alerts) of the add-on kafka and the connection probe beside it, once for
+each broker of `messaging`, and adds these alerts. vmagent needs the Role `observability-scrape`
+there, which also belongs into `platform/rbac/observability.yaml`. With `waiting: true` a target
+brings the Role and the way for vmagent only, no scrape and no alert: that is how test stays
+quiet until the passwords are sealed.
 
 | Alert | Fires when | Severity |
 | --- | --- | --- |
 | `KafkaUnderReplicatedPartitions` | A partition has too few replicas in sync for 10 minutes | warning |
-| `MetricsSourceMissing`, job `kafka-exporter` | No topic is measured for 15 minutes | warning |
+| `KafkaBrokerMissing` | The cluster knows fewer brokers than `replicas` for 10 minutes. Not in test, which has one | warning |
+| `KafkaBrokerSlow` | A TLS connection to a broker takes more than 0.25 s and 3 times as long as to the fastest one, over 10 minutes, for 15 minutes. Not in test | warning |
+| `KafkaConsumerLagGrowing` | A group waits on more than 1000 messages of a topic, more than 30 minutes before, for 15 minutes | warning |
+| `MetricsSourceMissing`, job `kafka-exporter` | No topic is measured, or no connection is timed (`source: connection`), for 15 minutes | warning |
 
 ### Metrics of Valkey
 
 The target `{namespace: valkey, ports: [9121]}` (`valkey-test` in test) reads the
 [exporter](valkey.md#metrics) of the add-on valkey, once for each pod of `valkey` and `valkey-history` in
 `messaging`, and adds these alerts. vmagent needs the Role `observability-scrape` there, which also belongs into
-`platform/rbac/observability.yaml`.
+`platform/rbac/observability.yaml`. `waiting: true` works as for Kafka.
 
 | Alert | Fires when | Severity |
 | --- | --- | --- |
 | `ValkeyNearlyFull` | A store uses more than 80% of its `maxmemory` for 5 minutes. When it is full, it refuses every write | warning |
 | `ValkeyReplicaMissing` | The replica of a store is gone or does not follow for 10 minutes. Not in test, which has no replica | warning |
+| `ValkeySlow` | The answer of one pod takes more than 0.25 s and 3 times as long as that of the fastest pod of its store, for 15 minutes. Not in test | warning |
+| `ValkeyPersistenceBroken` | A snapshot or a write of the append file failed, for 15 minutes | warning |
 | `MetricsSourceMissing`, job `valkey-exporter` | A pod is not measured for 20 minutes | warning |
+
+### What an agent asks
+
+Radar MCP reads metrics (`discover_metrics`, then `query_prometheus`) and no log line. The
+labels `namespace` and `container` of a counted record read as `exported_namespace` and
+`exported_container`, because the scrape of the collector sets its own.
+
+| Question | Query |
+| --- | --- |
+| Which broker answers slowly? | `probe_duration_seconds{job="kafka-exporter"}` by `broker` |
+| Which partition lacks a replica? | `kafka_topic_partition_under_replicated_partition > 0` |
+| Who leads which partition? | `kafka_topic_partition_leader` |
+| Which group falls behind? | `sum by (consumergroup, topic) (kafka_consumergroup_lag_sum)`, members in `kafka_consumergroup_members` |
+| Which pod of Valkey answers slowly? | `redis_exporter_last_scrape_duration_seconds` by `store_pod` |
+| Which command takes the time? | `topk(5, rate(redis_commands_duration_seconds_total[5m]) / rate(redis_commands_total[5m]))` |
+| Are clients refused or keys evicted? | `increase(redis_rejected_connections_total[1h])`, `increase(redis_evicted_keys_total[1h])` |
+| How old is the data of a replica? | `redis_master_last_io_seconds_ago` |
+| What do Kafka and Valkey warn about? | `sum by (exported_namespace, level, event, reason, component, node) (increase(safe_log_records_total[1h]))` |
+
+`safe_log_records_total` comes from the collector of the add-on logs, so it is there in test and
+prod even while the exporters are off. It counts the [safe records](edge-and-logs.md) of
+`kafka`, `kafka-test`, `valkey` and `valkey-test`; their words come from closed lists, never
+from the text of a line, and a label that a record lacks is `none`. A series with no new record
+stays for an hour.
 
 ### Certificates
 
@@ -552,6 +584,16 @@ allowed host, so a visitor could read every path of the store and also delete it
 | metrics-view (vmauth), two pods in prod | 16 MiB | 64 MiB | 32 MiB | 128 MiB |
 | blackbox exporter, off | (16 MiB) | (64 MiB) | (16 MiB) | (64 MiB) |
 | Total, three nodes in prod | 592 MiB | 1728 MiB | 928 MiB | 2752 MiB |
+
+The exporters run in the namespaces of their stores and count against the shares of `kafka` and
+`valkey`, in test and prod alike, only while `exporter.enabled` is on:
+
+| Pod | Request | Limit |
+| --- | --- | --- |
+| `kafka-exporter`: exporter and connection probe | 24 + 10 MiB | 64 + 64 MiB |
+| `valkey-exporter` | 16 MiB | 64 MiB |
+
+The counter of the log records adds a few series to the collector and no pod.
 
 `scripts/platform_budget.py check`, a part of `make test-platform-tenancy`, adds up what all
 add-ons and the quotas of the tenants request (S4.9). It fails, and names the add-on, when one
