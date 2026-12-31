@@ -4438,6 +4438,36 @@ sentinel,-script-error
 sentinel,-script-timeout
 sentinel,-sdown
 sentinel,-tilt
+server,Asynchronous AOF fsync is taking too long (disk is busy?). *
+server,BGSAVE for replication failed
+server,Background AOF rewrite terminated with error
+server,Background saving error
+server,Can't save in background: fork: *
+server,Connection with primary lost
+server,Error accepting a client connection: *
+server,Error for partition * at offset *
+server,Error in response for fetch request *
+server,Error processing append operation on partition *
+server,Error processing fetch with max size * from *
+server,Error while processing data for partition *
+server,Error while writing to highwatermark file in directory *
+server,Failed to update ISR to * due to unexpected *. Retrying.
+server,"Fatal error loading the DB, check server logs. Exiting."
+server,Over client maxmemory after evicting all evictable clients
+server,PRIMARY timeout: no data nor PING received...
+server,"Primary did not reply to PSYNC, will try later"
+server,Renouncing the leadership due to a metadata log event*
+server,Reset fetch offset for partition * from * to current *
+server,SYNC failed. BGSAVE child returned an error
+server,"Short read or OOM loading DB. Unrecoverable error, aborting now."
+server,Stopping serving replicas in dir * with uuid * because the log directory has failed.
+server,The replica state of replica ID:[*] doesn't exist in the leader node*
+server,Timeout connecting to the PRIMARY...
+server,Truncate fully and reset fetch offset for partition * from * to the *
+server,Unable to bring up new local leader *
+server,Unable to start acceptor for *
+server,Unable to start fetching *
+server,Unexpected error occurred during truncation for *
 sqlstate,00000
 sqlstate,01000
 sqlstate,01003

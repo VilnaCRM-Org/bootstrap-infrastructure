@@ -92,6 +92,7 @@ RULES = {
     "3": "d5e285854821a99a356cbb7180d86c217c0fe042043d4852d19bb436b54b96c7",
     "4": "607db384ce954d4e641fcdb79b7d0b19395d60f93d556465d182127eaf00e607",
     "5": "447e91de97f43129717b13455b86d3d360b06f7e74434f3eba814a42745d80ec",
+    "6": "27ed6db1851401986f57110dd2c5d8fb750a680dcc5b39571677db44d4d66d5c",
 }
 STEPS = ("container_whole", "container_lines", "safe_lines")
 
@@ -370,14 +371,16 @@ def test_the_names_of_the_safe_record_have_a_known_source() -> None:
         "component": r"[A-Za-z][A-Za-z0-9_./-]{1,79}",
         "gofile": r"[a-z0-9_]+\.go",
         "sentinel": r"[+-][a-z-]+",
+        # A fixed text of a broker or of a Valkey server, `*` for every value.
+        "server": r"[A-Z][A-Za-z0-9 ,.:;()?'\[\]*-]{3,199}",
         "sqlstate": r"[0-9A-Z]{5}",
     }
     assert {kind for kind, _ in rows} == set(forms)
     assert not [row for row in rows if not re.fullmatch(forms[row[0]], row[1])]
     assert sum(kind == "source" for kind, _ in rows) == 2
     # A person reads each of them in the review.
-    texts = {"message", "sentence", "reason"}
-    assert 0 < sum(kind in texts for kind, _ in rows) <= 250
+    texts = {"message", "sentence", "reason", "server"}
+    assert 0 < sum(kind in texts for kind, _ in rows) <= 280
 
 
 def test_a_reader_needs_a_login_and_can_only_ask() -> None:

@@ -62,7 +62,7 @@ TEXTS = (OURS, GATEWAY)
 EVENT = "a registration could not be stored"
 FIXED = {
     "kind": "safe",
-    "mask": "5",
+    "mask": "6",
     "node": "node-test",
     "container": "app",
     "stream": "stdout",
@@ -239,7 +239,7 @@ def counter_problems(
         "namespace": set(STORES),
         "container": {line.container for line in lines if line.namespace in STORES},
         "level": {"warn", "error"},
-        "event": empty.union(names["sentence"], names["sentinel"]),
+        "event": empty.union(names["sentence"], names["sentinel"], names["server"]),
         "reason": empty | names["reason"],
         "component": empty | names["component"],
         "node": {FIXED["node"]},
@@ -330,7 +330,7 @@ def wrong_platform(record: dict[str, Any], names: dict[str, set[str]]) -> list[s
         in names["file"] | names["gofile"] | names["script"],
         "source_line": record.get("source_line", 1) in range(1, 100_000),
         "event": record.get("event", "error: *")
-        in names["sentence"] | names["sentinel"],
+        in names["sentence"] | names["sentinel"] | names["server"],
         "reason": record.get("reason", "* failed: *") in names["reason"],
         "exception": record.get("exception", "OSError") in names["exception"],
         "error_code": record.get("error_code", "SlowDown") in S3_CODES,

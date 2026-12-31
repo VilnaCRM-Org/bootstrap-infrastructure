@@ -29,7 +29,8 @@ Occasion: main-3 loses CPU time, Kafka answers late, and nothing names the slow 
 
 - JMX metrics of the brokers (time of each request type). They need a restart of every broker, so they go with
   the Kafka part of #1002.
-- New log texts. The list is full (250), so candidates go to `candidates.md` for the owner to approve.
+- Any log text beyond the 30 of `candidates.md`, which the owner approved on 2026-12-31 (limit 280). They are part
+  of this change.
 - The Valkey probe that probably causes the steady warnings: it restarts the stores, so it goes with #1002.
 
 ## Steps

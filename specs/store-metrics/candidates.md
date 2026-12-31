@@ -1,9 +1,9 @@
-# Candidate texts for `names.csv`
+# Texts of Kafka and Valkey in `names.csv`
 
-Not added: the list is full at 250 and a new row needs the owner's approval. Each text is from the source of
-Kafka 4.3.0 or Valkey 9.0.0 (`*` stands for a variable part). Valkey texts were read with `LL_WARNING`.
-A row alone is not enough: `safe_lines` matches whole texts only for scripts that write no level, so lines of
-the brokers and servers would also need a new rule and a new `mask` version.
+Approved by the owner on 2026-12-31, these 30 texts and a limit of 280 texts instead of 250. They are the rows
+`server` of `names.csv` and come from the source of Kafka 4.3.0 and Valkey 9.0.0 (`*` stands for a variable part).
+`safe_lines` names a row as the `event` of a record of a broker or Valkey server, with mask 6, and writes nothing of
+the line.
 
 | Store | Text | Why it helps |
 | --- | --- | --- |

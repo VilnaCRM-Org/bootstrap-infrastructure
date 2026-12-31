@@ -356,7 +356,7 @@ transforms:
         level = downcase(to_string(entry.level) ?? "")
         if includes(levels, level) { record.level = level }
       }
-      if record.kind == "app" { record.mask = "5" }
+      if record.kind == "app" { record.mask = "6" }
       . = compact(record)
   # The record that people and AI agents may read (files/reader.yaml). It is built from known
   # parts only: nothing of the text of the program goes on, not even masked. Each field is a
@@ -379,7 +379,7 @@ transforms:
       line = parse_regex!(.message, r'^(?P<time>\S+) (?P<stream>stdout|stderr) [FP] (?P<text>(?s).*)$')
       record = {
         "kind": "safe",
-        "mask": "5",
+        "mask": "6",
         "timestamp": parse_timestamp!(line.time, "%+"),
         "node": get_env_var("VECTOR_NODE_NAME") ?? "unknown",
         "namespace": path.namespace,
@@ -547,6 +547,46 @@ transforms:
         if starts_with(path.namespace, "valkey") {
           row = get_enrichment_table_record("names", {"kind": "sentinel", "name": to_string(cache.event)}, case_sensitive: true) ?? {}
           if exists(row.name) { record.event = row.name }
+        }
+
+        # The texts of the brokers and servers themselves, behind the time, the level and the
+        # names in brackets that Kafka puts in front, and without its logger at the end. A
+        # warning of Valkey has the sign `#`. As above, only the row is written, with `*` for
+        # every value, and the longest of the rows that fit counts.
+        said = ""
+        if path.container == "kafka" && (path.namespace == "kafka" || path.namespace == "kafka-test") {
+          found = parse_regex(text, r'^\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2},\d{3}\] (?:WARN|ERROR|FATAL) (?:\[[A-Za-z][^\[\]]{0,200}\] ){0,3}(?P<said>.*?)(?: \([A-Za-z0-9_.$]{3,120}\))?$') ?? {}
+          said = to_string(found.said)
+        }
+        if path.container == "valkey" && (path.namespace == "valkey" || path.namespace == "valkey-test") {
+          found = parse_regex(text, r'^\d+:[XCSM] \d{2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}:\d{2}\.\d{3} # (?P<said>.*)$') ?? {}
+          said = to_string(found.said)
+        }
+        if said != "" {
+          sentence = ""
+          for_each(find_enrichment_table_records("names", {"kind": "server"}) ?? []) -> |_i, row| {
+            name = to_string(row.name) ?? ""
+            if strlen(name) > strlen(sentence) {
+              parts = split(name, "*")
+              last = length(parts) - 1
+              rest = said
+              fits = last > 0 || said == name
+              for_each(parts) -> |number, part| {
+                part = to_string(part)
+                if fits && last > 0 && part != "" {
+                  if number == last {
+                    fits = ends_with(rest, part)
+                  } else {
+                    pieces = split(rest, part, limit: 2)
+                    fits = length(pieces) == 2 && (number > 0 || pieces[0] == "")
+                    rest = to_string(pieces[1])
+                  }
+                }
+              }
+              if fits { sentence = name }
+            }
+          }
+          if sentence != "" { record.event = sentence }
         }
       }
       status = int(entry."http.response.status_code") ?? int(entry.status) ?? 0
