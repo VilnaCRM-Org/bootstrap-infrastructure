@@ -104,6 +104,7 @@ def test_pyproject_declares_quality_tooling_contracts() -> None:
         "platform_local",
         "platform_local_config",
         "platform_local_data",
+        "platform_log_own",
         "platform_event_envelope",
         "platform_messaging_e2e",
         "platform_observability",
