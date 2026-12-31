@@ -130,6 +130,53 @@ def test_all_or_nothing(root: Path, cert: str, fake: Fake) -> None:
     assert before == [p.read_text("utf-8") for p in sorted(root.rglob("values-*.yaml"))]
 
 
+def texts(root: Path) -> dict[str, str]:
+    """Every file below the values, so that a left temporary file shows too."""
+    files = sorted(p for p in (root / "platform").rglob("*") if p.is_file())
+    return {str(p): p.read_text("utf-8") for p in files}
+
+
+def full(*_args: Any) -> None:
+    raise OSError(28, "No space left on device")
+
+
+@pytest.mark.parametrize(
+    ("name", "after", "changed", "message"),
+    [
+        ("fsync", 1, 0, "no values file was changed"),
+        ("replace", 0, 0, "no values file was changed"),
+        ("replace", 1, 1, "Run again with --replace"),
+    ],
+)
+def test_a_full_disk_leaves_no_cut_file(
+    root: Path,
+    cert: str,
+    capsys: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    after: int,
+    changed: int,
+    message: str,
+) -> None:
+    before = texts(root)
+    real, calls = getattr(ss.os, name), []
+
+    def failing(*args: Any) -> None:
+        calls.append(args)
+        if len(calls) > after:
+            full()
+        real(*args)
+
+    monkeypatch.setattr(ss.os, name, failing)
+    argv = ["--test-cert", cert, "--root", str(root)]
+    assert ss.main(argv, wanted, Fake()) == 1
+    assert message in capsys.readouterr().err
+    now = texts(root)
+    assert set(now) == set(before)
+    assert sum(now[path] != before[path] for path in now) == changed
+    assert all(yaml.safe_load(text) for text in now.values())
+
+
 @pytest.mark.parametrize(
     ("text", "want"),
     [

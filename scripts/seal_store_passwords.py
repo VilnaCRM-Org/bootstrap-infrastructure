@@ -7,10 +7,13 @@ The owner runs it on their own computer; it needs `kubeseal` and `openssl`. It f
 compares each certificate with the SHA-256 that `main` of this repository names for the
 cluster, because `kubeseal` accepts any certificate. It makes each password itself and
 gives it to `kubeseal` on the standard input, so it is never shown, never on a command
-line, in the environment or in a file. What it writes is sealed and no secret. Either
-every value is written or none; a value that is already there stays unless --replace.
+line, in the environment or in a file. What it writes is sealed and no secret.
 
-Exit status: 0 written; 1 nothing could be sealed or written; 2 usage, a missing tool
+No values file is touched before all values are sealed and all new files are written.
+Each file is then swapped in whole. Should a swap fail, the message names the files that
+are written. A value that is already there stays unless --replace.
+
+Exit status: 0 written; 1 not all could be sealed or written; 2 usage, a missing tool
 or a wrong certificate.
 """
 
@@ -19,11 +22,14 @@ from __future__ import annotations
 import argparse
 import hashlib
 import http.client
+import os
 import pathlib
 import re
 import secrets
+import shutil
 import subprocess  # nosec B404 - fixed argv only, no shell
 import sys
+import tempfile
 from collections.abc import Callable, Sequence
 
 import yaml
@@ -43,7 +49,11 @@ Wanted = Callable[[str], str]
 
 
 class Refused(Exception):
-    """Nothing is written."""
+    """No values file is changed."""
+
+
+class Partial(Exception):
+    """Some values files are written and others are not."""
 
 
 def run(argv: Sequence[str], given: bytes = b"") -> bytes:
@@ -124,6 +134,32 @@ def updated(text: str, blob: str) -> str:
     return result
 
 
+def write(written: dict[pathlib.Path, str]) -> None:
+    """Put every new text on the disk beside its file, then swap each one in whole."""
+    ready: dict[pathlib.Path, pathlib.Path] = {}
+    done: list[str] = []
+    try:
+        for path, text in written.items():
+            handle, name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+            ready[path] = pathlib.Path(name)
+            with os.fdopen(handle, "w", encoding="utf-8") as file:
+                file.write(text)
+                file.flush()
+                os.fsync(file.fileno())
+            shutil.copymode(path, name)
+        for path, temporary in ready.items():
+            os.replace(temporary, path)
+            done.append(str(path))
+    except OSError as error:
+        if done:
+            names = ", ".join(done)
+            raise Partial(f"only {names} written: {error}") from error
+        raise
+    finally:
+        for temporary in ready.values():
+            temporary.unlink(missing_ok=True)
+
+
 def seal(
     certs: dict[str, str], root: pathlib.Path, replace: bool, command: Run = run
 ) -> list[pathlib.Path]:
@@ -149,8 +185,7 @@ def seal(
         )
         for key, text in texts.items()
     }
-    for key, text in written.items():
-        files[key].write_text(text, encoding="utf-8")
+    write({files[key]: text for key, text in written.items()})
     return list(files.values())
 
 
@@ -180,8 +215,16 @@ def main(
         return 2
     try:
         files = seal(certs, options.root, options.replace, command)
+    except Partial as error:
+        print(
+            f"seal-store-passwords: {error}. Run again with --replace.", file=sys.stderr
+        )
+        return 1
     except (Refused, OSError, subprocess.CalledProcessError, yaml.YAMLError) as error:
-        print(f"seal-store-passwords: nothing was sealed: {error}", file=sys.stderr)
+        print(
+            f"seal-store-passwords: no values file was changed: {error}",
+            file=sys.stderr,
+        )
         return 1
     print("\n".join(f"sealed: {path}" for path in files))
     return 0

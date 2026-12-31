@@ -113,11 +113,14 @@ tests:
   - name: one failed probe is quiet, the third one fires
     interval: 1m
     input_series:
-      - series: probe_success{namespace="observability",probe="website"}
+      # A broker that the Kafka probe cannot reach is no public address.
+      - series: probe_success{namespace="observability",job="kafka-exporter",broker="kafka-0"}
+        values: 0x40
+      - series: probe_success{namespace="observability",job="probes",probe="website"}
         values: 1x5 0 1x3 0x20
-      - series: probe_success{namespace="observability",probe="website-www"}
+      - series: probe_success{namespace="observability",job="probes",probe="website-www"}
         values: 1x40
-      - series: probe_success{namespace="observability",probe="app"}
+      - series: probe_success{namespace="observability",job="probes",probe="app"}
         values: 1x40
     alert_rule_test:
       - {eval_time: 7m, groupname: probes, alertname: ProbeFailing, exp_alerts: []}
@@ -133,9 +136,9 @@ tests:
   - name: an address that is not probed is reported
     interval: 1m
     input_series:
-      - series: probe_success{namespace="observability",probe="website"}
+      - series: probe_success{namespace="observability",job="probes",probe="website"}
         values: 1x40
-      - series: probe_success{namespace="observability",probe="website-www"}
+      - series: probe_success{namespace="observability",job="probes",probe="website-www"}
         values: 1x40
     alert_rule_test:
       - eval_time: 15m

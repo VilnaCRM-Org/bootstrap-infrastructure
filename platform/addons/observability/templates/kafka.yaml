@@ -92,13 +92,15 @@ spec:
           annotations:
             summary: >-
               Kafka knows only {{ "{{ $value }}" }} of {{ $brokers }} brokers for 10 minutes.
-        # One broker that answers much later than the fastest one. A broker that does not
-        # answer at all takes the whole timeout, so it fires here too.
+        # One broker that answers much later than the fastest one. The fastest is taken only
+        # among brokers that answered every time: a refused connection ends in milliseconds.
+        # A broker that lets the whole timeout pass still counts as slow.
         - alert: KafkaBrokerSlow
           expr: >-
             avg_over_time(probe_duration_seconds{ {{- $own }}}[10m])
             > 0.25 and avg_over_time(probe_duration_seconds{ {{- $own }}}[10m])
-            > on () group_left () 3 * min(avg_over_time(probe_duration_seconds{ {{- $own }}}[10m]))
+            > on () group_left () 3 * min(avg_over_time(probe_duration_seconds{ {{- $own }}}[10m])
+            and on (broker) min_over_time(probe_success{ {{- $own }}}[10m]) == 1)
           for: 15m
           labels:
             severity: warning

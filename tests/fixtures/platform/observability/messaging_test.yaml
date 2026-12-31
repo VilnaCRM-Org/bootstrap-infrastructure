@@ -207,6 +207,12 @@ tests:
         values: 0.02x20 2x40
       - series: probe_duration_seconds{namespace="observability",job="kafka-exporter",broker="kafka-2"}
         values: 0.02x60
+      - series: probe_success{namespace="observability",job="kafka-exporter",broker="kafka-0"}
+        values: 1x60
+      - series: probe_success{namespace="observability",job="kafka-exporter",broker="kafka-1"}
+        values: 1x60
+      - series: probe_success{namespace="observability",job="kafka-exporter",broker="kafka-2"}
+        values: 1x60
     alert_rule_test:
       - {eval_time: 30m, groupname: kafka, alertname: KafkaBrokerSlow, exp_alerts: []}
       - eval_time: 50m
@@ -226,6 +232,12 @@ tests:
         values: 0.02x20 2x40
       - series: probe_duration_seconds{namespace="observability",job="kafka-exporter",broker="kafka-2"}
         values: 0.02x20 2x40
+      - series: probe_success{namespace="observability",job="kafka-exporter",broker="kafka-0"}
+        values: 1x60
+      - series: probe_success{namespace="observability",job="kafka-exporter",broker="kafka-1"}
+        values: 1x60
+      - series: probe_success{namespace="observability",job="kafka-exporter",broker="kafka-2"}
+        values: 1x60
     alert_rule_test:
       - {eval_time: 55m, groupname: kafka, alertname: KafkaBrokerSlow, exp_alerts: []}
 
@@ -238,8 +250,32 @@ tests:
         values: 0.02x60
       - series: probe_duration_seconds{namespace="observability",job="kafka-exporter",broker="kafka-2"}
         values: 0.02x20 9x2 0.02x37
+      - series: probe_success{namespace="observability",job="kafka-exporter",broker="kafka-0"}
+        values: 1x60
+      - series: probe_success{namespace="observability",job="kafka-exporter",broker="kafka-1"}
+        values: 1x60
+      - series: probe_success{namespace="observability",job="kafka-exporter",broker="kafka-2"}
+        values: 1x60
     alert_rule_test:
       - {eval_time: 30m, groupname: kafka, alertname: KafkaBrokerSlow, exp_alerts: []}
+      - {eval_time: 50m, groupname: kafka, alertname: KafkaBrokerSlow, exp_alerts: []}
+
+  - name: a broker that refuses at once is not the fastest, so nobody is called slow
+    interval: 1m
+    input_series:
+      - series: probe_duration_seconds{namespace="observability",job="kafka-exporter",broker="kafka-0"}
+        values: 0.004x60
+      - series: probe_success{namespace="observability",job="kafka-exporter",broker="kafka-0"}
+        values: 0x60
+      - series: probe_duration_seconds{namespace="observability",job="kafka-exporter",broker="kafka-1"}
+        values: 0.4x60
+      - series: probe_success{namespace="observability",job="kafka-exporter",broker="kafka-1"}
+        values: 1x60
+      - series: probe_duration_seconds{namespace="observability",job="kafka-exporter",broker="kafka-2"}
+        values: 0.4x60
+      - series: probe_success{namespace="observability",job="kafka-exporter",broker="kafka-2"}
+        values: 1x60
+    alert_rule_test:
       - {eval_time: 50m, groupname: kafka, alertname: KafkaBrokerSlow, exp_alerts: []}
 
   - name: brokers whose connections are not timed are reported

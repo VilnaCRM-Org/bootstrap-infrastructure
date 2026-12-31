@@ -181,10 +181,17 @@ def test_nothing_goes_around_the_rules() -> None:
     kept = set(re.findall(r'^ +"(\w+)":', labels["source"], re.MULTILINE))
     tags = steps["store_records"]["metrics"][0]["tags"]
     assert kept == set(tags)
-    assert kept == {"namespace", "container", "level", "event", "reason"} | {
-        "component",
-        "node",
+    sources = re.findall(r'^ +"(\w+)": (.+?),?$', labels["source"], re.MULTILINE)
+    assert dict(sources) == {
+        "namespace": ".namespace",
+        "container": ".container",
+        "level": ".level",
+        "event": 'string(.event) ?? "none"',
+        "reason": 'string(.reason) ?? "none"',
+        "component": 'string(.component) ?? "none"',
+        "node": ".node",
     }
+    assert len(sources) == len(kept)
     assert tags == {key: f"{{{{ {key} }}}}" for key in kept}
     # container_whole needs the place of a line (tests/docker/logs/split_lines.py).
     assert config["sources"]["containers"]["offset_key"] == "offset"
