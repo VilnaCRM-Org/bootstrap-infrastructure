@@ -130,7 +130,7 @@ tests:
   - it: a namespace that Traefik does not watch fails the render
     set: {gateway: {listeners: {app: {namespaces: [other]}}}}
     asserts:
-      - failedTemplate: {errorPattern: "kubernetesGateway.namespaces must be api-gateway, edge, holding-page, other, release-report, website"}
+      - failedTemplate: {errorPattern: "kubernetesGateway.namespaces must be edge, holding-page, other, release-report, website"}
   - it: no environment fails the render
     set: {environment: ""}
     asserts:
