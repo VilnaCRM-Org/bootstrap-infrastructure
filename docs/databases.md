@@ -188,9 +188,9 @@ a second of the new primary.
 make test-platform-databases
 ```
 
-It checks the [versions](#postgresql-19-in-prod), builds a k3d cluster with one node, seals a random password per login with a throwaway key,
+It checks the [versions](#postgresql-19-in-prod), builds a k3d cluster with three nodes, seals a random password per login with a throwaway key,
 installs [Sealed Secrets](platform-tree.md) and this add-on with the values of `local`, and deletes
-the cluster at the end. It needs Docker and about 3 GB of memory. The workflow
+the cluster at the end. It needs Docker and about 4 GB of memory. The workflow
 `databases-e2e.yml` runs it when a file of the two add-ons or of the drills changes. It is not a
 required check. `uv run python ./scripts/platform_databases_e2e.py --only isolation`
 runs one drill.
@@ -204,12 +204,78 @@ runs one drill.
 | `pooler` | PgBouncer is 1.21 or newer and runs with the settings of the values. 15 clients more than it has server connections work with prepared statements while each pauses for 7 seconds; in session mode they would be cut off after 5 (S25.3) |
 | `rights` | `iam_owner` makes tables; `iam_runtime` reads and writes them, but cannot change or empty the one that its owner made append-only, make a table or become the owner |
 | `certificate` | The certificate of another CA goes on and is renewed. A client with `verify-full` gets in on both addresses, the server does not restart, and its pod and volume stay the same |
+| `rollout` | New limits replace three instances while a service writes on both addresses, once with each way to replace the primary. No confirmed row is lost ([the numbers](#when-every-instance-is-replaced)) |
 | `secrets` | Each password is in exactly the Secrets that `databases` names, in a search through all Secrets of the cluster, and there is no Secret of a superuser (S2.3, S25.2) |
 
-What the drills do not prove: backups, which need an object store; more than one instance or Pooler
-pod; Argo CD applying the add-on; the Job `tls-copy` with its rights (the drill `certificate`
+What the drills do not prove: backups, which need an object store; more than one Pooler pod; Argo CD applying the add-on; the Job `tls-copy` with its rights (the drill `certificate`
 writes the Secret itself; the run of 2026-12-27 used the Job); and the copy of the passwords for
 the gateway, which belongs to another add-on ([Databases and logins](#databases-and-logins)).
+
+## When every instance is replaced
+
+A new limit, a new image or a new version of the operator replaces the pods of all instances: first the
+standbys, one at a time, then the primary. For the primary the chart sets `primaryUpdateMethod: switchover`:
+a standby that is new already takes over first. The default of the operator restarts the primary where it is.
+
+Measured on 2026-12-28 on a GitHub runner, and nearly the same in a second run ([run 52388224528](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/runs/52388224528), [the second](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/runs/52395782527)):
+three instances on three nodes, one Pooler pod, one row about every 0.1 seconds in a session of its own.
+
+| The primary | All instances are new after | Longest time without a row, `pg-rw` and `pg-pooler` | Failed | Confirmed rows that are lost |
+| --- | --- | --- | --- | --- |
+| Restarts in place | 38 s | 15.9 s and 15.9 s | 11 of 246 and 93 of 336 | 0 |
+| Hands over (`switchover`) | 49 s | **6.5 s and 6.4 s** | 5 of 391 and 9 of 406 | 0 |
+
+So a service must connect again and repeat a write that failed. Afterwards the primary is another pod than
+before; both addresses follow it.
+
+### When R2 does not answer meanwhile
+
+The old primary sends the rest of its log (WAL) to R2 before it stops, and nobody can write until it has stopped.
+The operator allows an hour for that. The chart allows a minute (`switchoverDelay: 60`); then the old primary
+is stopped at once. The same limit counts at a failover.
+
+**The minute is no hard cap.** When the standby that takes over lacks WAL, it waits until that arrives from the archive, or until an admin
+decides. With an R2 that does not answer this can take longer.
+
+**Keep both settings when you go back to an older version of the chart.** Without `switchover` the primary restarts in place under
+`stopDelay` (default 1,800 s), and with a silent R2 nobody could write for up to 30 minutes.
+
+Measured on 2026-12-29 ([run 52413626355](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/runs/52413626355)) with an archiver that is held still while the primary
+hands over: nobody could write for **71.4 s**, 442 rows were confirmed on `pg-rw` and 450 on `pg-pooler`, and none was lost.
+All instances were new after 117 s, and no segment waited any more on the old primary. The drill has no R2: it shows the
+waiting and the queue, not an upload.
+
+What happens to the last WAL:
+
+- **No confirmed row is lost.** The old primary has written its last checkpoint and sent the WAL to the standbys before it waits for
+  R2. The new primary compares its position with that one, and waits when WAL is missing. Only when the disk is so slow that the checkpoint
+  itself takes longer than the minute, that comparison is gone; then a commit is still on one standby, but maybe not on the new primary.
+- **The segments that R2 does not have stay on the volume of the old primary.** They are sent when it starts again, before it joins as
+  a standby. While R2 still does not answer it does not join, so prod runs with one standby. Writes go on, and
+  `DatabaseArchiveLag` reports the new primary, whose segments wait too.
+- **Do not delete that volume before.** The new primary does not send those segments again, so the archive would have a gap, and a restore to a
+  time after it would need a newer base backup. If the volume is lost, make a base backup at once.
+
+### Where the primary is
+
+Each of the three nodes holds one instance, so after a switchover the primary may be on `main-3`, the node that loses CPU time to its host
+(the alert `NodeCpuMissing`). Look after each rollout, also in the cluster view (Cluster `pg`, `status.currentPrimary`):
+
+```bash
+kubectl get pods -n databases -l cnpg.io/cluster=pg -L cnpg.io/instanceRole -o wide
+```
+
+To move it, an admin of the cluster names a healthy standby on another node. Nobody can write for some seconds, as above, so choose a
+quiet hour:
+
+```bash
+kubectl cnpg promote pg <pod of the standby> -n databases
+```
+
+That needs the [plugin of the operator](https://cloudnative-pg.io/docs/current/kubectl-plugin) and a login that may change the cluster. In prod that
+is the [emergency access](kube-access.md), which nobody has tried yet. Git cannot name the primary.
+
+With one instance, as in test, nobody can take over: the database is away until its pod is back.
 
 ## Connection and memory sizing
 
@@ -242,6 +308,10 @@ Memory of the add-on per environment:
 | Prod (three nodes) | 2.0 GiB | 5.1 GiB |
 
 Measured at rest: about 0.25 GiB with one instance and 0.65 GiB with three.
+
+An instance may use at most 4 CPUs, a Pooler pod 1. On 2026-12-28 the busiest instance used 0.16 at
+rest. A change of a limit [replaces every instance](#when-every-instance-is-replaced). With one
+instance, as in test, there is no Service `pg-ro`.
 
 | | Test | Prod |
 | --- | --- | --- |

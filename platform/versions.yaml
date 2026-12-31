@@ -269,7 +269,7 @@ addons:
       path: platform/addons/databases
       # renovate: datasource=helm registryUrl=https://cloudnative-pg.github.io/charts depName=cloudnative-pg addon=databases
       version: 0.30.0
-      digest: sha256:4fc457e02fa875f443cfb48f5c173d29f72ac962979b0089597c03e202497790
+      digest: sha256:42544fde5e4cdae29a415858b902adbed9150b8cdffd595c23d70490d1938982
     # CloudNativePG 1.31.0, the youngest part.
     released: 2026-12-10
     adopted: 2026-12-24
@@ -436,7 +436,7 @@ addons:
       path: platform/addons/observability
       # renovate: datasource=helm registryUrl=https://victoriametrics.github.io/helm-charts depName=victoria-metrics-operator addon=observability
       version: 0.69.0
-      digest: sha256:46d2581bb2c7fccbe2ad8f42f8611f30259946700ce72df86e65cdd6f1462efc
+      digest: sha256:948ab8395514f70e888b4f6b1fae602a4e0ea99c338adad770d5b68f3892662d
     released: 2026-11-27
     adopted: 2026-12-22
     images:
@@ -683,7 +683,7 @@ addons:
       path: platform/addons/kafka
       upstream: false
       version: 0.1.0
-      digest: sha256:d6942986e903dc36e9937dd1b011eddb4a38265685c54b2d2f4c349ba9533ccd
+      digest: sha256:c5a1294ccc81236e4ce7ef2ee2d266cfae859525717e37705d5f36e525d978ce
     released: 2026-12-03
     adopted: 2026-12-27
     images:
@@ -706,7 +706,7 @@ addons:
       path: platform/addons/valkey
       upstream: false
       version: 0.1.0
-      digest: sha256:a6c178d4f2cf15c7e6e4556aaa67425862667f7299f159c3565a084aa4436a0e
+      digest: sha256:f6c358283c7234361977b8de41357dc47d4643c7162af507aa278e193ca32c62
     released: 2026-12-13
     adopted: 2026-12-27
     images:

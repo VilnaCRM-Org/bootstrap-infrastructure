@@ -563,35 +563,3 @@ workloads:
     object: Deployment/*
     allow: [single-replica]
     reason: Runs only in test, which has one node; PT017 refuses the add-on in prod.
-  # The stores: a change restarts them, so it comes in a pull request of its own.
-  - addon: databases
-    object: Cluster/pg
-    allow: [cpu-limit:postgres, no-spread]
-    reason: &stores >-
-      A change restarts the store. It comes in a pull request of its own, with its own time
-      and way back (specs/cluster-audit-gates).
-  - addon: databases
-    object: ObjectStore/pg
-    allow: [cpu-limit:barman-cloud]
-    reason: *stores
-  - addon: databases
-    object: Pooler/pg-pooler
-    allow: [cpu-limit:pgbouncer, liveness:pgbouncer]
-    reason: *stores
-  - addon: kafka
-    object: StatefulSet/kafka
-    allow: [cpu-limit:kafka, no-spread]
-    reason: *stores
-  - addon: kafka
-    object: StatefulSet/kafka-test/kafka
-    env: test
-    allow: [cpu-limit:kafka]
-    reason: *stores
-  - addon: valkey
-    object: StatefulSet/valkey*
-    allow: [cpu-limit:valkey]
-    reason: *stores
-  - addon: valkey
-    object: StatefulSet/valkey*
-    allow: [no-spread]
-    reason: *stores

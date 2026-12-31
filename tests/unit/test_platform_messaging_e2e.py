@@ -78,11 +78,34 @@ def rendered_policies(_command: str) -> str:
     return "\n---\n".join(json.dumps(item) for item in items)
 
 
+def metadata(time: int, kind: str, **data: Any) -> str:
+    """Return a record as kafka-dump-log.sh prints it."""
+    record = f"payload: {json.dumps({'type': kind, 'version': 0, 'data': data})}"
+    if kind == "LeaderChange":
+        record = f"LeaderChange: {json.dumps(data)}"
+    head = f"| offset: 7 CreateTime: {time} keySize: -1 valueSize: 47 sequence: -1"
+    return f"{head} headerKeys: [] {record}\n"
+
+
+CHANGE = "PARTITION_CHANGE_RECORD"
+# The pause starts at 5000 and takes 2.4 seconds.
+LEADERS = (
+    metadata(100, "TOPIC_RECORD", name=me.STREAM, topicId="a")
+    + metadata(100, "TOPIC_RECORD", name="other", topicId="b")
+    + metadata(4500, CHANGE, partitionId=0, topicId="a", leader=-1)
+    + metadata(6000, "LeaderChange", version=0, leaderId=2)
+    + metadata(7100, CHANGE, partitionId=0, topicId="b", leader=2)
+    + metadata(7200, CHANGE, partitionId=0, topicId="a", leader=2)
+    + metadata(90000, CHANGE, partitionId=0, topicId="a", leader=0)
+)
+
+
 class Cluster:
     """Answers commands and keeps the clock."""
 
     def __init__(self) -> None:
         self.calls: list[str] = []
+        self.error = f"denied by {me.POLICY}"
         self.clock = 0.0
         self.jobs: dict[str, int] = {}
         self.killed = ""
@@ -112,6 +135,9 @@ class Cluster:
             (r"memory.current", str(300 * 1024**2)),
             (r"no-label .*nc -z|9095", 1),
             (r"counts", "counts 6000 0 1 0"),
+            (r"kafka-dump-log", LEADERS),
+            (r"grep producer_send_success", "lines 6000 pause 2400 at 5000\n"),
+            (r"rollout\.done\); awk", "tried 9\nlines 7 pause 3 at 5000\nkept 5 2\n"),
             (r"wc -l", lambda _c: next(self.outbox)),
             (r"grep '\^event-'", "\n".join(f"event-{n}" for n in range(10))),
             (r"must-fail", "org.apache.kafka.common.errors.TimeoutException: x"),
@@ -230,7 +256,7 @@ class Cluster:
             if re.search(pattern, text if "--dry-run" in command else command):
                 value = answer(text) if callable(answer) else answer
                 code, out = (value, "") if isinstance(value, int) else (0, value)
-                error = f"denied by {me.POLICY}" if code else ""
+                error = self.error if code else ""
                 return subprocess.CompletedProcess(list(argv), code, out, error)
         return subprocess.CompletedProcess(list(argv), 0, "", "")
 
@@ -505,6 +531,23 @@ FAILURES = [
     ("valkey-isolation", r"ca.crt get x", "", "without a login works"),
     ("broker", r"nohup", 1, "the producer did not start"),
     ("broker", r"counts", "", "no counts"),
+    ("kafka-rollout", r"rollout\.pid\)", 1, "the producer ended too early"),
+    ("kafka-rollout", r"grep producer_send_success", "", "no pause"),
+    ("kafka-rollout", r"kafka-dump-log", 1, "cannot read the changes of the leaders"),
+    ("kafka-rollout", r"counts", "counts 9 0 0 1", "messages failed during the"),
+    ("valkey-rollout", r"nohup|while ", 1, "the writer of the cache did not start"),
+    ("valkey-rollout", r"\); awk", "", "the writer of the cache has no result"),
+    (
+        *("valkey-rollout", r"-client .*\); awk"),
+        *("tried 9\nlines 0 pause 0 at 5000\nkept 0", "the cache took no key"),
+    ),
+    (
+        *("valkey-rollout", r"notification-service valkey-client .*\); awk"),
+        *(
+            "tried 9\nlines 9 pause 0 at 5000\nkept 8",
+            "the history lost keys in the rollout",
+        ),
+    ),
     ("broker", r"counts", "counts 0 0 0 0", "nothing was written"),
     ("quorum", r"must-fail", "", "with one broker succeeded"),
     ("quorum", r"must-fail", f"{me.NO_ANSWER} 143", "for another reason"),
@@ -641,6 +684,52 @@ def test_no_sealed_secret_of_prod_reaches_the_cluster(
     assert not any("SealedSecret" in text or "AgBx" in text for text in applied)
 
 
+def test_a_rollout_goes_from_no_limit_to_the_limits_of_the_chart(
+    cluster: Cluster, run: Any
+) -> None:
+    pod = {
+        "topologySpreadConstraints": [{"maxSkew": 1}],
+        "containers": [{"resources": {"limits": {"cpu": "2", "memory": "1Gi"}}}],
+    }
+    store = {"kind": "StatefulSet", "spec": {"template": {"spec": pod}}}
+    items = [store, {"kind": "Service", "spec": {}}]
+    applied: list[Any] = []
+
+    def keep(command: str) -> str:
+        text = command.partition("--- input\n")[2]
+        applied.append([json.loads(item) for item in text.split("\n---\n")])
+        return ""
+
+    cluster.add(r"helm template ", "\n---\n".join(json.dumps(item) for item in items))
+    cluster.add(r"apply -f -", keep)
+    me.kafka_rollout_drill(run)
+    (before, service), after = applied
+    assert before["spec"]["template"]["spec"] == {
+        "containers": [{"resources": {"limits": {"memory": "1Gi"}}}]
+    }
+    assert after == [store, service] == items
+    waits = [i for i, call in enumerate(cluster.calls) if "rollout status" in call]
+    start, stop = (
+        next(i for i, call in enumerate(cluster.calls) if text in call)
+        for text in ("--max-messages -1", "kill $(cat")
+    )
+    assert waits[0] < start < waits[1] < stop
+    assert run.evidence[0]["longest_pause"] == pytest.approx(2.4)
+    # Not the other topic, and not what happened long before or after the pause.
+    leaders = ["-0.5 partition 0: -1", "1.0 controller: 2", "2.2 partition 0: 2"]
+    assert run.evidence[0]["leaders_around_it"] == leaders
+    # A service repeats its writes, and the drill allows no failed one.
+    assert "retries=2147483647" in cluster.calls[start]
+
+
+def test_the_producer_of_a_crash_shows_each_write_to_repeat(
+    cluster: Cluster, run: Any
+) -> None:
+    me.broker_drill(run)
+    made = next(call for call in cluster.calls if "nohup" in call)
+    assert "retries" not in made and "--max-messages 6000" in made
+
+
 def test_a_pod_that_is_gone_or_ends_is_not_ready(cluster: Cluster, run: Any) -> None:
     assert me.pod_ready(run, "kafka", "kafka-1")
     ending = json.dumps({"metadata": {"deletionTimestamp": "now"}})
@@ -689,3 +778,50 @@ def test_a_failover_starts_only_when_the_replica_has_the_data(
 def test_the_guide_has_the_command_that_the_drill_runs() -> None:
     guide = (ROOT / "docs/valkey.md").read_text(encoding="utf-8")
     assert f"kafka-0 -- bash -c '{me.REPLAY_HISTORY}'" in guide
+
+
+# The answer of kubectl in run 52532907884, with a shorter command.
+NOT_SENT = (
+    "error: Internal error occurred: error sending request: Post"
+    ' "https://172.18.0.3:10250/exec/notification-service/valkey-client/client'
+    '?command=sh&error=1&output=1": EOF'
+)
+
+
+def test_a_command_that_never_reached_its_container_is_sent_again(
+    cluster: Cluster, run: Any
+) -> None:
+    answers: Any = iter((1, ""))
+
+    def lose_the_first(_command: str) -> Answer:
+        cluster.error = NOT_SENT
+        return next(answers)
+
+    cluster.add(r"rollout\.stop", lose_the_first)
+    me.start_writer(run, "history")
+    sent = [call for call in cluster.calls if "rollout.stop" in call]
+    assert len(sent) == 2
+    assert sent[0] == sent[1]
+    target = ["exec", "-n", "notification-service", "valkey-client"]
+    lost = {"drill": "command not sent", "target": target, "number": 1}
+    assert run.evidence == [lost]
+
+
+def test_a_kubelet_that_stays_silent_is_no_refusal(cluster: Cluster, run: Any) -> None:
+    def silent(_command: str) -> int:
+        cluster.error = NOT_SENT
+        return 1
+
+    cluster.add(r" exec ", silent)
+    with pytest.raises(pt.E2EError, match="took no command in 3 tries: .*EOF"):
+        run.shell("user-service", "valkey-client", "true")
+    assert len(cluster.calls) == me.SENDS
+
+
+def test_an_answer_of_the_container_is_not_asked_for_again(
+    cluster: Cluster, run: Any
+) -> None:
+    cluster.add(r" exec ", 1)
+    assert run.shell("user-service", "valkey-client", "false")[0] is False
+    assert len(cluster.calls) == 1
+    assert run.evidence == []

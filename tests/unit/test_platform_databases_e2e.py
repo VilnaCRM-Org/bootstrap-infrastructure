@@ -31,11 +31,20 @@ TOKENS = {name: f"{name}-" + "p" * 40 for name in LOGINS}
 CONFIG = {**VALUES["pooler"]["parameters"], "pool_mode": "transaction"}
 SESSION = 'second=f\nafter=t\nfirst=true\nnotification "drill" with payload\nend=true\n'
 POOLED = "second=t\nafter=f\nfirst=true\nend=true\n"
+LIMITS = {"cpu": "4", "memory": "1Gi"}
+PG = {
+    "instances": 3,
+    "switchoverDelay": 60,
+    "topologySpreadConstraints": [{"maxSkew": 1}],
+    "resources": {"limits": LIMITS},
+    "plugins": [{"name": "barman-cloud"}],
+}
+ROWS = "".join(f"{host} has {row}\n" for host in de.ADDRESSES for row in (1, 2, 4))
 CHART = (
     '{"apiVersion": "v1", "kind": "Service", "metadata": {"name": "a"}}\n---\n'
     '{"apiVersion": "r/v1", "kind": "ClusterRole", "metadata": {"name": "b"}}\n---\n'
     '{"apiVersion": "postgresql.cnpg.io/v1", "kind": "Cluster",'
-    ' "metadata": {"name": "pg"}}\n---\n'
+    ' "metadata": {"name": "pg"}, "spec": ' + json.dumps(PG) + "}\n---\n"
     '{"apiVersion": "postgresql.cnpg.io/v1", "kind": "Pooler",'
     ' "metadata": {"name": "pg-pooler"}}\n'
 )
@@ -100,6 +109,10 @@ class Cluster:
         self.authority = "of the operator"
         self.certified = False
         self.presented: dict[str, str] = {}
+        self.spec: dict[str, Any] = {}
+        self.specs: list[dict[str, Any]] = []
+        # Segments that wait for the archive: before the rollout, then for each address.
+        self.waiting = iter(("2\n", "0\n", "0\n"))
         self.rules: list[tuple[str, Answer]] = [
             (r"k3d kubeconfig write", self.write_kubeconfig),
             (r"helm template", self.helm),
@@ -109,6 +122,9 @@ class Cluster:
             (r"pg_size_bytes", f"{256 * 1024**2}\n"),
             (r"NOTIFY.*drill host=pg-rw", SESSION),
             (r"NOTIFY.*drill host=pg-pooler", POOLED),
+            (r"get pods .*podRole=instance -o json", self.instances),
+            (r"kill -STOP", self.hang),
+            (r"pg_ls_archive_statusdir", lambda _c: next(self.waiting)),
             (r"get pods -n databases -l", '{"items": [{"metadata": {"name": "p"}}]}'),
             (r"pgbouncer --version", "PgBouncer 1.26.1\nlibevent"),
             (r"SHOW CONFIG", config_rows()),
@@ -116,6 +132,10 @@ class Cluster:
             (r"get secrets --all-namespaces", secret_list({})),
             (r"pg_postmaster_start_time", "2026-12-27 02:50\n"),
             (r"get pods,pvc", PODS),
+            (r"get cluster\.\S+ pg .*-o json", self.server),
+            (r"touch \S+stop", "tried 24\n1000 1\n1100 2\n4600 4\n"),
+            ("' has '", ROWS),
+            ("drill_rollout", ""),
             (r"kubectl .*\bapply .*-f -", self.apply),
             (r"sslrootcert=.*host=(\S+).*verify-full", self.verify),
             (r"SELECT 1$|INSERT|UPDATE|DELETE|SELECT \*", self.statement),
@@ -171,9 +191,27 @@ class Cluster:
                 # The operator loads it into PostgreSQL; the Pooler keeps the old one.
                 if "pg-rw" in self.presented:
                     self.presented["pg-rw"] = self.authority
-            elif self.certified and item["kind"] in SERVERS:
+            if item["kind"] == "Cluster":
+                self.spec = item["spec"]
+                self.specs.append(item["spec"])
+            if self.certified and item["kind"] in SERVERS:
                 self.presented[SERVERS[item["kind"]]] = self.authority
         return ""
+
+    def server(self, _command: str) -> str:
+        """Return the cluster ``pg``, healthy with all its instances."""
+        status = {"phase": "Cluster in healthy state"}
+        ready = {"readyInstances": self.spec.get("instances")}
+        return json.dumps({"spec": self.spec, "status": {**status, **ready}})
+
+    def instances(self, _command: str) -> str:
+        """Return the pods that the operator made from the last cluster."""
+        names = ("postgres", "plugin-barman-cloud")
+        resources = self.spec["resources"]
+        pod = {
+            "spec": {"containers": [{"name": n, "resources": resources} for n in names]}
+        }
+        return json.dumps({"items": [pod] * self.spec["instances"]})
 
     def verify(self, command: str) -> str | int:
         """Let a client in when it trusts what the server presents."""
@@ -182,6 +220,11 @@ class Cluster:
         self.error = "certificate verify failed"
         presented = self.presented.get(found[1])
         return "1\n" if presented and presented in command else 1
+
+    def hang(self, _command: str) -> str:
+        """Hold the archive, so that the writers see the long pause."""
+        self.add(r"touch \S+stop", "tried 24\n1000 1\n1100 2\n67100 4\n")
+        return "stopped\n"
 
     def statement(self, command: str) -> str | int:
         """Give the runtime login the rights that its owner left it."""
@@ -274,6 +317,7 @@ def test_the_whole_run_passes_and_deletes_the_cluster(
     assert drills == {
         *("start", "settings", "floating tags", "isolation", "network"),
         *("session", "pooler", "pool shared", "secrets", "rights", "certificate"),
+        *(name for name, _method, _hangs in de.ROLLOUTS),
     }
     assert "k3d cluster delete pgdrill-1" in cluster.calls[-1]
     assert not (tmp_path / "work").exists()
@@ -510,6 +554,180 @@ def test_a_certificate_that_is_not_taken_over_well_fails(
     cluster.add(pattern, lambda _c: next(given))
     with pytest.raises(pt.E2EError, match=message):
         de.certificate_drill(run, VALUES, OVERLAY)
+
+
+def test_a_rollout_is_measured_with_both_ways_to_replace_the_primary(
+    cluster: Cluster, run: Any
+) -> None:
+    de.rollout_drill(run, VALUES, OVERLAY)
+    methods = [spec["primaryUpdateMethod"] for spec in cluster.specs]
+    assert methods == ["restart"] * 2 + ["switchover"] * 4
+    limits = [spec["resources"]["limits"] for spec in cluster.specs]
+    assert limits == [{"memory": "1Gi"}, LIMITS] * 3
+    spread = ["topologySpreadConstraints" in spec for spec in cluster.specs]
+    assert spread == [False, True] * 3
+    assert not any("plugins" in spec for spec in cluster.specs)
+    assert [(item["drill"], item["address"]) for item in run.evidence] == [
+        (name, address)
+        for name, _method, _hangs in de.ROLLOUTS
+        for address in de.ADDRESSES
+    ]
+    facts = {"acknowledged": 3, "failed": 21, "lost": 0}
+    assert all(facts.items() <= item.items() for item in run.evidence)
+    pauses = [item["longest_pause"] for item in run.evidence]
+    assert pauses == [3.5] * 4 + [66.0] * 2
+
+
+@pytest.mark.parametrize(
+    ("pattern", "answers", "message"),
+    [
+        ("kill -STOP", [""], "p has no archiver"),
+        ("pg_ls_archive", ["0"], "no segment waits for the archive in p"),
+        ("pg_ls_archive", ["1", "1"], "1 segments of p never reached the archive"),
+    ],
+)
+def test_an_archive_that_does_not_hang_or_catch_up_fails(
+    cluster: Cluster, run: Any, pattern: str, answers: list[str], message: str
+) -> None:
+    given = iter(answers)
+    cluster.add(pattern, lambda _c: next(given))
+    with pytest.raises(pt.E2EError, match=message):
+        de.judge_hanging(run, de.hang_archive(run), 60, {"longest_pause": 66.0})
+
+
+@pytest.mark.parametrize(
+    ("pause", "message"),
+    [(6.5, "did not hang, the pause was 6.5 s"), (3600.0, "for 3600.0 s, with 60")],
+)
+def test_the_delay_bounds_the_pause(run: Any, pause: float, message: str) -> None:
+    with pytest.raises(pt.E2EError, match=message):
+        de.judge_hanging(run, "pg-1", 60, {"longest_pause": pause})
+
+
+def test_only_the_archiver_is_stopped(tmp_path: Path) -> None:
+    """Run the script on a copy of /proc, with a kill that writes down its target."""
+    titles = {"7": "postgres: pg: checkpointer ", "9": "postgres: pg: archiver "}
+    for number, title in titles.items():
+        (tmp_path / number).mkdir()
+        (tmp_path / number / "cmdline").write_bytes(title.encode() + b"\0")
+    log = tmp_path / "log"
+    stub = f'kill() {{ echo "$@" >> "{log}"; }}\n'
+    script = stub + de.HANG.replace("/proc/", f"{tmp_path}/")
+    argv = ["bash", "-c", script]
+    found = subprocess.run(
+        argv, capture_output=True, text=True, timeout=30, check=False
+    )
+    assert found.stdout == "stopped\n"
+    assert log.read_text(encoding="utf-8") == "-STOP 9\n"
+
+
+def test_a_rollout_waits_for_the_new_pods(cluster: Cluster, run: Any) -> None:
+    pods = [json.loads(cluster_pods(cpu)) for cpu in ((None,) * 3, ("4", None, "4"))]
+    answers = iter([*map(json.dumps, pods), cluster_pods(("4",) * 3)])
+    cluster.add("podRole=instance", lambda _c: next(answers))
+    found = {"kind": "Cluster", "metadata": {"name": "pg"}, "spec": PG}
+    assert de.replace_cluster(run, found, "restart") == pytest.approx(2)
+
+
+def test_the_pooler_learns_the_new_authority_before_the_rollout(
+    cluster: Cluster, run: Any
+) -> None:
+    answers = iter((1, 1, *("1",) * 9))
+    cluster.add("SELECT 1$", lambda _c: next(answers))
+    de.rollout_drill(run, VALUES, OVERLAY)
+    text = "delete pod -n databases -l cnpg.io/poolerName=pg-pooler"
+    fresh = next(i for i, call in enumerate(cluster.calls) if text in call)
+    first = next(i for i, call in enumerate(cluster.calls) if "INSERT INTO" in call)
+    tries = [i for i, call in enumerate(cluster.calls) if call.endswith("SELECT 1")]
+    assert fresh < tries[0] < tries[2] < first
+
+
+def cluster_pods(limits: Sequence[str | None]) -> str:
+    """Return three instances with these limits; None is no limit at all."""
+    items = []
+    for cpu in limits:
+        resources = {"limits": {"cpu": cpu}} if cpu else {}
+        items.append(
+            {"spec": {"containers": [{"name": "postgres", "resources": resources}]}}
+        )
+    return json.dumps({"items": items})
+
+
+@pytest.mark.parametrize(
+    ("pattern", "answer", "message"),
+    [
+        ("CREATE TABLE drill_rollout", 1, "core cannot make its table"),
+        ("INSERT INTO drill_rollout", 1, "the writer on pg-rw did not start"),
+        (r"touch \S+stop", 1, "the writer on pg-rw did not end"),
+        (r"touch \S+stop", "tried 0\n", "the writer on pg-rw tried only 0 rows"),
+        (r"touch \S+stop", "1000 1\n1100 2\n", "pg-rw tried only 0 rows"),
+        (
+            *(r"touch \S+stop", "tried 90\nlast answer: no TLS\n"),
+            "none of 90 rows got through on pg-rw: (.|\\n)*no TLS",
+        ),
+        ("' has '", 1, "cannot read the rows of pg-rw"),
+        (
+            "' has '",
+            ROWS.replace("pg-rw has 4", ""),
+            "pg-rw lost rows, rollout with restart",
+        ),
+        ("TRUNCATE drill_rollout", 1, "cannot empty the table"),
+    ],
+)
+def test_a_rollout_that_goes_wrong_fails(
+    cluster: Cluster, run: Any, pattern: str, answer: Answer, message: str
+) -> None:
+    cluster.add(pattern, answer)
+    with pytest.raises(pt.E2EError, match=message):
+        de.rollout_drill(run, VALUES, OVERLAY)
+
+
+# A psql that refuses every third row.
+WRITER_STUB = r"""#!/bin/bash
+[ "$PGPASSWORD" = right ] || exit 2
+[ -e "$STATE/broken" ] && echo "no TLS" >&2 && exit 2
+echo "${@: -1}" >> "$STATE/rows"
+[ $(( $(wc -l < "$STATE/rows") % 3 )) != 0 ]
+"""
+
+
+def test_the_writer_notes_only_the_rows_that_the_server_confirmed(
+    tmp_path: Path,
+) -> None:
+    stub = tmp_path / "psql"
+    stub.write_text(WRITER_STUB, encoding="utf-8")
+    stub.chmod(0o755)
+    env = {"PATH": f"{tmp_path}:{os.environ['PATH']}", "STATE": str(tmp_path)}
+    name = f"drill-{os.getpid()}"
+    script = f"{de.WRITER}\nsleep 1"
+
+    def bash(text: str, *args: str) -> str:
+        return subprocess.run(
+            ["bash", "-c", text, "drill", *args],
+            input="right\n",
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=True,
+        ).stdout
+
+    def remove() -> None:
+        for end in ("log", "stop", "done", "last"):
+            Path(f"/tmp/{name}.{end}").unlink()  # noqa: S108
+
+    bash(script, "host=a", name)
+    text = bash(de.STOP, name)
+    remove()
+    tried = int(re.findall(r"^tried (\d+)$", text, re.MULTILINE)[0])
+    rows = [int(row) for row in re.findall(r"^\d{13} (\d+)$", text, re.MULTILINE)]
+    assert tried >= 3
+    assert rows == [row for row in range(1, tried + 1) if row % 3]
+    (tmp_path / "broken").touch()
+    bash(script, "host=a", name)
+    text = bash(de.STOP, name)
+    remove()
+    assert re.fullmatch(r"tried [1-9]\d*\nlast answer: no TLS\n", text)
 
 
 def test_a_failure_shows_every_fault_and_deletes_the_cluster(

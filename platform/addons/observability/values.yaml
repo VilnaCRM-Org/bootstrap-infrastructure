@@ -226,6 +226,18 @@ probes:
       cpu: 500m
       memory: 64Mi
 
+# The time of a new connection from each node to each address of `apiServer.cidrs`, with the
+# image of `probes` (docs/observability.md, "Links between the nodes").
+links:
+  enabled: false
+  resources:
+    requests:
+      cpu: 5m
+      memory: 16Mi
+    limits:
+      cpu: 500m
+      memory: 64Mi
+
 # The grow rule on live numbers (S38.11, docs/runbooks/grow-rule.md): what all pods request
 # against the nodes that are left when one is lost. It needs a ClusterRole that lists the
 # pods of every namespace, which the project of this add-on refuses today: an owner

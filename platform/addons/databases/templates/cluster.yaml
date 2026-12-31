@@ -45,6 +45,23 @@ spec:
     enablePodAntiAffinity: true
     podAntiAffinityType: {{ $cluster.antiAffinity }}
     topologyKey: kubernetes.io/hostname
+  {{- if gt (int $cluster.instances) 1 }}
+  # A standby that is new already takes over before the old primary restarts. In the drill
+  # nobody could write for 6 seconds; with a restart in place, for 16 (docs/databases.md).
+  primaryUpdateMethod: switchover
+  # How long the old primary may take to stop, with the rest of its log sent to R2. The
+  # default is an hour, and nobody can write meanwhile when R2 does not answer.
+  switchoverDelay: 60
+  # Required above, and said once more for the audit: soft, so it never holds a pod back.
+  topologySpreadConstraints:
+    - maxSkew: 1
+      topologyKey: kubernetes.io/hostname
+      whenUnsatisfiable: ScheduleAnyway
+      labelSelector:
+        matchLabels:
+          cnpg.io/cluster: pg
+          cnpg.io/podRole: instance
+  {{- end }}
   resources:
     {{- toYaml $cluster.resources | nindent 4 }}
   {{- if $cluster.certificate.enabled }}
@@ -205,6 +222,14 @@ spec:
           image: {{ include "databases.image" .Values.pooler.image }}
           resources:
             {{- toYaml .Values.pooler.resources | nindent 12 }}
+          # The operator sets only the readiness probe, also on this port.
+          livenessProbe:
+            tcpSocket:
+              port: 5432
+            initialDelaySeconds: 10
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 6
           # The operator always sets the same. Here the check of the add-ons can see it.
           securityContext:
             runAsNonRoot: true

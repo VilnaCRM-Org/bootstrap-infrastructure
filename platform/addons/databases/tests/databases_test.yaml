@@ -76,6 +76,11 @@ tests:
       - equal: {path: spec.enablePDB, value: true}
       - equal: {path: spec.postgresql.synchronous, value: {method: any, number: 1, dataDurability: required}}
       - equal: {path: spec.affinity.podAntiAffinityType, value: required}
+      - equal: {path: "spec.topologySpreadConstraints[0].whenUnsatisfiable", value: ScheduleAnyway}
+      - equal: {path: spec.resources.limits.cpu, value: "4"}
+      - equal: {path: spec.primaryUpdateMethod, value: switchover}
+      - equal: {path: spec.switchoverDelay, value: 60}
+      - notExists: {path: spec.managed.services}
       - equal: {path: 'metadata.annotations["argocd.argoproj.io/sync-options"]', value: "Prune=false,Delete=false"}
   - it: the first release of a major version needs a decision, also in prod
     values: [../values.yaml, ../values-prod.yaml, on.yaml]
@@ -115,6 +120,22 @@ tests:
     asserts:
       - failedTemplate: {errorPattern: must be less than cluster.instances}
 
+  - it: test has no standby, so it has no address of one and nothing to spread
+    values: [../values.yaml, ../values-test.yaml, on.yaml]
+    template: templates/cluster.yaml
+    documentSelector: {path: kind, value: Cluster}
+    asserts:
+      - equal: {path: spec.managed.services.disabledDefaultServices, value: [ro]}
+      - notExists: {path: spec.topologySpreadConstraints}
+      - notExists: {path: spec.primaryUpdateMethod}
+      - notExists: {path: spec.switchoverDelay}
+  - it: the kubelet restarts a pooler that no longer accepts a connection
+    values: [../values.yaml, ../values-prod.yaml, on.yaml]
+    template: templates/cluster.yaml
+    documentSelector: {path: kind, value: Pooler}
+    asserts:
+      - equal: {path: "spec.template.spec.containers[0].livenessProbe.tcpSocket.port", value: 5432}
+      - equal: {path: "spec.template.spec.containers[0].resources.limits.cpu", value: "1"}
   - it: two instances may share the only node of test for a dry run
     values: [../values.yaml, ../values-test.yaml, on.yaml]
     set: {cluster.instances: 2, cluster.antiAffinity: preferred}

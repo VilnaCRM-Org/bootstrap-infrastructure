@@ -38,6 +38,10 @@ tests:
           path: spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution[0].topologyKey
           value: kubernetes.io/hostname
         template: templates/statefulset.yaml
+      - equal: {path: "spec.template.spec.topologySpreadConstraints[0].whenUnsatisfiable", value: ScheduleAnyway}
+        template: templates/statefulset.yaml
+      - equal: {path: "spec.template.spec.containers[0].resources.limits.cpu", value: 4500m}
+        template: templates/statefulset.yaml
       - equal: {path: spec.maxUnavailable, value: 1}
         template: templates/pdb.yaml
       - matchRegex: {path: 'data["server.properties"]', pattern: "(?m)^default.replication.factor=3$"}
@@ -69,6 +73,8 @@ tests:
       - equal: {path: metadata.namespace, value: kafka-test}
         template: templates/statefulset.yaml
       - notExists: {path: spec.template.spec.affinity}
+        template: templates/statefulset.yaml
+      - notExists: {path: spec.template.spec.topologySpreadConstraints}
         template: templates/statefulset.yaml
       - equal: {path: 'spec.ingress[0].from[0].namespaceSelector.matchLabels["vilna.io/env"]', value: test}
         template: templates/networkpolicy.yaml

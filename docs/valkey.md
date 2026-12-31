@@ -14,6 +14,10 @@ is on in test and prod; [Turn it on](#turn-it-on) has the order.
 
 Test has one pod per store and no Sentinel.
 
+A pod of the cache or the history may use at most 2 CPUs and a Sentinel 2.3. On 2026-12-28 the
+busiest ones used 0.17 and 0.23 at rest. A change of a limit restarts all pods (the last row of
+[Drills](#drills)); in test the cache is empty afterwards.
+
 - Only TLS works, on 6379 (Sentinel: 26379). Every service has its own user and password; the
   user `default` is off.
 - A full store **refuses writes** (`noeviction`). An evicted lockout counter would let an
@@ -273,6 +277,7 @@ Measured on 2026-12-24 on a GitHub runner ([run 51480668220](https://github.com/
 | The history restarts | The data is kept |
 | Both volumes of the history are lost | 10 of 10 events are back from Kafka after 46.1 s, with the command above; the read marks are gone |
 | The replica of the history is promoted | Writes work 0.4 s after the command; the key is kept |
+| New limits restart the cache, the history and the Sentinels at the same time, while a service writes to each store (2026-12-28, [run 52388224682](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/runs/52388224682)) | All pods are new after 110.6 s. The cache took no write for 8 s and refused 21 of 507, the history 6 s and 2 of 555. **No confirmed key is lost** |
 
 The drills `valkey-metrics` and `valkey-login` came later; their results are in [Metrics](#metrics) and
 [The login of the gateway](#the-login-of-the-gateway).

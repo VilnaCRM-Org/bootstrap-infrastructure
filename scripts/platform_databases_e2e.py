@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Drills of the add-on databases on a disposable k3d cluster (S2.3, S25.1 to S25.3).
 
-It creates a cluster with one node and a throwaway sealing key, seals one random
+It creates a cluster with three nodes and a throwaway sealing key, seals one random
 password per login, installs Sealed Secrets and the add-on with the values of ``local``
 and checks what the plan promises:
 
@@ -14,10 +14,12 @@ and checks what the plan promises:
 * ``session``: the gateway has a real session on ``pg-rw`` and none through the Pooler;
 * ``pooler``: PgBouncer shares its connections by transaction, with prepared statements;
 * ``rights``: the runtime login of the gateway has only the rights that its owner gives;
+* ``rollout``: new limits restart three instances while a service writes, once with each
+  way to replace the primary, and the drill measures how long nobody can write;
 * ``certificate``: a certificate of another authority goes on and is renewed while no
   instance restarts, and a client can verify both addresses with that authority.
 
-It needs Docker and about 3 GB of memory. The cluster is always deleted, except with
+It needs Docker and about 4 GB of memory. The cluster is always deleted, except with
 ``--keep``. The drills print no password and put none into a Secret: a client gets it on
 its standard input. The results go to ``.artifacts/platform-databases/evidence.json``.
 """
@@ -155,6 +157,51 @@ DENIED = (
     "SET ROLE iam_owner",
 )
 NO_RIGHT = re.compile("permission denied|must be owner")
+# $1 is the connection and $2 the address. Every row gets its own session. A line of
+# the log is the time in milliseconds and the row that the server confirmed; the log is
+# there from the start, so an empty one means that no row got through.
+WRITER = r"""
+IFS= read -r PGPASSWORD; export PGPASSWORD PGCONNECT_TIMEOUT=2
+rm -f "/tmp/$2".*
+: > "/tmp/$2.log"
+(
+  n=0
+  while [ ! -e "/tmp/$2.stop" ]; do
+    n=$((n + 1))
+    row="INSERT INTO drill_rollout VALUES ('$2', $n)"
+    timeout 5 psql -XAtq -v ON_ERROR_STOP=1 "$1" -c "$row" 2> "/tmp/$2.last" \
+      && echo "$(date +%s%3N) $n" >> "/tmp/$2.log"
+    sleep 0.1
+  done
+  echo "$n" > "/tmp/$2.done"
+) > /dev/null 2>&1 &
+"""
+STOP = """
+touch "/tmp/$1.stop"
+until [ -e "/tmp/$1.done" ]; do sleep 0.2; done
+echo "tried $(cat "/tmp/$1.done")"
+cat "/tmp/$1.log"
+echo "last answer: $(cat "/tmp/$1.last")"
+"""
+# A writer that tried less proves nothing about a rollout.
+MIN_TRIED = 20
+# How the operator may replace the primary, and whether the archive hangs meanwhile.
+ROLLOUTS = (
+    ("rollout with restart", "restart", False),
+    ("rollout with switchover", "switchover", False),
+    ("rollout with switchover and a hanging archive", "switchover", True),
+)
+# Stops the archiver of the primary where it is, like an archive that never answers.
+HANG = r"""
+for file in /proc/[0-9]*/cmdline; do
+  IFS= read -r -d "" title < "$file"
+  if [[ "$title" == postgres:*archiver* ]]; then
+    id="${file#/proc/}"
+    kill -STOP "${id%/cmdline}" && echo stopped
+  fi
+done 2> /dev/null
+"""
+WAITING = "SELECT count(*) FROM pg_ls_archive_statusdir() WHERE name LIKE '%.ready'"
 SETTINGS = (
     "data_checksums",
     "io_method",
@@ -682,6 +729,167 @@ def certificate_drill(
     run.record("certificate", unchanged=len(after))
 
 
+def three_instances(run: Run, overlay: dict[str, Any]) -> dict[str, Any]:
+    """Return the cluster ``pg`` with the instances of prod, without its backup."""
+    what = ("get", "cluster.postgresql.cnpg.io", "pg", "-n", SPACE)
+    certified = "certificates" in run.kube.json(*what)["spec"]
+    cluster = {**overlay["cluster"], "certificate": {"enabled": certified}}
+    cluster |= {"instances": 3, "synchronousStandbys": 1, "antiAffinity": "required"}
+    # The chart gives no standbys without a backup, so it is taken out only here.
+    pair = dict.fromkeys(("crt", "key"), "unused")
+    sealed = dict.fromkeys(("id", "secret", "sse-key"), "unused")
+    endpoint = "https://drill.invalid"
+    more = {
+        "cluster": cluster,
+        "backup": {"endpoint": endpoint, "encryptedCredentials": sealed},
+        "plugin": {"encryptedTls": {"server": pair, "client": pair}},
+    }
+    items = render(run, SPACE, {**overlay, **more})
+    found = next(item for item in items if item["kind"] == "Cluster")
+    del found["spec"]["plugins"]
+    return found
+
+
+def unlimited(cluster: Mapping[str, Any]) -> dict[str, Any]:
+    """Return the cluster as it was before the limit of the CPU and the spread."""
+    found: dict[str, Any] = json.loads(json.dumps(cluster))
+    del found["spec"]["topologySpreadConstraints"]
+    del found["spec"]["resources"]["limits"]["cpu"]
+    return found
+
+
+def replace_cluster(run: Run, cluster: Mapping[str, Any], method: str) -> float:
+    """Apply the cluster and return the seconds until every instance is a new one."""
+    spec: dict[str, Any] = {**cluster["spec"], "primaryUpdateMethod": method}
+    count, limit = int(spec["instances"]), spec["resources"]["limits"].get("cpu")
+    start = run.now()
+    server_apply(run, [{**cluster, "spec": spec}])
+
+    def rolled() -> bool:
+        argv = ("-n", SPACE, "-l", "cnpg.io/cluster=pg,cnpg.io/podRole=instance")
+        limits = [
+            container["resources"].get("limits", {}).get("cpu")
+            for pod in run.kube.json("get", "pods", *argv)["items"]
+            for container in pod["spec"]["containers"]
+            if container["name"] == "postgres"
+        ]
+        what = ("get", "cluster.postgresql.cnpg.io", "pg", "-n", SPACE)
+        status = run.kube.json(*what)["status"]
+        healthy = status["phase"] == "Cluster in healthy state"
+        ready = status.get("readyInstances") == count
+        return healthy and ready and limits == [limit] * count
+
+    wait_for(run, f"the rollout with {method}", rolled, run.kube.timeout)
+    return round(run.now() - start, 1)
+
+
+def written_rows(
+    run: Run, values: Mapping[str, Any], login: str, address: str
+) -> dict[str, Any]:
+    """Stop a writer and compare its log with the rows that are there."""
+    done, text = client(run, values, login, STOP, address)
+    expect(done, f"the writer on {address} did not end: {text}")
+    lines = re.findall(r"^(\d+) (\d+)$", text, re.MULTILINE)
+    found = re.search(r"^tried (\d+)$", text, re.MULTILINE)
+    tried = int(found[1]) if found else 0
+    few = f"the writer on {address} tried only {tried} rows: {text[-1500:]}"
+    expect(tried >= MIN_TRIED, few)
+    none = f"none of {tried} rows got through on {address}: {text[-1500:]}"
+    expect(len(lines) > 1, none)
+    target = connection(login, DIRECT, place(values, login).database)
+    sql = "SELECT address || ' has ' || id FROM drill_rollout"
+    done, rows = client(run, values, login, PSQL, target, sql)
+    expect(done, f"cannot read the rows of {address}: {rows}")
+    kept = set(re.findall(rf"^{address} has (\d+)$", rows, re.MULTILINE))
+    times = [int(time) for time, _row in lines]
+    pauses = [after - before for before, after in zip(times, times[1:])]
+    return {
+        "acknowledged": len(lines),
+        "failed": tried - len(lines),
+        "lost": len({row for _time, row in lines} - kept),
+        "longest_pause": max(pauses) / 1000,
+    }
+
+
+def restart_pooler(run: Run) -> None:
+    """Start the Pooler again.
+
+    ``certificate`` gave the servers another authority. A running Pooler keeps the one
+    of its start and refuses them. In prod a renewed certificate has the same authority.
+    """
+    selector = ("-l", f"cnpg.io/poolerName={POOLER}")
+    run.kube.run("delete", "pod", "-n", SPACE, *selector)
+    wait_ready(run, SPACE, f"deployment/{POOLER}", condition="condition=Available")
+
+
+def start_writer(run: Run, values: Mapping[str, Any], login: str, address: str) -> None:
+    """Write rows in the background once the address lets the login in."""
+    target = connection(login, address, place(values, login).database)
+
+    def enters() -> bool:
+        return client(run, values, login, PSQL, target, "SELECT 1")[0]
+
+    wait_for(run, f"a connection to {address} before the rollout", enters, 60)
+    done, text = client(run, values, login, WRITER, target, address)
+    expect(done, f"the writer on {address} did not start: {text}")
+
+
+def instance_sql(run: Run, pod: str, sql: str) -> str:
+    """Ask one instance over its local socket."""
+    argv = ("exec", "-n", SPACE, pod, "-c", "postgres", "--")
+    return run.kube.run(*argv, "psql", "-XAtq", "-c", sql).strip()
+
+
+def hang_archive(run: Run) -> str:
+    """Let the archive of the primary hang with one segment, and return its pod."""
+    argv = ("-n", SPACE, "-l", "cnpg.io/cluster=pg,cnpg.io/instanceRole=primary")
+    pod = str(run.kube.json("get", "pods", *argv)["items"][0]["metadata"]["name"])
+    inside = ("exec", "-n", SPACE, pod, "-c", "postgres", "--", "bash", "-c", HANG)
+    expect(run.kube.run(*inside).strip() == "stopped", f"{pod} has no archiver")
+    instance_sql(run, pod, "SELECT pg_switch_wal()")
+    waiting = int(instance_sql(run, pod, WAITING))
+    expect(waiting > 0, f"no segment waits for the archive in {pod}")
+    return pod
+
+
+def judge_hanging(run: Run, pod: str, delay: int, facts: Mapping[str, Any]) -> None:
+    """The old primary holds the writes back for its delay, and sends the rest later."""
+    pause = facts["longest_pause"]
+    expect(pause > delay, f"the archive did not hang, the pause was {pause} s")
+    expect(pause < 2 * delay, f"nobody could write for {pause} s, with {delay} s set")
+    left = int(instance_sql(run, pod, WAITING))
+    expect(left == 0, f"{left} segments of {pod} never reached the archive")
+
+
+def rollout_drill(run: Run, values: Mapping[str, Any], overlay: dict[str, Any]) -> None:
+    """New limits restart three instances while a service writes on both addresses."""
+    login = min(owners(values).values())
+    own = place(values, login).database
+    cluster = three_instances(run, overlay)
+    target = connection(login, DIRECT, own)
+    table = "CREATE TABLE drill_rollout (address text, id int)"
+    done, text = client(run, values, login, PSQL, target, table)
+    expect(done, f"{login} cannot make its table: {text}")
+    restart_pooler(run)
+    for name, method, hangs in ROLLOUTS:
+        replace_cluster(run, unlimited(cluster), method)
+        for address in ADDRESSES:
+            start_writer(run, values, login, address)
+        run.deps.sleep(10.0)
+        old = hang_archive(run) if hangs else ""
+        seconds = replace_cluster(run, cluster, method)
+        run.deps.sleep(5.0)
+        for address in ADDRESSES:
+            facts = written_rows(run, values, login, address)
+            run.record(name, address=address, seconds=seconds, **facts)
+            expect(facts["lost"] == 0, f"{address} lost rows, {name}: {facts}")
+            if hangs:
+                judge_hanging(run, old, cluster["spec"]["switchoverDelay"], facts)
+        clean = (PSQL, connection(login, DIRECT, own), "TRUNCATE drill_rollout")
+        done, text = client(run, values, login, *clean)
+        expect(done, f"cannot empty the table: {text}")
+
+
 Drill = Callable[[Run, Mapping[str, Any], dict[str, Any]], None]
 DRILLS: tuple[tuple[str, Drill], ...] = (
     ("settings", settings_drill),
@@ -691,6 +899,8 @@ DRILLS: tuple[tuple[str, Drill], ...] = (
     ("pooler", pooler_drill),
     ("rights", rights_drill),
     ("certificate", certificate_drill),
+    # Three instances from here on.
+    ("rollout", rollout_drill),
     # Last, so that it also sees what the other drills and the operator left behind.
     ("secrets", secrets_drill),
 )
@@ -740,7 +950,7 @@ def execute(cfg: pt.E2EConfig, deps: pt.Deps, only: Sequence[str]) -> None:
     (cfg.repo / ARTIFACT_DIR / "evidence.json").unlink(missing_ok=True)
     try:
         state.tools = pt._install_tools(cfg, deps)
-        pt._create_cluster(cfg, deps, state, pt._node_image(cfg.repo, cfg.cluster))
+        pme.create_cluster(cfg, deps, state, "")
         kubeconfig = str(cfg.kubeconfig)
         kube = pt.Kube(state.tools["kubectl"], kubeconfig, deps.runner, cfg.timeout)
         kube = replace(kube, sleep=deps.sleep, monotonic=deps.monotonic)
