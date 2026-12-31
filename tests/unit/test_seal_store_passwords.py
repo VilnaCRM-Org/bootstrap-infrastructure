@@ -249,7 +249,7 @@ def connection(monkeypatch: pytest.MonkeyPatch, answer: Any) -> None:
             return answer
 
         def close(self) -> None:
-            pass
+            """Nothing to close: the answer is made up."""
 
     monkeypatch.setattr(ss.http.client, "HTTPSConnection", Connection)
 
