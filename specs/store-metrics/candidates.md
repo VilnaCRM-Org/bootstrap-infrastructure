@@ -36,4 +36,4 @@ the brokers and servers would also need a new rule and a new `mask` version.
 | Valkey | `Short read or OOM loading DB. Unrecoverable error, aborting now.` | The pod cannot start: broken file or memory |
 | Valkey | `Fatal error loading the DB, check server logs. Exiting.` | The pod cannot start |
 | Valkey | `Over client maxmemory after evicting all evictable clients` | Clients use more memory than allowed |
-| Valkey | `Error trying to save the DB, can't exit.` | A restart hangs on a full or broken disk |
+| Valkey | `Error accepting a client connection: *` | A TLS connection that fails. Probably the steady warnings of all pods, from our own TCP probe; the address behind the text is not written |

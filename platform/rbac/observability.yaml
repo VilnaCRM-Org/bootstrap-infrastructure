@@ -392,25 +392,25 @@ test: &test
     metadata: {name: observability-scrape, namespace: logs}
     roleRef: *targets-ref
     subjects: *vmagent
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata: {name: observability-scrape, namespace: kafka-test}
+    rules: *targets
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata: {name: observability-scrape, namespace: kafka-test}
+    roleRef: *targets-ref
+    subjects: *vmagent
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata: {name: observability-scrape, namespace: valkey-test}
+    rules: *targets
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata: {name: observability-scrape, namespace: valkey-test}
+    roleRef: *targets-ref
+    subjects: *vmagent
 # As in test, without the targets edge and cloudflared and without the crm.
-  - apiVersion: rbac.authorization.k8s.io/v1
-    kind: Role
-    metadata: {name: observability-scrape, namespace: kafka-test}
-    rules: *targets
-  - apiVersion: rbac.authorization.k8s.io/v1
-    kind: RoleBinding
-    metadata: {name: observability-scrape, namespace: kafka-test}
-    roleRef: *targets-ref
-    subjects: *vmagent
-  - apiVersion: rbac.authorization.k8s.io/v1
-    kind: Role
-    metadata: {name: observability-scrape, namespace: valkey-test}
-    rules: *targets
-  - apiVersion: rbac.authorization.k8s.io/v1
-    kind: RoleBinding
-    metadata: {name: observability-scrape, namespace: valkey-test}
-    roleRef: *targets-ref
-    subjects: *vmagent
 local:
   - *victoria-metrics-operator-role
   - *victoria-metrics-operator-binding
