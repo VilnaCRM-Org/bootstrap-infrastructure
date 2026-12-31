@@ -327,14 +327,28 @@ def platform_problems(lines: list[Line], found: list[dict[str, Any]]) -> list[st
             result.append(
                 f"{line.namespace}: not {line.record} but {kept} of {line.text}"
             )
-        if record and (record.get("withheld") == "no start") != first(lines, number):
-            result.append(f"{line.namespace}: a wrong withheld of {line.text}")
+        if record:
+            result += wrong_origin(record, line, first(lines, number))
     if not {"no start"} & {record.get("withheld") for record in found}:
         result.append("no first line of a file has a record")
     starts = [item for item in found if item["container"].startswith(FIRST)]
     if not starts or any(item.get("withheld") != "no start" for item in starts):
         result.append("a hostile first line did not go the way of a first line")
     return result
+
+
+def wrong_origin(record: dict[str, Any], line: Line, start: bool) -> list[str]:
+    """What a record says wrongly about the file of its line and its place in it."""
+    checks = {
+        "container": record.get("container") == line.container,
+        "stream": record.get("stream") == line.stream,
+        "withheld": (record.get("withheld") == "no start") == start,
+    }
+    return [
+        f"{line.namespace}: a wrong {name} of {line.text}"
+        for name, right in checks.items()
+        if not right
+    ]
 
 
 def first(lines: list[Line], number: int) -> bool:
