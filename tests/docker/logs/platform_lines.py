@@ -9,7 +9,13 @@ from __future__ import annotations
 
 import json
 import re
+import sys
+from pathlib import Path
 from typing import Any, NamedTuple
+
+ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT / "scripts"))
+import platform_log_own  # noqa: E402
 
 ANY_ERROR = "error: *"
 # An invented word that stands for a secret, and one of digits only.
@@ -471,12 +477,43 @@ LINES = (
     # A program that says no level.
     Line("cluster-view", "radar", f"{WORD} signed in", None),
 )
+
+
+def quiet() -> list[Line]:
+    """What each script of ours writes to stdout when it succeeds, out of its source."""
+    found = []
+    for script in platform_log_own.scripts_of(ROOT):
+        addon = script.relative_to(ROOT / "platform/addons").parts[0]
+        # Its Job runs beside the databases.
+        namespace = "databases" if addon == "restore-drill" else addon
+        for text in sorted(platform_log_own.quiet_rows(script)):
+            said = text.replace("*", WORD)
+            found.append(Line(namespace, script.stem, said, None, "stdout"))
+    return found
+
+
 # The collector never reads its own log, and a tenant without a yes stays closed.
 CLOSED = (
     Line("logs", "vector", f"2026-12-31T02:27:00.123456Z ERROR vector: {WORD}", None),
     Line("core-service", "app", json.dumps({"level": "error"}), None),
     Line("kafka-evil", "kafka", f"{LOG4J} ERROR {WORD} ({SENTRY})", None),
     Line("default", "copy", "error: the run broke (KeyError)", None),
+    # As they are in prod. No success is a failure.
+    Line(
+        "databases",
+        "tls-copy",
+        "tls-copy: the certificate in databases/pg is up to date",
+        None,
+        "stdout",
+    ),
+    Line(
+        "databases",
+        "standby-repair",
+        "standby-repair: nothing to do, all instances are ready",
+        None,
+        "stdout",
+    ),
+    *quiet(),
 )
 
 

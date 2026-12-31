@@ -54,7 +54,7 @@ TEXTS = (OURS, GATEWAY)
 EVENT = "a registration could not be stored"
 FIXED = {
     "kind": "safe",
-    "mask": "4",
+    "mask": "5",
     "node": "node-test",
     "container": "app",
     "stream": "stdout",

@@ -91,6 +91,7 @@ RULES = {
     "2": "17a2eb404daba13f3b980db29b01d7fffbe1cb6b5d7d5169ccaee26c19ddd8ae",
     "3": "d5e285854821a99a356cbb7180d86c217c0fe042043d4852d19bb436b54b96c7",
     "4": "607db384ce954d4e641fcdb79b7d0b19395d60f93d556465d182127eaf00e607",
+    "5": "447e91de97f43129717b13455b86d3d360b06f7e74434f3eba814a42745d80ec",
 }
 STEPS = ("container_whole", "container_lines", "safe_lines")
 

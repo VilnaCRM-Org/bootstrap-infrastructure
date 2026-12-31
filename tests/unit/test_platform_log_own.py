@@ -222,6 +222,65 @@ def test_a_line_in_several_parts_is_not_known(line: str, rows: set[own.Row]) -> 
     assert own.python_rows(ast.parse(line), set()) == rows
 
 
+def test_the_quiet_texts_of_a_script_are_found(tmp_path: Path) -> None:
+    code = tmp_path / "a.py"
+    code.write_text(SOURCE, encoding="utf-8")
+    assert own.quiet_rows(code) == {
+        "all is good",
+        "PASS *: * rows",
+        "drill passed",
+        "drill FAILED",
+        "*",
+    }
+    shell = tmp_path / "a.sh"
+    shell.write_text(SHELL, encoding="utf-8")
+    assert {"all is good", "secret=*"} <= own.quiet_rows(shell)
+    assert not own.quiet_rows(shell) & {"cannot read * of *", "the ACL * stays"}
+
+
+LISTED = {
+    text: re.escape(text).replace(r"\*", ".*")
+    for kind, text in own.rows_of(ROOT)[0]
+    if kind == "sentence"
+}
+
+
+def _sentence(stream: str, text: str) -> str | None:
+    """The row that the collector writes for a line of a script, as in `safe_lines`."""
+    if stream != "stderr" and not text.startswith("FAIL"):
+        return None
+    found = [row for row, form in LISTED.items() if re.fullmatch(form, text)]
+    return max(found, key=len, default=None)
+
+
+def test_no_success_of_a_script_is_a_failure_in_the_records() -> None:
+    """Seen live on 2026-12-31: `tls-copy: *` stood for a copy that went well."""
+    collector = (ROOT / "platform/addons/logs/files/collect.yaml").read_text("utf-8")
+    rule = 'entry == {} && (line.stream == "stderr" || starts_with(text, "FAIL")) &&'
+    assert collector.count(rule) == 1
+    scripts = own.scripts_of(ROOT)
+    quiet = {row.replace("*", "x") for path in scripts for row in own.quiet_rows(path)}
+    assert "tls-copy: the certificate in x is up to date" in quiet
+    assert "standby-repair: the operator rebuilds x" in quiet
+    assert not [text for text in quiet if _sentence("stdout", text)]
+    # The stream decides: the same words on stderr would be one.
+    assert [text for text in quiet if _sentence("stderr", text)]
+    assert _sentence("stderr", "tls-copy: x has no key") == "tls-copy: *"
+    # A round that went well goes to stderr in one script.
+    assert _sentence("stderr", "user-service: written") is None
+
+
+def test_every_failure_on_stdout_starts_with_fail() -> None:
+    """Else the collector takes it for a success. One is left out, and says why."""
+    late = {
+        row
+        for path in own.scripts_of(ROOT)
+        for row in own.quiet_rows(path)
+        if "FAIL" in row
+    }
+    assert late == {"restore drill FAILED"} <= own.LEFT_OUT
+
+
 def test_a_longer_row_stands_for_the_shorter_one(tmp_path: Path) -> None:
     folder = tmp_path / "platform/addons/one/files"
     folder.mkdir(parents=True)

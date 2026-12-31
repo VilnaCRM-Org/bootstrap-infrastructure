@@ -130,6 +130,7 @@ SHELL_PRINTF = re.compile(r"\bprintf '(?P<text>[^'\\]*)\\n' .*>&2")
 SHELL_PROBLEM = re.compile(rf"\bproblem {SHELL_TEXT}")
 # What makes a line of a script a failure, in whatever form it is written.
 SHELL_FAILS = re.compile(r""">&2|/dev/stderr|\becho .FAIL(?!.*>&2)|\bproblem ["'$]""")
+SHELL_QUIET = re.compile(r'\becho "((?:[^"\\]|\\.)*)"(?!\s*>&2)')
 SHELL_COMMENT = re.compile(r"^\s*#.*", re.MULTILINE)
 SHELL_VALUE = re.compile(r'\\?"?(?:\$\{[^}"]+\}|\$\w+)\\?"?|%s')
 
@@ -299,6 +300,34 @@ def shell_rows(source: str) -> set[Row]:
         if len(found) < len(SHELL_FAILS.findall(line)):
             rows.add(("sentence", line.strip()))
     return rows
+
+
+def printed(tree: ast.AST) -> list[str]:
+    """The texts of each ``print`` without a file, so to stdout."""
+    given = values(tree)
+    calls = [node for node in ast.walk(tree) if isinstance(node, ast.Call)]
+    prints = [node for node in calls if ast.unparse(node.func) == "print"]
+    said = []
+    for node in prints:
+        if node.args and "file" not in {k.arg for k in node.keywords}:
+            first = node.args[0]
+            for way in given.get(ast.unparse(first), [first]):
+                said += texts(way)
+    return said
+
+
+def quiet_rows(path: Path) -> set[str]:
+    """What a script writes to stdout without FAIL in front, so what is no failure.
+
+    Lines that a shell script writes into a file are among them. They do no harm here.
+    """
+    source = path.read_text(encoding="utf-8")
+    if path.suffix == ".py":
+        said = printed(ast.parse(source))
+    else:
+        found = [m[1] for m in SHELL_QUIET.finditer(source)]
+        said = [SHELL_VALUE.sub("*", re.sub(r"\$\(.*", "*", t)) for t in found]
+    return {text for text in said if not text.startswith("FAIL")}
 
 
 def scripts_of(root: Path) -> list[Path]:

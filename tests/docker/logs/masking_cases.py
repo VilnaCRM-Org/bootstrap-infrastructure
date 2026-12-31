@@ -651,7 +651,7 @@ def judged(
     pod: str = USER_POD,
 ) -> Any:
     """A case that names what must be gone from the record and what must be there."""
-    checks = ["text = encode_json(.)", 'assert_eq!(.mask, "4")']
+    checks = ["text = encode_json(.)", 'assert_eq!(.mask, "5")']
     checks += [f"assert!(!contains(text, {quoted(part)}), text)" for part in gone]
     checks += [f"assert!(contains(text, {quoted(part)}), text)" for part in stay]
     return case(name, line, pod, checks)
