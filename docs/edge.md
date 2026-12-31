@@ -590,7 +590,7 @@ needs that policy removed by hand first.
    Traefik and for its chart. Check that the release supports the installed Gateway
    API version; upgrade the CRDs first when it needs a newer one.
 2. Update the pins of `edge` in `platform/versions.yaml`. Both releases must be 14
-   days old; delete the entry of `edge` in `age_waivers` if it is still there
+   days old. This also ends the use of the old age waiver
    ([platform versions](platform-versions.md#age-waivers)). Take the image digest from
    `ghcr.io/traefik/traefik` and compare it with Docker Hub.
 3. Run `uv run python scripts/platform_tree.py vendor --addon edge`. It replaces the
