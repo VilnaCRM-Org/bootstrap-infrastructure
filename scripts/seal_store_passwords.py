@@ -122,7 +122,7 @@ def updated(text: str, blob: str) -> str:
     else:
         old = block.group(0)
         new, count = re.subn(
-            r"^  exporter:.*$", f"  exporter: {blob}", old, flags=re.MULTILINE
+            r"^ {2}exporter:.*$", f"  exporter: {blob}", old, flags=re.MULTILINE
         )
         if not count:
             new = old.replace("\n", f"\n  exporter: {blob}\n", 1)
