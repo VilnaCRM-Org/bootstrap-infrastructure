@@ -54,8 +54,8 @@ KEEP = datetime.timedelta(days=35)
 BASE_AGE = datetime.timedelta(days=2)
 
 
-class Stopped(BaseException):
-    """The cluster ends the run; no handler of a failed object may catch it."""
+class Stopped(Exception):
+    """The cluster ends the run. The handlers of a failed object catch R2Error only."""
 
 
 def stop(_number: int, _frame: object) -> None:

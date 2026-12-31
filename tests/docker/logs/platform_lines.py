@@ -12,6 +12,7 @@ import re
 from typing import Any, NamedTuple
 
 # An invented word that stands for a secret.
+ANY_ERROR = "error: *"
 WORD = "Zorblat7quimby"
 KEY = f"pg/base/{WORD}/data.tar"
 KLOG = "1231 02:27:00.123456       1"
@@ -50,14 +51,14 @@ LINES = (
         "backup-copy",
         "copy",
         f"error: {KEY}: GET on backups-pg failed: TimeoutError",
-        own("error: *", reason="* failed: *", exception="TimeoutError"),
+        own(ANY_ERROR, reason="* failed: *", exception="TimeoutError"),
     ),
     Line(
         "backup-copy",
         "copy",
         f"error: {KEY}: PUT on backups-pg-locked failed with HTTP 503 (SlowDown)",
         own(
-            "error: *",
+            ANY_ERROR,
             reason="* failed with HTTP *",
             status=503,
             error_code="SlowDown",
@@ -67,7 +68,7 @@ LINES = (
         "backup-copy",
         "copy",
         f"error: GET on {WORD} failed with HTTP 403 ({WORD})",
-        own("error: *", reason="* failed with HTTP *", status=403),
+        own(ANY_ERROR, reason="* failed with HTTP *", status=403),
     ),
     Line(
         "backup-copy",
@@ -392,7 +393,7 @@ def hostile() -> list[Line]:
     """Each line above, once for each of its words with a secret in the place of it."""
     found = []
     for line in LINES:
-        for word in re.finditer(r"[A-Za-z0-9_]+", line.text):
+        for word in re.finditer(r"\w+", line.text, re.ASCII):
             text = line.text[: word.start()] + WORD + line.text[word.end() :]
             found.append(line._replace(text=text, record=None))
     return found
