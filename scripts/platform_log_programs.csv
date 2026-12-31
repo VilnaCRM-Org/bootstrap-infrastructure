@@ -89,7 +89,6 @@ component,kubernetesgateway
 component,lib/appmetrics
 component,lib/atomicutil
 component,lib/auth
-component,lib/awsapi
 component,lib/backup
 component,lib/blockcache
 component,lib/bloomfilter
