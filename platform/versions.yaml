@@ -540,7 +540,7 @@ addons:
       path: platform/addons/logs
       upstream: false
       version: 0.1.0
-      digest: sha256:de4256b2c976dc73ad53c4e7d27084d6e313a823b3abde7bf491e88a8798ae29
+      digest: sha256:8a64fb0b66b1e36426a9ff5e3d967f6f1ef4db8c595cfe5a5c2b9427b56d2e7a
     released: 2026-11-30
     adopted: 2026-12-27
     images:
@@ -786,7 +786,7 @@ addons:
       path: platform/addons/backup-copy
       upstream: false
       version: 0.1.0
-      digest: sha256:c7782098fe6b12b98efa36366116a6c1455c0788b5e5b442a2159b95dc291e9b
+      digest: sha256:41ca0b111ab72000e17252013377cdd4c82b2169cccfd35ffa3f32b39434f40d
     released: 2026-12-09
     adopted: 2026-12-27
     images:
@@ -814,7 +814,7 @@ addons:
       path: platform/addons/restore-drill
       upstream: false
       version: 0.1.0
-      digest: sha256:d8201cde006a59dad5e51f370f2f9335afa98cfc6baff957e938560dfccda538
+      digest: sha256:29e6e5dccbb3de137bcda8c457d0b445b38ac938f2b5c282fa07a093aa30a121
     released: 2026-12-10
     adopted: 2026-12-27
     images:

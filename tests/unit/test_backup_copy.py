@@ -4,10 +4,14 @@ from __future__ import annotations
 
 import base64
 import inspect
+import os
+import signal
 import sys
+from collections.abc import Callable
 from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 import yaml
@@ -81,6 +85,60 @@ def test_one_bad_object_does_not_stop_the_others(
     assert len(fake.buckets[ETCD_COPY]) == 1
 
 
+def test_a_run_never_ends_without_a_line(
+    fake: FakeR2, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Nothing else tells why a Job failed; the text of an error may hold a value."""
+    command = ["copy", "--bucket", "backups-etcd", "--go"]
+    fake.put("backups-etcd", "main/a", b"a")
+    fake.put("backups-etcd", "main/b", b"b")
+
+    def broken(*_args: object) -> None:
+        raise KeyError("a value")
+
+    monkeypatch.setattr(bc, "move", broken)
+    assert bc.main(command) == 1
+    assert capsys.readouterr().err == "error: the run broke (KeyError)\n"
+    # The cluster ends the run: not only this object fails, the whole run ends.
+    monkeypatch.setattr(bc, "move", lambda *_: os.kill(os.getpid(), signal.SIGTERM))
+    assert bc.main(command) == 1
+    text = "error: the run was stopped before its end\n"
+    assert capsys.readouterr().err == text
+    assert not fake.buckets[ETCD_COPY]
+
+
+@pytest.mark.parametrize(
+    ("work", "verb", "bucket"),
+    [
+        (bc.copy, "GET", "backups-pg"),
+        (bc.copy, "PUT", PG_COPY),
+        (bc.prune, "DELETE", PG_COPY),
+    ],
+)
+def test_the_end_of_the_run_is_not_the_failure_of_one_object(
+    fake: FakeR2, work: Callable[..., Any], verb: str, bucket: str
+) -> None:
+    """``Stopped`` in the request of an object leaves the loop at once."""
+    fake.locked = set()
+    for name in ("a", "b"):
+        fake.put(PG_COPY, f"backups-pg/{name}@1", b"old")
+    fake.now = START + bc.KEEP + timedelta(days=1)
+    _base(fake, "1")
+    seen = []
+
+    def end(method: str, name: str, key: str) -> Exception | None:
+        if (method, name) != (verb, bucket) or not key:
+            return None
+        seen.append(key)
+        return bc.Stopped()
+
+    source, locked = fake.bucket("backups-pg"), fake.bucket(PG_COPY)
+    fake.fail = end
+    with pytest.raises(bc.Stopped):
+        work(source, locked, None, go=True)
+    assert len(seen) == 1
+
+
 def test_the_check_fails_after_an_hour(
     fake: FakeR2, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -142,8 +200,26 @@ def test_restore_needs_a_copy_and_a_time_with_a_zone(
     command = ["fetch", "--bucket", "backups-pg", "--to", "x"]
     assert bc.main(command) == 1
     assert "no copy of backups-pg" in capsys.readouterr().err
-    with pytest.raises(SystemExit):
+    with pytest.raises(SystemExit) as end:
         bc.main([*command, "--before", "2026-12-25T12:00:00"])
+    assert end.value.code == 2
+    # The one line of it that the collector knows, so it holds no argument.
+    last = capsys.readouterr().err.splitlines()[-1]
+    assert last == "error: the command line is not valid"
+    with pytest.raises(SystemExit) as end:
+        bc.main(["--help"])
+    assert end.value.code == 0
+    assert not capsys.readouterr().err
+
+
+def test_a_missing_key_pair_is_named_without_a_value(
+    fake: FakeR2, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The names of the variables, in a sentence that the log records know."""
+    monkeypatch.setenv("COPY_ACCESS_KEY_ID", "")
+    assert bc.main(["check", "--bucket", "backups-pg"]) == 1
+    error = "error: the key pair is not set: COPY_ACCESS_KEY_ID and "
+    assert capsys.readouterr().err == f"{error}COPY_SECRET_ACCESS_KEY\n"
 
 
 def test_fetch_writes_a_new_private_folder(fake: FakeR2, tmp_path: Path) -> None:

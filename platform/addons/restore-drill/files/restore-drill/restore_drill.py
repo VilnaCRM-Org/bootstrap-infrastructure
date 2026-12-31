@@ -91,8 +91,10 @@ def read_state(path: Path) -> State:
 
 def restored_problems(state: State) -> list[str]:
     """Return what is wrong with a restored database on its own."""
+    # The log records take their reasons from the lists with the name `problems`.
     if not state.done:
-        return ["the restored database cannot be read"]
+        problems = ["the restored database cannot be read"]
+        return problems
     problems = [f"no right to read {name}" for name in state.unreadable]
     if not state.smoke:
         problems.append("the smoke query did not give t")
@@ -145,13 +147,14 @@ def compare(before: State, restored: State, after: State) -> tuple[list[str], in
 
 def came_back_empty(before: State, restored: State, after: State) -> list[str]:
     """Name the tables that changed, had rows all the time and are empty now."""
-    return [
+    problems = [
         f"{name} came back empty"
         for name, (rows, _) in before.tables.items()
         if rows
         and restored.tables.get(name) == (0, 0)
         and after.tables.get(name, (0, 0)) not in {(0, 0), before.tables[name]}
     ]
+    return problems
 
 
 def judge(
@@ -178,7 +181,7 @@ def judge(
             f"{rows} rows, {equal} {'read' if alone else 'equal to the source'}"
         )
         for problem in problems:
-            print(f"  {problem}")
+            print(f"FAIL {name}: {problem}")
         if restored.tables and not equal:
             print("  note: every table changed meanwhile, so no content was compared")
         passed, checked = passed and not problems, checked + equal
@@ -276,7 +279,7 @@ def restore(drill: Drill, cluster: dict[str, Any], args: argparse.Namespace) -> 
     started = drill.now()
     status, _ = drill.api("POST", base, cluster)
     if status != 201:
-        raise DrillError(f"the scratch cluster was refused (status {status})")
+        raise DrillError(f"the scratch cluster was refused: status {status}")
     phase = ""
     while drill.now() < started + args.minutes * 60:
         state = drill.api("GET", path, None)[1].get("status", {})

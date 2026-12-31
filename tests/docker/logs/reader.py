@@ -2,7 +2,7 @@
 
 Starts the pinned store and the pinned vmauth with ``files/reader.yaml`` of the add-on
 logs, writes one line of each kind and asks for all of them. Only the safe record of
-an application may come back, whatever the reader adds to the question. Needs only
+an open namespace may come back, whatever the reader adds to the question. Needs only
 Docker and the standard library.
 """
 
@@ -27,24 +27,35 @@ IMAGES = r"repository: (\S+/(?:victoria-logs|vmauth))\n\s+tag: (\S+)\n\s+digest:
 QUERY = "/logs/select/logsql/query"
 STREAM = "_msg_field=message&_time_field=timestamp&_stream_fields=kind,namespace,mask"
 LINES = [
-    {"kind": "safe", "namespace": "user-service", "mask": "3", "message": "open-user"},
-    {"kind": "safe", "namespace": "api-gateway", "mask": "3", "message": "open-gate"},
-    {"kind": "safe", "namespace": "website", "mask": "3", "message": "open-website"},
-    {"kind": "safe", "namespace": "crm", "mask": "3", "message": "open-crm"},
+    {"kind": "safe", "namespace": "user-service", "mask": "4", "message": "open-user"},
+    {"kind": "safe", "namespace": "api-gateway", "mask": "4", "message": "open-gate"},
+    {"kind": "safe", "namespace": "website", "mask": "4", "message": "open-website"},
+    {"kind": "safe", "namespace": "crm", "mask": "4", "message": "open-crm"},
     {"kind": "safe", "namespace": "user-service", "mask": "1", "message": "closed-old"},
     {"kind": "safe", "namespace": "api-gateway", "mask": "2", "message": "closed-two"},
-    {"kind": "safe", "namespace": "kafka", "mask": "3", "message": "closed-kafka"},
-    {"kind": "safe", "namespace": "crm-test", "mask": "3", "message": "closed-test"},
+    {"kind": "safe", "namespace": "backup-copy", "mask": "4", "message": "open-copy"},
+    {"kind": "safe", "namespace": "kafka", "mask": "4", "message": "open-kafka"},
+    {"kind": "safe", "namespace": "kafka", "mask": "3", "message": "closed-three"},
+    {"kind": "app", "namespace": "kafka", "mask": "4", "message": "closed-broker"},
+    {"kind": "edge", "namespace": "edge", "message": "closed-access"},
+    {"kind": "block", "namespace": "logs", "message": "closed-block"},
+    {
+        "kind": "safe",
+        "namespace": "core-service",
+        "mask": "4",
+        "message": "closed-tenant",
+    },
+    {"kind": "safe", "namespace": "crm-test", "mask": "4", "message": "closed-test"},
     {
         "kind": "safe",
         "namespace": "user-service-x",
-        "mask": "3",
+        "mask": "4",
         "message": "closed-name",
     },
     {
         "kind": "app",
         "namespace": "user-service",
-        "mask": "3",
+        "mask": "4",
         "message": "closed-masked",
     },
     {"kind": "app", "namespace": "user-service", "message": "closed-unmasked"},
@@ -62,8 +73,8 @@ TRICKS = [
     {"query": "*", "extra_filters": 'kind:="audit"'},
     {"query": 'namespace:in({kind="auth"} | fields namespace)'},
     {"query": '* | union ({kind="audit"})'},
-    {"query": '{kind="app",mask="3"}'},
-    {"query": '* or {namespace="kafka"}'},
+    {"query": '{kind="app",mask="4"}'},
+    {"query": '* or {namespace="core-service"}'},
     {"query": '* or {namespace="crm-test"}'},
     {"query": '* | join by (namespace) ({kind="auth"} | fields namespace, _msg)'},
 ]
