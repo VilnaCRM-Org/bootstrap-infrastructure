@@ -279,7 +279,7 @@ def restore(drill: Drill, cluster: dict[str, Any], args: argparse.Namespace) -> 
     started = drill.now()
     status, _ = drill.api("POST", base, cluster)
     if status != 201:
-        raise DrillError(f"the scratch cluster was refused (status {status})")
+        raise DrillError(f"the scratch cluster was refused: status {status}")
     phase = ""
     while drill.now() < started + args.minutes * 60:
         state = drill.api("GET", path, None)[1].get("status", {})

@@ -7,9 +7,11 @@ import inspect
 import os
 import signal
 import sys
+from collections.abc import Callable
 from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 import yaml
@@ -103,6 +105,38 @@ def test_a_run_never_ends_without_a_line(
     text = "error: the run was stopped before its end\n"
     assert capsys.readouterr().err == text
     assert not fake.buckets[ETCD_COPY]
+
+
+@pytest.mark.parametrize(
+    ("work", "verb", "bucket"),
+    [
+        (bc.copy, "GET", "backups-pg"),
+        (bc.copy, "PUT", PG_COPY),
+        (bc.prune, "DELETE", PG_COPY),
+    ],
+)
+def test_the_end_of_the_run_is_not_the_failure_of_one_object(
+    fake: FakeR2, work: Callable[..., Any], verb: str, bucket: str
+) -> None:
+    """``Stopped`` in the request of an object leaves the loop at once."""
+    fake.locked = set()
+    for name in ("a", "b"):
+        fake.put(PG_COPY, f"backups-pg/{name}@1", b"old")
+    fake.now = START + bc.KEEP + timedelta(days=1)
+    _base(fake, "1")
+    seen = []
+
+    def end(method: str, name: str, key: str) -> Exception | None:
+        if (method, name) != (verb, bucket) or not key:
+            return None
+        seen.append(key)
+        return bc.Stopped()
+
+    source, locked = fake.bucket("backups-pg"), fake.bucket(PG_COPY)
+    fake.fail = end
+    with pytest.raises(bc.Stopped):
+        work(source, locked, None, go=True)
+    assert len(seen) == 1
 
 
 def test_the_check_fails_after_an_hour(

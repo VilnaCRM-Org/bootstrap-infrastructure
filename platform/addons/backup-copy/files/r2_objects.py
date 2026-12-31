@@ -109,7 +109,7 @@ def _parse_listing(body: bytes) -> tuple[list[Item], str]:
     """Return the objects of one page and the token of the next one."""
     # The answer comes from R2 over TLS; a DTD, the way to an entity attack, is refused.
     if b"<!DOCTYPE" in body:
-        raise R2Error("the listing has a document type")
+        raise R2Error("the listing is not readable: it has a document type")
     try:
         root = ElementTree.fromstring(body)  # nosec B314
         items = [
@@ -126,7 +126,7 @@ def _parse_listing(body: bytes) -> tuple[list[Item], str]:
     more = _text(root, "IsTruncated") == "true"
     token = _text(root, "NextContinuationToken")
     if more and not token:
-        raise R2Error("the listing ends without its next page")
+        raise R2Error("the listing is not readable: its next page is missing")
     return items, token if more else ""
 
 

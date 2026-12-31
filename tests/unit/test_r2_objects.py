@@ -119,10 +119,10 @@ def test_an_error_names_the_verb_and_the_bucket_only(answer: Any, text: str) -> 
 @pytest.mark.parametrize(
     ("body", "text"),
     [
-        (b"<!DOCTYPE x><x/>", "document type"),
+        (b"<!DOCTYPE x><x/>", "not readable: it has a doc"),
         (b"<x", "not readable"),
         (b"<x><Contents><Size>a</Size></Contents></x>", "not readable"),
-        (b"<x><IsTruncated>true</IsTruncated></x>", "without its next page"),
+        (b"<x><IsTruncated>true</IsTruncated></x>", "not readable: its next page"),
     ],
 )
 def test_a_bad_listing_is_an_error(body: bytes, text: str) -> None:

@@ -318,7 +318,7 @@ def test_restore_removes_a_leftover_of_an_earlier_drill(cluster: Cluster) -> Non
 @pytest.mark.parametrize(
     ("setup", "reason"),
     [
-        ({"create_status": 403}, "was refused (status 403)"),
+        ({"create_status": 403}, "was refused: status 403"),
         ({"ready_after": 10**6}, "no restored cluster after 1 minutes: Setting up"),
         ({"existing": {"metadata": {}}}, "or not of the drill"),
         (
@@ -465,7 +465,7 @@ def test_a_lost_report_does_not_change_the_verdict(
         ({}, "restored in 10 seconds\nPASS core\nrestore drill passed"),
         (
             {"create_status": 403},
-            "the scratch cluster was refused (status 403)\nFAIL the restore\n"
+            "the scratch cluster was refused: status 403\nFAIL the restore\n"
             "restore drill FAILED",
         ),
     ],

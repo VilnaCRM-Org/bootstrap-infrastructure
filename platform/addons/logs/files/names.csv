@@ -4354,6 +4354,8 @@ reason,* failed: *
 reason,"* has no new base backup, so no copy may go"
 reason,"* is empty, so there is no backup to copy"
 reason,* is missing
+reason,* is not ready for * seconds only
+reason,* is the primary
 reason,*: status *
 reason,GET on * gave another size than the listing
 reason,an object of * bytes needs a multipart upload
@@ -4372,6 +4374,7 @@ reason,the restored state is * bytes of WAL behind
 reason,the scratch cluster is still there*
 reason,the smoke query did not give t
 reason,the source database cannot be read
+reason,there is no Pod *
 script,_sigv4.py
 script,backup_copy.py
 script,r2_objects.py

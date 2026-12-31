@@ -23,8 +23,8 @@ from pathlib import Path
 
 Row = tuple[str, str]
 
-# Stands for a use of stderr in Python that this module cannot read.
-UNKNOWN = "`sys.stderr` in another way"
+# Stands for a line of Python that this module cannot read.
+UNKNOWN = "`sys.stderr` or a FAIL in another way"
 
 SCRIPTS = "platform/addons/*/files"
 KINDS = frozenset({".py", ".sh"})
@@ -36,24 +36,35 @@ LEFT_OUT = frozenset(
     {
         # No failure: one for each round.
         "*: written",
-        # Only a class or a number in it, and the record has both beside the sentence.
+        # Only a class or a status in it, and the record has both beside the sentence.
         "*: *",
         "`http.client.HTTPException(answer.status)`",
         "the API server answers *",
-        "the scratch cluster was refused (status *)",
+        # `*: status *` fits, and the record has the status. When the API gave no answer
+        # it is 0, which is no status: then the record has no number.
+        "cannot remove *: status *, or not of the drill",
+        "the scratch cluster was refused: status *",
+        # `the listing is not readable` fits.
+        "the listing is not readable: it has a document type",
+        "the listing is not readable: its next page is missing",
         # The text of another program, which may hold a value.
         '[ -n "$waited" ] || echo "$1 $2: waiting: $(tail -1 "$errors")" >&2',
         'cat "$errors" >&2',
         'grep -m 3 "Exception" "$work/login" >&2 || true',
-        # Another row says the same.
+        # `FAIL *` fits, and what is wrong is in the reason.
         "FAIL *: *",
+        # `FAIL *` fits, and the next lines have the reasons.
         "FAIL *: * tables, * rows, *",
+        # `FAIL *` fits, but nothing names the cause. When no record of a run has
+        # a reason or an exception, it compared no table, or its error is not listed.
         "FAIL no table was checked, so the drill proves nothing",
-        "error: *: *",
-        "cannot remove *: status *, or not of the drill",
-        "nothing was changed",
+        # No record of its own: a line with FAIL always stands before it.
         "restore drill FAILED",
-        "refused: the password of * must be 24 to 128 letters and digits*",
+        # `error: *` fits, and what is wrong is in the reason.
+        "error: *: *",
+        # No record of its own: a line with `refused: *` always stands before it.
+        "nothing was changed",
+        # `the password of * must be 24 to 128 letters and digits*` fits.
         "the password of admin must be 24 to 128 letters and digits",
         # Only in commands that a person runs by hand (docs/backup-copy.md).
         "* is not empty",
@@ -78,7 +89,6 @@ LEFT_OUT = frozenset(
         "*: the transactional id does not belong to *",
         "ACL of *: the user is not declared",
         "line * of the declaration is not known",
-        "the password of user * must be 24 to 128 letters and digits",
         "topic * does not belong to *",
         "topic * exists but is not declared any more*",
         "topic * has * partitions and cannot get fewer",
@@ -90,21 +100,21 @@ LEFT_OUT = frozenset(
         "topic *: the setting * is not allowed",
         "unknown line in the grants: *",
         "user * does not belong to *",
-        "user * has no password in the Secret kafka-user-*",
         "user * is declared twice",
         "user *: bad byte rate",
-        # The next run of the standby repair does the work, or finds nothing to do.
-        "* is not ready for * seconds only",
-        "* is the primary",
-        "there is no Pod *",
+        # Known limits: a password in a Secret of Kafka is missing or has a wrong form,
+        # and the record says only `refused: *`. Test does not tell it first, because
+        # each cluster has its own Secrets. A plainer line needs a change of
+        # exporter-user.sh and provision.sh, which runs their Jobs in prod again.
+        "refused: the password of * must be 24 to 128 letters and digits*",
+        "the password of user * must be 24 to 128 letters and digits",
+        "user * has no password in the Secret kafka-user-*",
         # So rare that the broader row for the line is enough. The admission refuses an
         # image without a digest, and the account and the buckets come from the chart.
         "a pod names its image without a digest",
         "the account id or the bucket name is not valid",
         "there are too many pods",
         "it is not known since when * is not ready",
-        "the listing ends without its next page",
-        "the listing has a document type",
     }
 )
 # An exception that says that there is nothing to do.
@@ -165,15 +175,17 @@ def rows_with(kind: str, node: ast.AST, said: ast.expr) -> set[Row]:
     return {(kind, code if text == "*" else text) for text in texts(said)}
 
 
-def values(tree: ast.AST) -> dict[str, ast.expr]:
-    """The text that each variable gets last."""
-    return {
-        node.targets[0].id: node.value
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Assign)
-        and isinstance(node.targets[0], ast.Name)
-        and isinstance(node.value, ast.IfExp | ast.JoinedStr)
-    }
+def values(tree: ast.AST) -> dict[str, list[ast.expr]]:
+    """All that each variable gets anywhere in the file."""
+    found: dict[str, list[ast.expr]] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                found.setdefault(ast.unparse(target), []).append(node.value)
+        elif isinstance(node, ast.AnnAssign | ast.AugAssign | ast.NamedExpr):
+            if node.value:
+                found.setdefault(ast.unparse(node.target), []).append(node.value)
+    return found
 
 
 def exceptions_of(trees: list[ast.Module]) -> set[str]:
@@ -192,18 +204,22 @@ def exceptions_of(trees: list[ast.Module]) -> set[str]:
 
 
 def of_print(node: ast.Call, said: ast.expr) -> set[Row]:
-    """The rows of a line that goes to stderr, or that names a FAIL."""
+    """The rows of a line that goes to stderr, or that names a FAIL.
+
+    Of a line in several parts no part is a row, so it counts as not known.
+    """
     file = [ast.unparse(k.value) for k in node.keywords if k.arg == "file"]
     failed = re.compile("" if file == ["sys.stderr"] else r"\bFAIL(?:ED)?\b")
-    rows = rows_with("sentence", node, said)
-    return {row for row in rows if failed.search(row[1])}
+    parts = [said, *node.args[1:]]
+    rows = {row for part in parts for row in rows_with("sentence", node, part)}
+    rows = {row for row in rows if failed.search(row[1])}
+    return {("sentence", UNKNOWN)} if rows and len(parts) > 1 else rows
 
 
-def of_call(node: ast.Call, given: dict[str, ast.expr], ours: set[str]) -> set[Row]:
-    """The rows of one call that prints, ends the run or makes an error."""
-    first, whole = node.args[0], ast.unparse(node.func)
+def of_call(node: ast.Call, said: ast.expr, ours: set[str]) -> set[Row]:
+    """The rows of one call that prints ``said``, ends the run or makes an error."""
+    whole = ast.unparse(node.func)
     name = whole.rsplit(".", 1)[-1]
-    said = given.get(first.id, first) if isinstance(first, ast.Name) else first
     if name == "print":
         return of_print(node, said)
     ends = name in {"SystemExit", "exit"} and not is_code(said)
@@ -253,7 +269,9 @@ def python_rows(tree: ast.AST, ours: set[str]) -> set[Row]:
     given = values(tree)
     for node in ast.walk(tree):
         if isinstance(node, ast.Call) and node.args:
-            rows |= of_call(node, given, ours)
+            first = node.args[0]
+            for said in given.get(ast.unparse(first), [first]):
+                rows |= of_call(node, said, ours)
         elif isinstance(node, ast.Raise):
             rows |= of_raise(node)
         elif isinstance(node, ast.Assign):

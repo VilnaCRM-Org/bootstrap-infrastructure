@@ -112,6 +112,41 @@ LINES = (
         f"standby-repair: GET /api/v1/{WORD}: status 403",
         own("standby-repair: *", reason="*: status *", status=403),
     ),
+    # Each of these needs another action of the operator.
+    *(
+        Line(
+            "databases",
+            "standby-repair",
+            f"standby-repair: {said.replace('*', WORD)}",
+            own("standby-repair: *", reason=said),
+        )
+        for said in (
+            "* is the primary",
+            "* is not ready for * seconds only",
+            "there is no Pod *",
+        )
+    ),
+    Line(
+        "databases",
+        "verdict",
+        "FAIL the scratch cluster was refused: status 403",
+        own("FAIL *", reason="*: status *", status=403),
+        "stdout",
+    ),
+    # No answer of the API.
+    Line(
+        "databases",
+        "verdict",
+        "FAIL the scratch cluster was refused: status 0",
+        own("FAIL *", reason="*: status *"),
+        "stdout",
+    ),
+    Line(
+        "backup-copy",
+        "copy",
+        "error: the listing is not readable: its next page is missing",
+        own(ANY_ERROR, reason="the listing is not readable"),
+    ),
     Line(
         "databases",
         "tls-copy",

@@ -174,6 +174,7 @@ The sentences come from the source of the scripts below `platform/addons/*/files
 of the shell scripts, and puts `*` for every value. **Read every new `sentence` and `reason` row in the review.** With the messages of the services there may be 250 of these texts, so
 `LEFT_OUT` in `scripts/platform_log_own.py` names what is not listed and why. A unit test fails for a text of a failure that is in neither of the two, and when the list was not made again.
 It does not see a failure that goes to stdout without the word `FAIL`, nor a script inside a template of a chart. A reason that is left out still gives the record of its line, such as `error: *`.
+A password for Kafka that is missing in its Secret or has a wrong form is a known limit: the record says only `refused: *`. Look at the Secret when the declaration did not change.
 A whole line that is left out gives one only if a broader row fits: the text that `kafka-topics.sh` or `psql` wrote never does. `flags` is in the list of namespaces because a crash of its script names file and
 class. `alert-bridge` is not: it is a program in Rust and no add-on yet, and its namespace needs a look at its lines when it becomes one.
 The words of other programs are in `scripts/platform_log_programs.csv`, taken from the pinned releases in its rows `upstream`. No message of them is listed.

@@ -193,6 +193,35 @@ def _left_out() -> set[str]:
     return set(ast.literal_eval(block.strip()))
 
 
+@pytest.mark.parametrize("kind", ["=", ": str =", "+="])
+def test_every_text_that_a_variable_gets_is_there(kind: str) -> None:
+    """Also one that a later line of the file replaces."""
+    lines = (
+        f"text {kind} 'the first is broken'",
+        "text = f'the second {name} is broken'",
+        "if (text := 'the third is broken'): text = other()",
+        "print(text, file=sys.stderr)",
+    )
+    assert own.python_rows(ast.parse("\n".join(lines)), set()) == {
+        ("sentence", "the first is broken"),
+        ("sentence", "the second * is broken"),
+        ("sentence", "the third is broken"),
+        ("sentence", "`print(text, file=sys.stderr)`"),
+    }
+
+
+@pytest.mark.parametrize(
+    ("line", "rows"),
+    [
+        ("print('error:', name, file=sys.stderr)", {("sentence", own.UNKNOWN)}),
+        ("print(name, 'FAIL')", {("sentence", own.UNKNOWN)}),
+        ("print('all is good', name)", set()),
+    ],
+)
+def test_a_line_in_several_parts_is_not_known(line: str, rows: set[own.Row]) -> None:
+    assert own.python_rows(ast.parse(line), set()) == rows
+
+
 def test_a_longer_row_stands_for_the_shorter_one(tmp_path: Path) -> None:
     folder = tmp_path / "platform/addons/one/files"
     folder.mkdir(parents=True)
