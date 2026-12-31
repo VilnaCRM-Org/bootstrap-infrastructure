@@ -10,7 +10,7 @@ import http.client
 import importlib
 import runpy
 import shutil
-import subprocess  # nosec B404 - fixed argv only
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -268,6 +268,14 @@ def test_no_fingerprint_is_refused(
     connection(monkeypatch, answer)
     with pytest.raises(ss.Refused):
         ss.named_sum("main")
+
+
+def test_a_command_gets_its_input_and_a_failure_is_not_hidden() -> None:
+    """Without kubeseal, which the runners of the checks do not have."""
+    echo = "import sys; sys.stdout.write(sys.stdin.read().upper())"
+    assert ss.run([sys.executable, "-c", echo], b"given") == b"GIVEN"
+    with pytest.raises(subprocess.CalledProcessError):
+        ss.run([sys.executable, "-c", "raise SystemExit(3)"])
 
 
 @pytest.mark.skipif(
