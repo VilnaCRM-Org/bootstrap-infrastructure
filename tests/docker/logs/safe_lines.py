@@ -35,7 +35,15 @@ CONSOLE = """sinks:
     type: console
     inputs: [safe_lines]
     encoding: {codec: json}
+  counted:
+    type: console
+    inputs: [store_records]
+    encoding: {codec: json}
 """
+# The namespaces whose records become the counter `safe_log_records_total`.
+STORES = ("kafka", "kafka-test", "valkey", "valkey-test")
+# Where collect() keeps the samples of the counter. No namespace has a space.
+COUNTED = "the counter"
 CONSOLE_FILE = "console.yaml"
 SECONDS = 90
 STAMP = "2026-12-28T10:00:00Z"
@@ -219,6 +227,34 @@ def listed() -> dict[str, set[str]]:
         for row in csv.DictReader(file):
             found.setdefault(row["kind"], set()).add(row["name"])
     return found
+
+
+def counter_problems(
+    samples: list[dict[str, str]], lines: list[Line], records: list[dict[str, Any]]
+) -> list[str]:
+    """Every label of the counter is a word of a closed list or a name of Kubernetes."""
+    names = listed()
+    empty = {"none"}
+    allowed = {
+        "namespace": set(STORES),
+        "container": {line.container for line in lines if line.namespace in STORES},
+        "level": {"warn", "error"},
+        "event": empty.union(names["sentence"], names["sentinel"]),
+        "reason": empty | names["reason"],
+        "component": empty | names["component"],
+        "node": {FIXED["node"]},
+    }
+    result = [
+        f"counter: a label out of its list in {tags}"
+        for tags in samples
+        if set(tags) != set(allowed)
+        or any(tags[key] not in allowed[key] for key in allowed)
+    ]
+    # Each record of a store is counted once, and nothing else.
+    want = sum(record["namespace"] in STORES for record in records)
+    if not samples or len(samples) != want:
+        result.append(f"counter: {len(samples)} samples for {want} records of a store")
+    return result
 
 
 def random_records(count: int = 3000) -> list[str]:
@@ -469,6 +505,10 @@ def collect(
     found: dict[str, list[dict[str, Any]]] = {}
     for line in text.splitlines():
         record = json.loads(line)
+        # A sample of the counter has a name and tags, a record of a line has neither.
+        if "tags" in record:
+            found.setdefault(COUNTED, []).append(record["tags"])
+            continue
         found.setdefault(record["namespace"], []).append(record)
     return found
 
@@ -516,9 +556,11 @@ def main() -> int:
     }
     platform = platform_lines()
     records = collect(image, sent, platform)
+    samples = records.pop(COUNTED, [])
     ours = {line.namespace for line in LINES}
     shown = [item for name in ours for item in records.pop(name, [])]
     found = [*problems(sent, records), *platform_problems(platform, shown)]
+    found += counter_problems(samples, platform, shown)
     print(
         "\n".join(["FAIL", *(line[:500] for line in found[:40])]) if found else "PASS"
     )

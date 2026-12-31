@@ -502,7 +502,7 @@ addons:
       path: platform/addons/logs
       upstream: false
       version: 0.1.0
-      digest: sha256:c07faf8d3791a1f7e19709da6d0ed381e0bf442ba628ef5be7e8391e218a0a7c
+      digest: sha256:a961378e36360b094217cbaaa29b922c2261ec75941d8fb08f2c9a99aa119e9d
     released: 2026-11-30
     adopted: 2026-12-27
     images:

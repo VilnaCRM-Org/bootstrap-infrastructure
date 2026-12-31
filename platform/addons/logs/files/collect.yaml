@@ -582,6 +582,43 @@ transforms:
       record.message = join(map_values(compact(parts)) -> |part| { to_string(part) ?? "" }, " ") ?? ""
       if record.message == "" { record.message = "line" }
       . = compact(record)
+  # The warnings and errors of Kafka and Valkey as one counter, so that an agent sees them
+  # in the metrics, which Radar MCP reads, without a way to the lines. Not a part of the
+  # rules of `mask`: the records and the reader stay as they are. Every value comes from a
+  # closed list of safe_lines or is a name of Kubernetes, never a text of a line. The labels
+  # that are missing in a record are "none".
+  store_labels:
+    type: remap
+    inputs: [safe_lines]
+    drop_on_error: true
+    drop_on_abort: true
+    source: |-
+      if !includes(["kafka", "kafka-test", "valkey", "valkey-test"], .namespace) { abort }
+      . = {
+        "namespace": .namespace,
+        "container": .container,
+        "level": .level,
+        "event": string(.event) ?? "none",
+        "reason": string(.reason) ?? "none",
+        "component": string(.component) ?? "none",
+        "node": .node
+      }
+  store_records:
+    type: log_to_metric
+    inputs: [store_labels]
+    metrics:
+      - type: counter
+        field: level
+        namespace: safe_log
+        name: records_total
+        tags:
+          namespace: "{{ namespace }}"
+          container: "{{ container }}"
+          level: "{{ level }}"
+          event: "{{ event }}"
+          reason: "{{ reason }}"
+          component: "{{ component }}"
+          node: "{{ node }}"
   audit_lines:
     type: remap
     inputs: [audit]
@@ -643,5 +680,8 @@ sinks:
       when_full: drop_newest
   metrics_endpoint:
     type: prometheus_exporter
-    inputs: [metrics]
+    inputs: [metrics, store_records]
     address: 0.0.0.0:9598
+    # A series without a new record stays for an hour, so that a rare warning is not lost
+    # between two scrapes and a counter does not start anew each minute.
+    flush_period_secs: 3600

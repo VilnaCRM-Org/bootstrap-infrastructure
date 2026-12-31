@@ -171,7 +171,21 @@ def test_nothing_goes_around_the_rules() -> None:
             readers.setdefault(source, set()).add(name)
     assert readers["containers"] == {"container_whole"}
     assert readers["container_whole"] == {"container_lines", "safe_lines"}
-    assert readers["safe_lines"] == {"store"}
+    # The counter of Kafka and Valkey reads the safe records, never a line, and it is the
+    # only way of a record to the metrics.
+    assert readers["safe_lines"] == {"store", "store_labels"}
+    assert readers["store_labels"] == {"store_records"}
+    assert readers["store_records"] == {"metrics_endpoint"}
+    labels = steps["store_labels"]
+    assert labels["drop_on_error"] is labels["drop_on_abort"] is True
+    kept = set(re.findall(r'^ +"(\w+)":', labels["source"], re.MULTILINE))
+    tags = steps["store_records"]["metrics"][0]["tags"]
+    assert kept == set(tags)
+    assert kept == {"namespace", "container", "level", "event", "reason"} | {
+        "component",
+        "node",
+    }
+    assert tags == {key: f"{{{{ {key} }}}}" for key in kept}
     # container_whole needs the place of a line (tests/docker/logs/split_lines.py).
     assert config["sources"]["containers"]["offset_key"] == "offset"
     # A line that a rule cannot judge is dropped, not passed on.
