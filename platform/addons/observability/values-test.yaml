@@ -31,6 +31,14 @@ targets:
   # Vector and the log store (docs/edge-and-logs.md).
   - namespace: logs
     ports: [9428, 9598]
+  # The exporters of Kafka and Valkey. `waiting` keeps their scrapes and alerts away until
+  # the passwords are sealed (docs/kafka.md, "Switch the metrics on").
+  - namespace: kafka-test
+    ports: [9308, 9115]
+    waiting: true
+  - namespace: valkey-test
+    ports: [9121]
+    waiting: true
 # The backend services (docs/backend-launch.md, "Switch on the metrics").
 watch: [user-service-test, api-gateway-test, logs]
 victoria-metrics-operator:

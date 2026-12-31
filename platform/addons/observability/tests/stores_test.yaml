@@ -1,0 +1,38 @@
+suite: metrics of Kafka and Valkey
+templates:
+  - templates/kafka.yaml
+  - templates/valkey.yaml
+release:
+  name: observability
+  namespace: observability
+values:
+  - ../values-test.yaml
+tests:
+  - it: scrapes no exporter while the passwords are not sealed
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: scrapes Kafka and times its broker once the target of test waits no more
+    template: templates/kafka.yaml
+    set:
+      targets: [{namespace: kafka-test, ports: [9308, 9115]}]
+    documentSelector: {path: kind, value: ServiceMonitor}
+    asserts:
+      - lengthEqual: {path: spec.endpoints, count: 2}
+      - equal: {path: 'spec.endpoints[1].params.target', value: ["kafka-0.kafka-headless.kafka-test.svc.cluster.local:9093"]}
+      - matchRegex: {path: 'spec.endpoints[0].metricRelabelings[0].regex', pattern: in_sync_replica}
+  - it: compares no broker while test has one
+    template: templates/kafka.yaml
+    set:
+      targets: [{namespace: kafka-test, ports: [9308, 9115]}]
+    documentSelector: {path: kind, value: PrometheusRule}
+    asserts:
+      - notMatchRegex: {path: 'spec.groups[0].rules[*].alert', pattern: KafkaBrokerSlow}
+  - it: asks each store of Valkey once the target of test waits no more
+    template: templates/valkey.yaml
+    set:
+      targets: [{namespace: valkey-test, ports: [9121]}]
+    documentSelector: {path: kind, value: ServiceMonitor}
+    asserts:
+      - lengthEqual: {path: spec.endpoints, count: 2}
+      - matchRegex: {path: 'spec.endpoints[0].metricRelabelings[0].regex', pattern: exporter_last_scrape_duration_seconds}
+      - equal: {path: 'spec.endpoints[0].metricRelabelings[1]', value: {action: labeldrop, regex: "master_host|master_port"}}

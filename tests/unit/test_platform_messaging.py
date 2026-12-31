@@ -358,7 +358,8 @@ def test_the_add_ons_are_pinned_and_off_in_local(name: str) -> None:
     assert values["enabled"] is False
     image = values["image"]
     images = [image, values["tlsCopy"]["image"]]
-    images[1:1] = [values["exporter"]["image"]] if "exporter" in values else []
+    exporter = values.get("exporter", {})
+    images[1:1] = [exporter[k] for k in ("image", "probeImage") if k in exporter]
     keys = {"name": "repository", "tag": "tag", "digest": "digest"}
     assert pin["images"] == [{k: i[v] for k, v in keys.items()} for i in images]
     chart = load(f"platform/addons/{name}/Chart.yaml")

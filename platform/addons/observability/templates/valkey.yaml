@@ -1,6 +1,6 @@
 {{- if .Values.enabled }}
 {{- range $target := .Values.targets }}
-{{- if has $target.namespace (list "valkey" "valkey-test") }}
+{{- if and (has $target.namespace (list "valkey" "valkey-test")) (not $target.waiting) }}
 {{- $own := `namespace="observability",job="valkey-exporter"` }}
 {{- $stores := list }}
 {{- range $.Values.messaging }}
@@ -36,7 +36,10 @@ spec:
       metricRelabelings:
         - action: keep
           sourceLabels: [__name__]
-          regex: redis_up|redis_memory_used_bytes|redis_memory_max_bytes|redis_master_link_up
+          regex: >-
+            redis_up|redis_exporter_last_scrape_duration_seconds|redis_memory_(used|max)_bytes|redis_(connected_clients|blocked_clients|rejected_connections_total|evicted_keys_total)|redis_commands_(processed_total|total|duration_seconds_total|failed_calls_total|rejected_calls_total)|redis_(master_link_up|master_last_io_seconds_ago|connected_slaves)|redis_rdb_(last_bgsave_status|changes_since_last_save|last_save_timestamp_seconds)|redis_aof_(enabled|last_write_status|last_bgrewrite_status)
+        # The address of the primary adds nothing to `store_pod`.
+        - {action: labeldrop, regex: master_host|master_port}
     {{- end }}
     {{- end }}
 ---
@@ -60,7 +63,36 @@ spec:
             summary: >-
               {{ "{{ $labels.store }}" }} uses {{ "{{ $value | humanizePercentage }}" }} of its
               memory. When it is full, it refuses every write.
+        # A failed snapshot or append file: what was written since the last good one is lost
+        # with the pod.
+        - alert: ValkeyPersistenceBroken
+          expr: >-
+            (redis_rdb_last_bgsave_status{ {{- $own }}} == 0)
+            or (redis_aof_last_write_status{ {{- $own }}} == 0)
+            or (redis_aof_last_bgrewrite_status{ {{- $own }}} == 0)
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: >-
+              {{ "{{ $labels.store_pod }}" }} could not write its data to disk for 15 minutes.
         {{- range $stores }}
+        {{- if gt (int .replicas) 1 }}
+        # One pod of the store that answers much later than its fastest pod.
+        - alert: ValkeySlow
+          expr: >-
+            avg_over_time(redis_exporter_last_scrape_duration_seconds{ {{- $own }},store="{{ .name }}"}[10m])
+            > 0.25 and avg_over_time(redis_exporter_last_scrape_duration_seconds{ {{- $own }},store="{{ .name }}"}[10m])
+            > on () group_left () 3 * min(avg_over_time(redis_exporter_last_scrape_duration_seconds{ {{- $own }},store="{{ .name }}"}[10m]))
+          for: 15m
+          labels:
+            severity: warning
+            store: {{ .name }}
+          annotations:
+            summary: >-
+              {{ "{{ $labels.store_pod }}" }} answers in {{ "{{ $value | humanizeDuration }}" }} on
+              average, more than 3 times as long as the fastest pod of {{ .name }}.
+        {{- end }}
         {{- $labels := printf "%s,store=\"%s\"" $own .name }}
         {{- if gt (int .replicas) 1 }}
         # A replica counts only while its link to the primary is up. A new copy takes seconds.

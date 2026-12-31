@@ -158,7 +158,7 @@ tests:
     values: [../values-prod.yaml]
     set: {enabled: true, exporter.enabled: true}
     template: templates/exporter.yaml
-    documentIndex: 2
+    documentIndex: 3
     asserts:
       - equal:
           path: spec.ingress
@@ -166,7 +166,27 @@ tests:
             - from:
                 - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: observability}}
                   podSelector: {matchLabels: {app.kubernetes.io/name: vmagent}}
-              ports: [{protocol: TCP, port: 9308}]
+              ports: [{protocol: TCP, port: 9308}, {protocol: TCP, port: 9115}]
+  - it: times a connection to each broker with the certificate of the authority
+    values: [../values-prod.yaml]
+    set: {enabled: true, exporter.enabled: true}
+    template: templates/exporter.yaml
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[1].image
+          pattern: ^docker\.io/prom/blackbox-exporter:v0\.28\.0@sha256:[0-9a-f]{64}$
+      - equal: {path: 'spec.template.spec.containers[1].volumeMounts[0]', value: {name: tls, mountPath: /tls, readOnly: true}}
+      - equal: {path: 'spec.template.spec.containers[1].securityContext.readOnlyRootFilesystem', value: true}
+      - notExists: {path: 'spec.template.spec.containers[1].env'}
+  - it: checks the certificate of a broker that it times
+    values: [../values-prod.yaml]
+    set: {enabled: true, exporter.enabled: true}
+    template: templates/exporter.yaml
+    documentSelector: {path: metadata.name, value: kafka-exporter-probe}
+    asserts:
+      - matchRegex: {path: 'data["config.yaml"]', pattern: "ca_file: /tls/ca.crt"}
+      - notMatchRegex: {path: 'data["config.yaml"]', pattern: insecure}
   - it: creates the user of the metrics from outside the brokers
     values: [../values-prod.yaml]
     set: {enabled: true, exporter.enabled: true}
