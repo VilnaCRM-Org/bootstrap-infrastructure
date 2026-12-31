@@ -72,6 +72,35 @@ spec:
             - name: tls
               mountPath: /tls
               readOnly: true
+        # Times a TLS connection to one broker, so that a slow one has a name. It sends no
+        # login and no request of Kafka, and checks the certificate like the exporter.
+        - name: probe
+          image: {{ include "kafka.pinned" .Values.exporter.probeImage | quote }}
+          args: [--config.file=/etc/probe/config.yaml]
+          ports:
+            - name: probe
+              containerPort: 9115
+          readinessProbe:
+            httpGet:
+              path: /-/healthy
+              port: probe
+          livenessProbe:
+            httpGet:
+              path: /-/healthy
+              port: probe
+            periodSeconds: 20
+            failureThreshold: 6
+          securityContext:
+            {{- include "kafka.securityContext" . | nindent 12 }}
+          resources:
+            {{- toYaml .Values.resources.probe | nindent 12 }}
+          volumeMounts:
+            - name: tls
+              mountPath: /tls
+              readOnly: true
+            - name: probe
+              mountPath: /etc/probe
+              readOnly: true
       volumes:
         # Only the certificate of the authority, never the private key of the brokers.
         - name: tls
@@ -81,6 +110,30 @@ spec:
             items:
               - key: ca.crt
                 path: ca.crt
+        - name: probe
+          configMap:
+            name: kafka-exporter-probe
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: kafka-exporter-probe
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "kafka.exporterSelector" . | nindent 4 }}
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+data:
+  config.yaml: |
+    modules:
+      tls:
+        prober: tcp
+        timeout: 10s
+        tcp:
+          tls: true
+          preferred_ip_protocol: ip4
+          ip_protocol_fallback: false
+          tls_config:
+            ca_file: /tls/ca.crt
 ---
 apiVersion: v1
 kind: Service
@@ -98,6 +151,9 @@ spec:
     - name: metrics
       port: 9308
       targetPort: metrics
+    - name: probe
+      port: 9115
+      targetPort: probe
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -123,6 +179,8 @@ spec:
       ports:
         - protocol: TCP
           port: 9308
+        - protocol: TCP
+          port: 9115
   egress:
     {{- include "kafka.dnsEgress" . | nindent 4 }}
     - to:

@@ -711,3 +711,29 @@ tests:
             source: |-
               assert!(!contains(encode_json(.), "marker", case_sensitive: false), encode_json(.))
               assert!(contains(string!(.message), "Instance Manager"))
+
+  - name: a warning of Kafka is counted by closed words only
+    inputs:
+      - insert_at: safe_lines
+        type: log
+        log_fields:
+          file: /var/log/pods/kafka_kafka-0_0a1b/kafka/0.log
+          message: '2026-12-24T10:00:00Z stdout F [2026-12-24 10:00:00,123] WARN [Broker id=0] MARKER (kafka.server.MARKER)'
+    outputs:
+      - extract_from: store_records
+        conditions:
+          - type: vrl
+            source: |-
+              assert_eq!(.name, "records_total")
+              assert_eq!(.namespace, "safe_log")
+              assert_eq!(.counter.value, 1.0)
+              assert_eq!(.tags, {"namespace": "kafka", "container": "kafka", "level": "warn", "event": "none", "reason": "none", "component": "none", "node": "node-test"})
+
+  - name: a record of another namespace is not counted
+    inputs:
+      - insert_at: safe_lines
+        type: log
+        log_fields:
+          file: /var/log/pods/cert-manager_cert-manager-1_0a1b/cert-manager-controller/0.log
+          message: '2026-12-24T10:00:00Z stderr F E1224 10:00:00.000000       1 controller.go:1] MARKER'
+    no_outputs_from: [store_records]

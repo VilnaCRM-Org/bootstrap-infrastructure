@@ -10,9 +10,10 @@ spec:
   endpoints:
     - port: metrics
       # Without this Vector has about 1400 series on each node, most of them histograms.
+      # safe_log_records_total counts the records of Kafka and Valkey (files/collect.yaml).
       metricRelabelings:
         - sourceLabels: [__name__]
-          regex: vector_(buffer_size_(bytes|events)|buffer_discarded_events_total|component_(errors|discarded_events|sent_events|received_event_bytes)_total)
+          regex: vector_(buffer_size_(bytes|events)|buffer_discarded_events_total|component_(errors|discarded_events|sent_events|received_event_bytes)_total)|safe_log_records_total
           action: keep
 ---
 apiVersion: monitoring.coreos.com/v1

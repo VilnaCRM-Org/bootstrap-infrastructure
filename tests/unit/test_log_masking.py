@@ -92,6 +92,7 @@ RULES = {
     "3": "d5e285854821a99a356cbb7180d86c217c0fe042043d4852d19bb436b54b96c7",
     "4": "607db384ce954d4e641fcdb79b7d0b19395d60f93d556465d182127eaf00e607",
     "5": "447e91de97f43129717b13455b86d3d360b06f7e74434f3eba814a42745d80ec",
+    "6": "27ed6db1851401986f57110dd2c5d8fb750a680dcc5b39571677db44d4d66d5c",
 }
 STEPS = ("container_whole", "container_lines", "safe_lines")
 
@@ -171,7 +172,28 @@ def test_nothing_goes_around_the_rules() -> None:
             readers.setdefault(source, set()).add(name)
     assert readers["containers"] == {"container_whole"}
     assert readers["container_whole"] == {"container_lines", "safe_lines"}
-    assert readers["safe_lines"] == {"store"}
+    # The counter of Kafka and Valkey reads the safe records, never a line, and it is
+    # the only way of a record to the metrics.
+    assert readers["safe_lines"] == {"store", "store_labels"}
+    assert readers["store_labels"] == {"store_records"}
+    assert readers["store_records"] == {"metrics_endpoint"}
+    labels = steps["store_labels"]
+    assert labels["drop_on_error"] is labels["drop_on_abort"] is True
+    kept = set(re.findall(r'^ +"(\w+)":', labels["source"], re.MULTILINE))
+    tags = steps["store_records"]["metrics"][0]["tags"]
+    assert kept == set(tags)
+    sources = re.findall(r'^ +"(\w+)": (.+?),?$', labels["source"], re.MULTILINE)
+    assert dict(sources) == {
+        "namespace": ".namespace",
+        "container": ".container",
+        "level": ".level",
+        "event": 'string(.event) ?? "none"',
+        "reason": 'string(.reason) ?? "none"',
+        "component": 'string(.component) ?? "none"',
+        "node": ".node",
+    }
+    assert len(sources) == len(kept)
+    assert tags == {key: f"{{{{ {key} }}}}" for key in kept}
     # container_whole needs the place of a line (tests/docker/logs/split_lines.py).
     assert config["sources"]["containers"]["offset_key"] == "offset"
     # A line that a rule cannot judge is dropped, not passed on.
@@ -349,14 +371,16 @@ def test_the_names_of_the_safe_record_have_a_known_source() -> None:
         "component": r"[A-Za-z][A-Za-z0-9_./-]{1,79}",
         "gofile": r"[a-z0-9_]+\.go",
         "sentinel": r"[+-][a-z-]+",
+        # A fixed text of a broker or of a Valkey server, `*` for every value.
+        "server": r"[A-Z][A-Za-z0-9 ,.:;()?'\[\]*-]{3,199}",
         "sqlstate": r"[0-9A-Z]{5}",
     }
     assert {kind for kind, _ in rows} == set(forms)
     assert not [row for row in rows if not re.fullmatch(forms[row[0]], row[1])]
     assert sum(kind == "source" for kind, _ in rows) == 2
     # A person reads each of them in the review.
-    texts = {"message", "sentence", "reason"}
-    assert 0 < sum(kind in texts for kind, _ in rows) <= 250
+    texts = {"message", "sentence", "reason", "server"}
+    assert 0 < sum(kind in texts for kind, _ in rows) <= 280
 
 
 def test_a_reader_needs_a_login_and_can_only_ask() -> None:

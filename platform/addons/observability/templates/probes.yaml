@@ -172,7 +172,7 @@ spec:
       rules:
         # Three failures in a row, so that one lost request tells nobody.
         - alert: ProbeFailing
-          expr: max by (probe) (probe_success{namespace="observability"}) == 0
+          expr: max by (probe) (probe_success{namespace="observability",job="probes"}) == 0
           for: 2m
           labels:
             severity: critical
@@ -180,7 +180,7 @@ spec:
             summary: {{ `The public address {{ $labels.probe }} gives no good answer, asked from the cluster through the internet.` }}
         {{- range .Values.probes.targets }}
         - alert: MetricsSourceMissing
-          expr: absent(probe_success{namespace="observability",probe="{{ .name }}"})
+          expr: absent(probe_success{namespace="observability",job="probes",probe="{{ .name }}"})
           for: 10m
           labels:
             job: probes

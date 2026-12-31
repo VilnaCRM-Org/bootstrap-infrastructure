@@ -300,24 +300,36 @@ Deployment `kafka-exporter` asks the brokers every 30 seconds as a user of its o
 `kafka-exporter-user` gives that user `Describe` on all topics and groups and nothing else, so
 it sees every name but no message.
 
-`/metrics` has no login; the NetworkPolicy admits only vmagent.
+A second container of the same pod, the blackbox exporter, times a TLS connection to each broker
+under its own DNS name and checks the certificate, so that a slow broker has a name. It logs in
+nowhere and sends no request of Kafka. Both `/metrics` and the probe have no login; the
+NetworkPolicy admits only vmagent, and the pod reaches only the brokers. The metrics and alerts
+are listed in [Observability](observability.md#metrics-of-kafka).
 
-**Not covered yet:** consumer lag, which is measured (`kafka_consumergroup_lag_sum`) but has no
-alert, because each group needs a limit of its own, and the free space of the volumes.
+**Not covered yet:** the time of each request type (JMX, needs a restart of every broker, #1002)
+and the free space of the volumes.
 
 ### Switch the metrics on
 
 They are off in test and prod and must be on before the first real data in prod. **No broker restarts**, so this
 works while Kafka runs. Test first.
 
-1. The owner seals a new password, here for test. For prod: `kafka` instead of `kafka-test`, and `sealing-prod.crt`:
+1. The owner seals all passwords of one or both environments with one command. It prints none, checks each certificate
+   against the fingerprint that `main` names, and writes `sealed.exporter` into the values of `kafka` and `valkey`:
 
    ```bash
-   (p=$(openssl rand -hex 24) || exit 1; printf %s "$p" | kubeseal --raw --scope strict --namespace kafka-test --name kafka-exporter --cert sealing-test.crt --from-file=/dev/stdin)
+   uv run python scripts/seal_store_passwords.py --test-cert sealing-test.crt --prod-cert sealing-prod.crt
    ```
 
-2. One pull request: the output as `sealed.exporter` and `exporter.enabled: true` in the values of the environment, and the target
-   of the metrics in [observability](observability.md#kafka-and-valkey) when the first topic exists.
+   A value that is already there stays; `--replace` makes new ones.
+2. One pull request for test, later a second one for prod:
+   - `values-<env>.yaml` of `kafka` and `valkey`: the sealed value and `exporter.enabled: true`.
+   - `platform/addons/observability/values-test.yaml`: remove `waiting: true` from the targets `kafka-test` and `valkey-test`.
+     For prod add `{namespace: kafka, ports: [9308, 9115]}` and `{namespace: valkey, ports: [9121]}` to `targets` of
+     `values-prod.yaml` (`messaging` is there already).
+   - For prod, the Role and RoleBinding `observability-scrape` in `kafka` and in `valkey` under `prod` of
+     `platform/rbac/observability.yaml`, like those of `kafka-test`.
+   - The digests of the changed add-ons in `platform/versions.yaml`.
 3. Every 10 minutes the CronJob `kafka-exporter-user` looks whether the user can log in and has its rights, and adds what is
    missing. The log of its last run must end with `changes: 0`, that of the first with `changes: 3`. Until then the exporter keeps restarting and
    the add-on is not Healthy; nothing else depends on it.

@@ -140,8 +140,9 @@ is; that needs the [metrics](#metrics), which must come before the first real da
 
 ## Metrics
 
-Built, and off in test and prod until the owner has sealed a password. They tell how full each
-store is and whether its replica follows; the alerts are in [Observability](observability.md#metrics-of-valkey).
+Built, and off in test and prod until the owner has sealed a password. From `INFO` alone they tell how full each
+store is, how long it takes to answer, its clients, rejected and evicted, its commands and their time, the age of
+its replica and whether it can write to disk; the alerts are in [Observability](observability.md#metrics-of-valkey).
 
 **No store restarts, not when they go on and not when they go off.** The Deployment `valkey-exporter` asks each pod as the
 user `exporter`, which may run only `INFO` and `CLUSTER INFO`: it sees no key and no value. A
@@ -155,18 +156,19 @@ when it is missing or its password is another one. It writes no other user. Afte
 
 The stores may be running. Test first; prod after a day without a false alarm.
 
-1. **Owner:** seal a password that nobody needs to know. The output may be committed. In prod use `--namespace valkey` and the certificate of
-   the sealing key of prod, `sealing-prod.crt`:
+1. **Owner:** seal the passwords, which nobody needs to know. One command does it for Kafka and Valkey
+   ([Kafka](kafka.md#switch-the-metrics-on)); the output may be committed:
 
    ```bash
-   (p=$(openssl rand -hex 24) || exit 1; printf %s "$p" | kubeseal --raw --scope strict --namespace valkey-test --name valkey-exporter --cert sealing-test.crt --from-file=/dev/stdin)
+   uv run python scripts/seal_store_passwords.py --test-cert sealing-test.crt --prod-cert sealing-prod.crt
    ```
 
 2. One pull request, here for test (prod: `values-prod.yaml`, namespace `valkey`):
-   - `platform/addons/valkey/values-test.yaml`: `sealed.exporter` and `exporter.enabled: true`.
-   - `platform/addons/observability/values-test.yaml`: `{namespace: valkey-test, ports: [9121]}` in `targets`.
-   - `platform/rbac/observability.yaml`: the Role and the RoleBinding `observability-scrape` in that namespace, like those of `databases`.
-   - The digests of both add-ons in `platform/versions.yaml`.
+   - `platform/addons/valkey/values-test.yaml`: the sealed value and `exporter.enabled: true`.
+   - `platform/addons/observability/values-test.yaml`: remove `waiting: true` from the target `valkey-test`.
+     For prod add `{namespace: valkey, ports: [9121]}` to `targets`.
+   - For prod: the Role and the RoleBinding `observability-scrape` in `valkey` in `platform/rbac/observability.yaml`.
+   - The digests of the changed add-ons in `platform/versions.yaml`.
 3. Must be seen within 15 minutes:
    - The pods of the stores have the same age as before.
    - The newest Job `exporter-user-…` is complete. Its log has one line for each pod, `changed` the first time and `no change` after that.

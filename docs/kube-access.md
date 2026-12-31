@@ -109,7 +109,7 @@ To open one, its row goes into `CLEAN_LOGS` of `tests/unit/test_log_masking.py` 
 one namespace. Kubernetes also shows the lines of the container before the current one, so every pod must be of that release or later.
 
 **The reader** `victoria-logs-reader` is a vmauth in the namespace `logs`. It takes one login, answers `query`, `hits` and `stats_query`, and joins
-the filter `{kind="safe",mask="5",namespace in (...)}` to every question, with the four services and the namespaces of the platform that have pods in prod. So it never shows the masked text of a program, the audit log, the
+the filter `{kind="safe",mask="6",namespace in (...)}` to every question, with the four services and the namespaces of the platform that have pods in prod. So it never shows the masked text of a program, the audit log, the
 sign-in events or another namespace, such as those of test, and never a record from before the current rules. Each service more is a pull request of its own, which changes
 `files/reader.yaml` and the list in `tests/unit/test_log_masking.py`. That makes the order safe: whoever opens the way too early sees nothing. `make test-platform-logs-reader` proves it with the real programs.
 
@@ -173,13 +173,14 @@ and which part of the program it was. Everything else is a number or a row of th
   of memory writes nothing; the state of the pod says `OOMKilled`.
 
 The sentences come from the source of the scripts below `platform/addons/*/files`: `make platform-log-names-own` reads the syntax tree of the Python files and the lines to stderr
-of the shell scripts, and puts `*` for every value. **Read every new `sentence` and `reason` row in the review.** With the messages of the services there may be 250 of these texts, so
+of the shell scripts, and puts `*` for every value. **Read every new `sentence` and `reason` row in the review.** With the messages of the services there may be 280 of these texts, so
 `LEFT_OUT` in `scripts/platform_log_own.py` names what is not listed and why. A unit test fails for a text of a failure that is in neither of the two, and when the list was not made again.
 It does not see a failure that goes to stdout without the word `FAIL`, nor a script inside a template of a chart. A reason that is left out still gives the record of its line, such as `error: *`.
 A password for Kafka that is missing in its Secret or has a wrong form is a known limit: the record says only `refused: *`. Look at the Secret when the declaration did not change.
 A whole line that is left out gives one only if a broader row fits: the text that `kafka-topics.sh` or `psql` wrote never does. `flags` is in the list of namespaces because a crash of its script names file and
 class. `alert-bridge` is not: it is a program in Rust and no add-on yet, and its namespace needs a look at its lines when it becomes one.
-The words of other programs are in `scripts/platform_log_programs.csv`, taken from the pinned releases in its rows `upstream`. No message of them is listed.
+The words of other programs are in `scripts/platform_log_programs.csv`, taken from the pinned releases in its rows `upstream`. Of their messages only the fixed texts of Kafka brokers and Valkey servers that the owner approved on 2026-12-31 are listed, the rows
+`server`: a record names the row as its `event`, never a value of the line. Add one only with his approval.
 
 ```bash
 cloudflared access curl https://cluster.vilnacrm.com/logs/select/logsql/query --config ~/.config/vilna-logs/curlrc \

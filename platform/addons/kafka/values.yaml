@@ -46,6 +46,12 @@ exporter:
     repository: docker.io/danielqsj/kafka-exporter
     tag: v1.12.0
     digest: sha256:c3e9a1ee6bdaea3f912e59d6faf2acde71264fa6182823bdd4626dd67fbc3451
+  # The second container of the exporter: blackbox_exporter, the pin of the add-on
+  # observability (PV020).
+  probeImage:
+    repository: docker.io/prom/blackbox-exporter
+    tag: v0.28.0
+    digest: sha256:e753ff9f3fc458d02cca5eddab5a77e1c175eee484a8925ac7d524f04366c2fc
 # What kubeseal prints for the key `password` of `secrets.admin`. It is not a secret. Empty:
 # the add-on creates no Secret.
 sealed:
@@ -72,8 +78,13 @@ resources:
   broker:
     requests: {cpu: 200m, memory: 1Gi}
     limits: {memory: 1280Mi}
+  # The two containers of the exporter request what one did, plus 2Mi: the share of kafka
+  # has no more room (scripts/platform_budget.py).
   exporter:
-    requests: {cpu: 10m, memory: 32Mi}
+    requests: {cpu: 10m, memory: 24Mi}
+    limits: {cpu: 500m, memory: 64Mi}
+  probe:
+    requests: {cpu: 5m, memory: 10Mi}
     limits: {cpu: 500m, memory: 64Mi}
   exporterUser:
     requests: {cpu: 50m, memory: 256Mi}

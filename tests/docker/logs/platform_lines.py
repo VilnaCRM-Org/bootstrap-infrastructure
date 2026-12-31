@@ -492,6 +492,171 @@ def quiet() -> list[Line]:
     return found
 
 
+# The fixed texts of the brokers and of Valkey (`server` in names.csv), each as its
+# program writes it, with made-up values in every place of a `*`: partitions, offsets,
+# addresses, paths and users. The record names the row and nothing of the line.
+PART = f"{WORD}-0"
+ADDRESS = f"10.42.0.7:{NUMBER}"
+FETCHER = "[ReplicaFetcher replicaId=1, leaderId=2, fetcherId=0] "
+MANAGER = "[ReplicaManager broker=1] "
+KAFKA_TEXTS = (
+    (
+        "Error in response for fetch request *",
+        f"{FETCHER}Error in response for fetch request (type=FetchRequest, {WORD})",
+    ),
+    (
+        "Error for partition * at offset *",
+        f"{FETCHER}Error for partition {PART} at offset {NUMBER}",
+    ),
+    (
+        "Error while processing data for partition *",
+        f"{FETCHER}Error while processing data for partition {PART} at {NUMBER}",
+    ),
+    (
+        "Unexpected error occurred during truncation for *",
+        f"{FETCHER}Unexpected error occurred during truncation for {PART} at {NUMBER}",
+    ),
+    (
+        "Reset fetch offset for partition * from * to current *",
+        f"{FETCHER}Reset fetch offset for partition {PART} from {NUMBER} to current "
+        f"leader's start offset {NUMBER}",
+    ),
+    (
+        "Truncate fully and reset fetch offset for partition * from * to the *",
+        f"{FETCHER}Truncate fully and reset fetch offset for partition {PART} from "
+        f"{NUMBER} to the current local log start offset {NUMBER}",
+    ),
+    (
+        "Failed to update ISR to * due to unexpected *. Retrying.",
+        f"[Partition {PART} broker=1] Failed to update ISR to PendingExpandIsr({WORD}) "
+        f"due to unexpected {WORD}. Retrying.",
+    ),
+    (
+        "The replica state of replica ID:[*] doesn't exist in the leader node*",
+        f"[Partition {PART} broker=1] The replica state of replica ID:[{NUMBER}] "
+        f"doesn't exist in the leader node. It might because the topic {WORD} is gone.",
+    ),
+    (
+        "Unable to bring up new local leader *",
+        f"[Broker id=1] Unable to bring up new local leader {PART} with id {WORD}",
+    ),
+    (
+        "Unable to start fetching *",
+        f"[Broker id=1] Unable to start fetching {PART} from leader {ADDRESS}",
+    ),
+    (
+        "Renouncing the leadership due to a metadata log event*",
+        "[QuorumController id=1] Renouncing the leadership due to a metadata log "
+        f"event. We were the leader at epoch {NUMBER}, {WORD}",
+    ),
+    (
+        "Error processing append operation on partition *",
+        f"{MANAGER}Error processing append operation on partition {PART}",
+    ),
+    (
+        "Error processing fetch with max size * from *",
+        f"{MANAGER}Error processing fetch with max size {NUMBER} from consumer "
+        f"on partition {PART}: {WORD}",
+    ),
+    (
+        "Error while writing to highwatermark file in directory *",
+        f"{MANAGER}Error while writing to highwatermark file in directory /var/{WORD}",
+    ),
+    (
+        "Stopping serving replicas in dir * with uuid * because the log directory has "
+        "failed.",
+        f"{MANAGER}Stopping serving replicas in dir /var/{WORD} with uuid {WORD} "
+        "because the log directory has failed.",
+    ),
+    (
+        "Unable to start acceptor for *",
+        f"[SocketServer listenerType=BROKER, nodeId=1] Unable to start acceptor for "
+        f"{WORD}://{ADDRESS}",
+    ),
+)
+VALKEY_TEXTS = (
+    ("PRIMARY timeout: no data nor PING received...", None),
+    ("Timeout connecting to the PRIMARY...", None),
+    ("Connection with primary lost", None),
+    ("Primary did not reply to PSYNC, will try later", None),
+    (
+        "Asynchronous AOF fsync is taking too long (disk is busy?). *",
+        "Asynchronous AOF fsync is taking too long (disk is busy?). Writing the AOF "
+        f"buffer without waiting for fsync to complete, {WORD}",
+    ),
+    ("Can't save in background: fork: *", f"Can't save in background: fork: {WORD}"),
+    ("Background saving error", None),
+    ("Background AOF rewrite terminated with error", None),
+    ("BGSAVE for replication failed", None),
+    ("SYNC failed. BGSAVE child returned an error", None),
+    ("Short read or OOM loading DB. Unrecoverable error, aborting now.", None),
+    ("Fatal error loading the DB, check server logs. Exiting.", None),
+    ("Over client maxmemory after evicting all evictable clients", None),
+    (
+        "Error accepting a client connection: *",
+        f"Error accepting a client connection: {WORD} (addr={ADDRESS} "
+        f"laddr={ADDRESS} user={WORD})",
+    ),
+)
+
+
+def server_lines() -> list[Line]:
+    """Each text, and texts that are close to one and are none."""
+    broker = f"{LOG4J} ERROR"
+    found = [
+        Line(
+            "kafka",
+            "kafka",
+            f"{broker} {said} ({SENTRY})",
+            {"level": "error", "component": SENTRY, "event": name},
+            "stdout",
+        )
+        for name, said in KAFKA_TEXTS
+    ]
+    found += [
+        Line(
+            "valkey",
+            "valkey",
+            f"{CACHE} # {said or name}",
+            {"level": "warn", "event": name},
+            "stdout",
+        )
+        for name, said in VALKEY_TEXTS
+    ]
+    # Other words, words in front, more words behind a whole text, and a container that
+    # is no broker: none of them is named.
+    other = {"level": "error", "component": SENTRY}
+    found += [
+        Line("kafka", "kafka", f"{broker} {said} ({SENTRY})", other, "stdout")
+        for said in (
+            f"Error in response for fetch requests {WORD}",
+            f"{WORD} said Error for partition {PART} at offset {NUMBER}",
+            f"Unable to start the acceptor for {ADDRESS}",
+        )
+    ]
+    found.append(
+        Line(
+            "kafka",
+            "kafka-exporter",
+            f"{broker} Unable to start acceptor for {WORD} ({SENTRY})",
+            other,
+            "stdout",
+        )
+    )
+    found += [
+        Line("valkey", "valkey", f"{CACHE} # {said}", {"level": "warn"}, "stdout")
+        for said in (
+            f"Connection with primary lost, {WORD}",
+            f"{WORD}: Background saving error",
+            "Timeout connecting to the PRIMARY",
+        )
+    ]
+    return found
+
+
+LINES = (*LINES, *server_lines())
+
+
 # The collector never reads its own log, and a tenant without a yes stays closed.
 CLOSED = (
     Line("logs", "vector", f"2026-12-31T02:27:00.123456Z ERROR vector: {WORD}", None),

@@ -21,6 +21,12 @@ targets:
   - {namespace: argo-rollouts-api-gateway, ports: [8090]}
   - {namespace: api-gateway-test, ports: [9092, 8081]}
   - {namespace: logs, ports: [9428, 9598]}
+  - namespace: kafka-test
+    ports: [9308, 9115]
+    waiting: true
+  - namespace: valkey-test
+    ports: [9121]
+    waiting: true
 watch: [user-service-test, core-service-test, notification-service-test, api-gateway-test, logs]
 victoria-metrics-operator:
   watchNamespaces: [observability, user-service-test, core-service-test, notification-service-test, api-gateway-test, logs]

@@ -1,6 +1,16 @@
 {{- if .Values.enabled }}
 {{- range .Values.targets }}
-{{- if has .namespace (list "kafka" "kafka-test") }}
+{{- if and (has .namespace (list "kafka" "kafka-test")) (not .waiting) }}
+{{- $namespace := .namespace }}
+{{- $brokers := 0 }}
+{{- range $.Values.messaging }}
+{{- if and (eq .namespace $namespace) (eq .name "kafka") }}
+{{- $brokers = int .replicas }}
+{{- end }}
+{{- end }}
+{{- if not $brokers }}
+{{- fail (printf "the target %s needs the store kafka in messaging" $namespace) }}
+{{- end }}
 {{- $own := `namespace="observability",job="kafka-exporter"` }}
 # What Kafka says about its topics (S29.7, docs/kafka.md, "Alerts"). The rules about its pods
 # are in messaging.yaml.
@@ -19,7 +29,21 @@ spec:
       metricRelabelings:
         - action: keep
           sourceLabels: [__name__]
-          regex: kafka_brokers|kafka_topic_partitions|kafka_topic_partition_under_replicated_partition|kafka_consumergroup_lag_sum
+          regex: >-
+            kafka_brokers|kafka_broker_info|kafka_topic_partitions|kafka_topic_partition_(current_offset|oldest_offset|leader|replicas|in_sync_replica|leader_is_preferred|under_replicated_partition)|kafka_consumergroup_(current_offset_sum|lag|lag_sum|members)
+    {{- range $i := until $brokers }}
+    - port: probe
+      path: /probe
+      params:
+        module: [tls]
+        target: ["kafka-{{ $i }}.kafka-headless.{{ $namespace }}.svc.cluster.local:9093"]
+      relabelings:
+        - {action: replace, targetLabel: broker, replacement: kafka-{{ $i }}}
+      metricRelabelings:
+        - action: keep
+          sourceLabels: [__name__]
+          regex: probe_(success|duration_seconds)
+    {{- end }}
 ---
 apiVersion: monitoring.coreos.com/v1
 kind: PrometheusRule
@@ -49,6 +73,54 @@ spec:
             severity: warning
           annotations:
             summary: No topic of Kafka is measured, so nobody is told about missing replicas.
+        - alert: MetricsSourceMissing
+          expr: absent(probe_success{ {{- $own }}})
+          for: 15m
+          labels:
+            job: kafka-exporter
+            source: connection
+            severity: warning
+          annotations:
+            summary: The connection to the brokers is not timed, so a slow one has no name.
+        {{- if gt $brokers 1 }}
+        # A broker that left the cluster can be a ready pod that no other broker knows.
+        - alert: KafkaBrokerMissing
+          expr: max(kafka_brokers{ {{- $own }}}) < {{ $brokers }}
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: >-
+              Kafka knows only {{ "{{ $value }}" }} of {{ $brokers }} brokers for 10 minutes.
+        # One broker that answers much later than the fastest one. The fastest is taken only
+        # among brokers that answered every time: a refused connection ends in milliseconds.
+        # A broker that lets the whole timeout pass still counts as slow.
+        - alert: KafkaBrokerSlow
+          expr: >-
+            avg_over_time(probe_duration_seconds{ {{- $own }}}[10m])
+            > 0.25 and avg_over_time(probe_duration_seconds{ {{- $own }}}[10m])
+            > on () group_left () 3 * min(avg_over_time(probe_duration_seconds{ {{- $own }}}[10m])
+            and on (broker) min_over_time(probe_success{ {{- $own }}}[10m]) == 1)
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: >-
+              A TLS connection to {{ "{{ $labels.broker }}" }} takes {{ "{{ $value | humanizeDuration }}" }}
+              on average, more than 3 times that of the fastest broker.
+        {{- end }}
+        # A burst drains again, so only a lag that is still larger than 30 minutes ago counts.
+        - alert: KafkaConsumerLagGrowing
+          expr: >-
+            sum by (consumergroup, topic) (kafka_consumergroup_lag_sum{ {{- $own }}}) > 1000
+            and sum by (consumergroup, topic) (delta(kafka_consumergroup_lag_sum{ {{- $own }}}[30m])) > 0
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: >-
+              The group {{ "{{ $labels.consumergroup }}" }} falls behind on
+              {{ "{{ $labels.topic }}" }}: {{ "{{ $value }}" }} messages wait.
 {{- end }}
 {{- end }}
 {{- end }}

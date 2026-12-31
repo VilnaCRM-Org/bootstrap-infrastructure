@@ -83,6 +83,8 @@ tests:
         values: 0x4 1x4 0x9 1x19 0x20
       - series: kafka_topic_partition_under_replicated_partition{namespace="observability",job="kafka-exporter",topic="user.events.v1",partition="1"}
         values: 0x4 1x4 0x9 1x19 0x20
+      - series: probe_success{namespace="observability",job="kafka-exporter",broker="kafka-0"}
+        values: 1x60
       # A service that writes the same name counts for nothing.
       - series: kafka_topic_partition_under_replicated_partition{namespace="website",job="kafka-exporter",topic="x",partition="0"}
         values: 1x60
@@ -104,6 +106,8 @@ tests:
     input_series:
       - series: kafka_brokers{namespace="observability",job="kafka-exporter"}
         values: 3x60
+      - series: probe_success{namespace="observability",job="kafka-exporter",broker="kafka-0"}
+        values: 1x60
     alert_rule_test:
       - {eval_time: 10m, groupname: kafka, alertname: MetricsSourceMissing, exp_alerts: []}
       - eval_time: 20m
@@ -178,3 +182,178 @@ tests:
           - exp_labels: {severity: warning, job: valkey-exporter, store: valkey}
             exp_annotations:
               summary: Not every pod of valkey is measured, so nobody is told that it is full.
+
+  - name: a broker that the cluster no longer knows is reported after 10 minutes
+    interval: 1m
+    input_series:
+      - series: kafka_brokers{namespace="observability",job="kafka-exporter"}
+        values: 3x20 2x30 3x10
+    alert_rule_test:
+      - {eval_time: 28m, groupname: kafka, alertname: KafkaBrokerMissing, exp_alerts: []}
+      - eval_time: 35m
+        groupname: kafka
+        alertname: KafkaBrokerMissing
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations: {summary: Kafka knows only 2 of 3 brokers for 10 minutes.}
+      - {eval_time: 58m, groupname: kafka, alertname: KafkaBrokerMissing, exp_alerts: []}
+
+  - name: one broker much slower than the others is named
+    interval: 1m
+    input_series:
+      - series: probe_duration_seconds{namespace="observability",job="kafka-exporter",broker="kafka-0"}
+        values: 0.02x60
+      - series: probe_duration_seconds{namespace="observability",job="kafka-exporter",broker="kafka-1"}
+        values: 0.02x20 2x40
+      - series: probe_duration_seconds{namespace="observability",job="kafka-exporter",broker="kafka-2"}
+        values: 0.02x60
+      - series: probe_success{namespace="observability",job="kafka-exporter",broker="kafka-0"}
+        values: 1x60
+      - series: probe_success{namespace="observability",job="kafka-exporter",broker="kafka-1"}
+        values: 1x60
+      - series: probe_success{namespace="observability",job="kafka-exporter",broker="kafka-2"}
+        values: 1x60
+    alert_rule_test:
+      - {eval_time: 30m, groupname: kafka, alertname: KafkaBrokerSlow, exp_alerts: []}
+      - eval_time: 50m
+        groupname: kafka
+        alertname: KafkaBrokerSlow
+        exp_alerts:
+          - exp_labels: {severity: warning, broker: kafka-1, job: kafka-exporter, namespace: observability}
+            exp_annotations:
+              summary: A TLS connection to kafka-1 takes 2s on average, more than 3 times that of the fastest broker.
+
+  - name: brokers that are all slow name nobody
+    interval: 1m
+    input_series:
+      - series: probe_duration_seconds{namespace="observability",job="kafka-exporter",broker="kafka-0"}
+        values: 0.02x20 2x40
+      - series: probe_duration_seconds{namespace="observability",job="kafka-exporter",broker="kafka-1"}
+        values: 0.02x20 2x40
+      - series: probe_duration_seconds{namespace="observability",job="kafka-exporter",broker="kafka-2"}
+        values: 0.02x20 2x40
+      - series: probe_success{namespace="observability",job="kafka-exporter",broker="kafka-0"}
+        values: 1x60
+      - series: probe_success{namespace="observability",job="kafka-exporter",broker="kafka-1"}
+        values: 1x60
+      - series: probe_success{namespace="observability",job="kafka-exporter",broker="kafka-2"}
+        values: 1x60
+    alert_rule_test:
+      - {eval_time: 55m, groupname: kafka, alertname: KafkaBrokerSlow, exp_alerts: []}
+
+  - name: a broker that is slow for a moment names nobody
+    interval: 1m
+    input_series:
+      - series: probe_duration_seconds{namespace="observability",job="kafka-exporter",broker="kafka-0"}
+        values: 0.02x60
+      - series: probe_duration_seconds{namespace="observability",job="kafka-exporter",broker="kafka-1"}
+        values: 0.02x60
+      - series: probe_duration_seconds{namespace="observability",job="kafka-exporter",broker="kafka-2"}
+        values: 0.02x20 9x2 0.02x37
+      - series: probe_success{namespace="observability",job="kafka-exporter",broker="kafka-0"}
+        values: 1x60
+      - series: probe_success{namespace="observability",job="kafka-exporter",broker="kafka-1"}
+        values: 1x60
+      - series: probe_success{namespace="observability",job="kafka-exporter",broker="kafka-2"}
+        values: 1x60
+    alert_rule_test:
+      - {eval_time: 30m, groupname: kafka, alertname: KafkaBrokerSlow, exp_alerts: []}
+      - {eval_time: 50m, groupname: kafka, alertname: KafkaBrokerSlow, exp_alerts: []}
+
+  - name: a broker that refuses at once is not the fastest, so nobody is called slow
+    interval: 1m
+    input_series:
+      - series: probe_duration_seconds{namespace="observability",job="kafka-exporter",broker="kafka-0"}
+        values: 0.004x60
+      - series: probe_success{namespace="observability",job="kafka-exporter",broker="kafka-0"}
+        values: 0x60
+      - series: probe_duration_seconds{namespace="observability",job="kafka-exporter",broker="kafka-1"}
+        values: 0.4x60
+      - series: probe_success{namespace="observability",job="kafka-exporter",broker="kafka-1"}
+        values: 1x60
+      - series: probe_duration_seconds{namespace="observability",job="kafka-exporter",broker="kafka-2"}
+        values: 0.4x60
+      - series: probe_success{namespace="observability",job="kafka-exporter",broker="kafka-2"}
+        values: 1x60
+    alert_rule_test:
+      - {eval_time: 50m, groupname: kafka, alertname: KafkaBrokerSlow, exp_alerts: []}
+
+  - name: brokers whose connections are not timed are reported
+    interval: 1m
+    input_series:
+      - series: kafka_topic_partitions{namespace="observability",job="kafka-exporter",topic="user.events.v1"}
+        values: 3x60
+    alert_rule_test:
+      - {eval_time: 10m, groupname: kafka, alertname: MetricsSourceMissing, exp_alerts: []}
+      - eval_time: 20m
+        groupname: kafka
+        alertname: MetricsSourceMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, job: kafka-exporter, source: connection, namespace: observability}
+            exp_annotations:
+              summary: The connection to the brokers is not timed, so a slow one has no name.
+
+  - name: a lag that keeps growing is reported, a burst that drains and a steady lag are not
+    interval: 1m
+    input_series:
+      - series: kafka_consumergroup_lag_sum{namespace="observability",job="kafka-exporter",consumergroup="stuck",topic="user.events.v1"}
+        values: 0+100x60
+      - series: kafka_consumergroup_lag_sum{namespace="observability",job="kafka-exporter",consumergroup="burst",topic="user.events.v1"}
+        values: 0x5 9000-200x45 0x9
+      - series: kafka_consumergroup_lag_sum{namespace="observability",job="kafka-exporter",consumergroup="steady",topic="user.events.v1"}
+        values: 5000x60
+    alert_rule_test:
+      - {eval_time: 20m, groupname: kafka, alertname: KafkaConsumerLagGrowing, exp_alerts: []}
+      - eval_time: 45m
+        groupname: kafka
+        alertname: KafkaConsumerLagGrowing
+        exp_alerts:
+          - exp_labels: {severity: warning, consumergroup: stuck, topic: user.events.v1}
+            exp_annotations:
+              summary: "The group stuck falls behind on user.events.v1: 4500 messages wait."
+
+  - name: a store that cannot write to disk is reported after 15 minutes
+    interval: 1m
+    input_series:
+      - series: redis_rdb_last_bgsave_status{namespace="observability",job="valkey-exporter",store="valkey",store_pod="valkey-0"}
+        values: 1x20 0x40
+      - series: redis_rdb_last_bgsave_status{namespace="observability",job="valkey-exporter",store="valkey",store_pod="valkey-1"}
+        values: 1x60
+      - series: redis_aof_last_write_status{namespace="observability",job="valkey-exporter",store="valkey",store_pod="valkey-1"}
+        values: 1x5 0x10 1x45
+    alert_rule_test:
+      - {eval_time: 30m, groupname: valkey, alertname: ValkeyPersistenceBroken, exp_alerts: []}
+      - eval_time: 45m
+        groupname: valkey
+        alertname: ValkeyPersistenceBroken
+        exp_alerts:
+          - exp_labels: {severity: warning, store: valkey, store_pod: valkey-0, job: valkey-exporter, namespace: observability}
+            exp_annotations:
+              summary: valkey-0 could not write its data to disk for 15 minutes.
+
+  - name: one pod of a store that answers much slower than the other is named
+    interval: 1m
+    input_series:
+      - series: redis_exporter_last_scrape_duration_seconds{namespace="observability",job="valkey-exporter",store="valkey",store_pod="valkey-0"}
+        values: 0.02x60
+      - series: redis_exporter_last_scrape_duration_seconds{namespace="observability",job="valkey-exporter",store="valkey",store_pod="valkey-1"}
+        values: 0.02x20 2x40
+    alert_rule_test:
+      - {eval_time: 30m, groupname: valkey, alertname: ValkeySlow, exp_alerts: []}
+      - eval_time: 50m
+        groupname: valkey
+        alertname: ValkeySlow
+        exp_alerts:
+          - exp_labels: {severity: warning, store: valkey, store_pod: valkey-1, job: valkey-exporter, namespace: observability}
+            exp_annotations:
+              summary: valkey-1 answers in 2s on average, more than 3 times as long as the fastest pod of valkey.
+
+  - name: two pods that are slow together name nobody
+    interval: 1m
+    input_series:
+      - series: redis_exporter_last_scrape_duration_seconds{namespace="observability",job="valkey-exporter",store="valkey",store_pod="valkey-0"}
+        values: 0.02x20 2x40
+      - series: redis_exporter_last_scrape_duration_seconds{namespace="observability",job="valkey-exporter",store="valkey",store_pod="valkey-1"}
+        values: 0.02x20 2x40
+    alert_rule_test:
+      - {eval_time: 55m, groupname: valkey, alertname: ValkeySlow, exp_alerts: []}

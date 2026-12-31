@@ -11,6 +11,6 @@ targets:
   - {namespace: cloudflared, ports: [2000]}
   - {namespace: databases, ports: [9187]}
   - {namespace: edge, ports: [9100]}
-  - {namespace: kafka, ports: [9308]}
+  - {namespace: kafka, ports: [9308, 9115]}
   - {namespace: user-service, ports: [9090, 9091]}
   - {namespace: valkey, ports: [9121]}
