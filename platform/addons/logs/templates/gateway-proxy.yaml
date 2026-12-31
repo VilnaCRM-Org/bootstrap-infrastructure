@@ -35,7 +35,7 @@ metadata:
   labels:
     {{- include "logs.proxyLabels" . | nindent 4 }}
 spec:
-  replicas: 1
+  replicas: {{ .Values.proxy.replicas }}
   selector:
     matchLabels:
       {{- include "logs.proxyLabels" . | nindent 6 }}
@@ -54,6 +54,16 @@ spec:
         runAsGroup: 65532
         seccompProfile:
           type: RuntimeDefault
+      {{- if gt (int .Values.proxy.replicas) 1 }}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              {{- include "logs.proxyLabels" . | nindent 14 }}
+          matchLabelKeys: [pod-template-hash]
+      {{- end }}
       containers:
         - name: vmauth
           image: {{ include "logs.image" .Values.proxy.image }}
@@ -78,6 +88,12 @@ spec:
             httpGet:
               path: /health
               port: internal
+          livenessProbe:
+            tcpSocket:
+              port: internal
+            initialDelaySeconds: 5
+            periodSeconds: 30
+            timeoutSeconds: 5
           resources:
             {{- toYaml .Values.proxy.resources | nindent 12 }}
           securityContext:
@@ -93,6 +109,19 @@ spec:
         - name: config
           configMap:
             name: victoria-logs-gateway
+{{- if gt (int .Values.proxy.replicas) 1 }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: victoria-logs-gateway
+spec:
+  maxUnavailable: 1
+  unhealthyPodEvictionPolicy: AlwaysAllow
+  selector:
+    matchLabels:
+      {{- include "logs.proxyLabels" . | nindent 6 }}
+{{- end }}
 ---
 apiVersion: v1
 kind: Service

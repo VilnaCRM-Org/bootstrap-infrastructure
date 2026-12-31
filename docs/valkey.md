@@ -86,7 +86,7 @@ when it starts:
 
 ## The login of the gateway
 
-A new login of `api-gateway-service` needs no restart and nobody with access to the cluster. The CronJob `gateway-login`
+A new login of `api-gateway-service` needs no restart and nobody with access to the cluster. The CronJob `gateway-login-sync`
 (`gatewayLogin.enabled`, on in test and prod) runs every 10 minutes. It logs in as `platform` to each pod of the cache, in prod
 to the three Sentinels too, and sets this one user with the hash of `valkey-acl` and the rules of the ConfigMap `valkey`. These
 are what a server reads when it starts, so a restarted pod has the same user. The history does not know the gateway, so the Job
@@ -95,6 +95,7 @@ never goes there.
 - **It waits for the SealedSecret.** The chart writes a checksum of the sealed values into the SealedSecret, and Sealed Secrets
   opens it as the key `_sealed` together with the logins. The pod of the Job does not start without that key. With an older one it
   waits 2 minutes, then it changes nothing and fails. The next Job tries again. A value that cannot be opened thus shows as a failing Job.
+  The record of a failed Job goes after an hour.
 - **It touches nothing else.** No other user changes, no pod restarts, and open connections stay, also those of the gateway. The Job
   has no right at the Kubernetes API and mounts only `platform`, the hash of the gateway, that checksum and `ca.crt`. No log has a
   password or a hash.
@@ -102,7 +103,7 @@ never goes there.
 - **It is safe to run again.** For a server that has the login already, the log says `no change`.
 
 After a merge with a new value, this must be seen within 20 minutes in Argo CD or the [cluster view](kube-access.md):
-the newest Job `gateway-login-…` is complete and started after the sync. A complete Job means that every server has the login,
+the newest Job `gateway-login-sync-…` is complete and started after the sync. A complete Job means that every server has the login,
 so nobody needs its log. The pods of the stores have the same age as before.
 
 **Way back:** revert the sealed value, and the next Job sets the old login again. Only when that Job is complete may

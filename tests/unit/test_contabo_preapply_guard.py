@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import dataclasses
 import hashlib
 import importlib.util
 import json
@@ -3533,7 +3534,7 @@ def test_public_hosts_all_four_in_program_order_when_listed() -> None:
 
 
 def test_public_hosts_without_a_backend_are_ready_but_not_in_use() -> None:
-    """S3.7: one record per host and one tunnel config; only test names api."""
+    """S3.7: one record per host and one tunnel config; both name api."""
     later = ("api", "shadow-api", "flags")
     everything = _public_config(
         serve=True, edgeService=PUBLIC_EDGE, hosts=["apex", "www", "app", *later]
@@ -3560,9 +3561,7 @@ def test_public_hosts_without_a_backend_are_ready_but_not_in_use() -> None:
     for name in ("main", "rehearsal"):
         text = (root / f"Pulumi.{name}.yaml").read_text(encoding="utf-8")
         zone = yaml.safe_load(text)["config"]["contabo-clusters:zeroTrust"]
-        # The host api has its name in test first.
-        named = {"main": set(), "rehearsal": {"api"}}[name]
-        assert set(zone["publicHosts"]["hosts"]) & set(later) == named
+        assert set(zone["publicHosts"]["hosts"]) & set(later) == {"api"}
         # The login of the host api comes first in test, and prod has none.
         login = zone["publicHosts"].get("apiLogin")
         assert login == (
@@ -3969,13 +3968,12 @@ def test_committed_uptime_page_names_one_tunnel_in_both_stacks() -> None:
 
 
 def test_committed_public_hosts_follow_enable_order_and_survive_rewrite() -> None:
-    """Both stacks publish the M-WEB set (S3.10), and test the gateway (S16.11)."""
+    """Both stacks publish the M-WEB set (S3.10) and the gateway (S16.11)."""
     root = Path(__file__).resolve().parents[2] / "pulumi" / "clusters"
     for name, zone in (("main", "vilnacrm.com"), ("rehearsal", "vilnacrmtest.com")):
         text = (root / f"Pulumi.{name}.yaml").read_text(encoding="utf-8")
         committed = guard.parse_stack_config(text, name)
-        pages = ("apex", "www", "app")
-        everything = pages if name == "main" else (*pages, "api")
+        everything = ("apex", "www", "app", "api")
         assert committed.public_hosts == everything
         # Prod may go back with serve: false; the records stay (step 18, way back).
         assert committed.public_serve or name == "main"
@@ -4160,15 +4158,21 @@ def test_committed_cluster_view_is_served_behind_the_login() -> None:
     """Issue 375: both stacks serve the view, each behind its own login."""
     root = Path(__file__).resolve().parents[2] / "pulumi" / "clusters"
     committed = {
-        "main": {"team": "billowing-feather-7733", "serve": True},
-        "rehearsal": {"team": "billowing-feather-7733", "serve": True},
+        "main": {"team": "billowing-feather-7733", "serve": True, "logs": True},
+        "rehearsal": {"team": "billowing-feather-7733", "serve": True, "logs": False},
     }
     for name, state in committed.items():
         text = (root / f"Pulumi.{name}.yaml").read_text(encoding="utf-8")
         parsed = guard.parse_stack_config(text, name)
-        assert {"team": parsed.view_access_team, "serve": parsed.view_serve} == state
+        assert state == {
+            "team": parsed.view_access_team,
+            "serve": parsed.view_serve,
+            "logs": parsed.view_logs,
+        }
         view = yaml.safe_load(text)["config"]["contabo-clusters:zeroTrust"]
-        assert set(view["clusterView"]) == guard.ZT_VIEW_SETTING_KEYS
+        # Test has no reader of the logs yet (docs/kube-access.md, "Logs").
+        closed = set() if state["logs"] else {"logs"}
+        assert set(view["clusterView"]) == guard.ZT_VIEW_SETTING_KEYS - closed
 
 
 VIEW_AGENT_LOGIN = {
@@ -4243,6 +4247,22 @@ def test_view_rule_carries_the_audience_of_its_own_application() -> None:
     # The tag of the status page would let in a login for another application.
     (finding,) = _zt_check(_both_document(view_tag="tag"), _both_config())
     assert "not the aud of zt-app-cluster-view" in finding
+
+
+def test_the_log_lines_need_their_switch_and_the_login() -> None:
+    steps = _both_document()
+    rules = steps[-1]["newState"]["inputs"]["config"]["ingresses"]
+    logs = {"path": guard.ZT_LOGS_PATH, "service": guard.ZT_LOGS_SERVICE}
+    rules.insert(1, {**copy.deepcopy(rules[1]), **logs})
+    config = _both_config()
+    assert _zt_check(steps, config)
+    config = dataclasses.replace(config, view_logs=True)
+    assert _zt_check(steps, config) == []
+    rules[1]["originRequest"]["access"]["audTags"] = ["tag"]
+    (finding,) = _zt_check(steps, config)
+    assert "not the aud of zt-app-cluster-view" in finding
+    del rules[1]["originRequest"]
+    assert _zt_check(steps, config)
 
 
 def test_view_route_must_wait_for_an_application_that_exists() -> None:

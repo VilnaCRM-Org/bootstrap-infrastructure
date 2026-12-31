@@ -27,6 +27,15 @@ tests:
         values: 1x120
       - series: cnpg_collector_sync_replicas{namespace="observability",job="pg-metrics",pod="pg-1",value="observed"}
         values: 2x120
+      # Both standbys stream; the copies of the slots on a standby are always idle.
+      - series: cnpg_pg_replication_in_recovery{namespace="observability",job="pg-metrics",pod="pg-1"}
+        values: 0x120
+      - series: cnpg_pg_replication_in_recovery{namespace="observability",job="pg-metrics",pod="pg-3"}
+        values: 1x120
+      - series: cnpg_pg_replication_slots_active{namespace="observability",job="pg-metrics",pod="pg-1",slot_name="_cnpg_pg_3"}
+        values: 1x120
+      - series: cnpg_pg_replication_slots_active{namespace="observability",job="pg-metrics",pod="pg-3",slot_name="_cnpg_pg_2"}
+        values: 0x120
       # The environment with one instance expects no standby.
       - series: cnpg_collector_sync_replicas{namespace="observability",job="pg-metrics",pod="pg-3",value="expected"}
         values: 0x120
@@ -41,6 +50,7 @@ tests:
       - {eval_time: 2h, groupname: databases, alertname: DatabaseBackupFailed, exp_alerts: []}
       - {eval_time: 2h, groupname: databases, alertname: DatabaseBackupTooOld, exp_alerts: []}
       - {eval_time: 2h, groupname: databases, alertname: DatabaseStandbyMissing, exp_alerts: []}
+      - {eval_time: 2h, groupname: databases, alertname: DatabaseStandbyNotStreaming, exp_alerts: []}
       - {eval_time: 2h, groupname: databases, alertname: MetricsSourceMissing, exp_alerts: []}
 
   - name: an archive that stands still for 5 minutes is reported
@@ -118,3 +128,43 @@ tests:
         exp_alerts:
           - exp_labels: {severity: critical, job: pg-metrics}
             exp_annotations: {summary: No instance of PostgreSQL reports that it is up.}
+
+  - name: a standby that does not follow is reported while the other one is enough
+    interval: 1m
+    input_series:
+      - series: cnpg_collector_sync_replicas{namespace="observability",job="pg-metrics",pod="pg-2",value="expected"}
+        values: 1x60
+      - series: cnpg_collector_sync_replicas{namespace="observability",job="pg-metrics",pod="pg-2",value="observed"}
+        values: 1x60
+      - series: cnpg_pg_replication_in_recovery{namespace="observability",job="pg-metrics",pod="pg-2"}
+        values: 0x60
+      # PostgreSQL of pg-1 is not up. pg-3 is gone with its node after half an hour.
+      - series: cnpg_collector_up{namespace="observability",job="pg-metrics",pod="pg-1"}
+        values: 0x60
+      - series: cnpg_collector_up{namespace="observability",job="pg-metrics",pod="pg-2"}
+        values: 1x60
+      - series: cnpg_collector_up{namespace="observability",job="pg-metrics",pod="pg-3"}
+        values: 1x30 _x30
+      - series: cnpg_pg_replication_slots_active{namespace="observability",job="pg-metrics",pod="pg-2",slot_name="_cnpg_pg_1"}
+        values: 0x60
+      - series: cnpg_pg_replication_slots_active{namespace="observability",job="pg-metrics",pod="pg-2",slot_name="_cnpg_pg_3"}
+        values: 1x30 0x30
+    alert_rule_test:
+      - {eval_time: 10m, groupname: databases, alertname: DatabaseStandbyNotStreaming, exp_alerts: []}
+      - eval_time: 20m
+        groupname: databases
+        alertname: DatabaseStandbyNotStreaming
+        exp_alerts:
+          - exp_labels: {severity: warning, pod: pg-1}
+            exp_annotations: &idle1
+              summary: pg-1 has not followed the primary for 15 minutes. See docs/databases.md, "A standby does not come back".
+      - {eval_time: 20m, groupname: databases, alertname: DatabaseStandbyMissing, exp_alerts: []}
+      - eval_time: 55m
+        groupname: databases
+        alertname: DatabaseStandbyNotStreaming
+        exp_alerts:
+          - exp_labels: {severity: warning, pod: pg-1}
+            exp_annotations: *idle1
+          - exp_labels: {severity: warning, pod: pg-3}
+            exp_annotations:
+              summary: pg-3 has not followed the primary for 15 minutes. See docs/databases.md, "A standby does not come back".

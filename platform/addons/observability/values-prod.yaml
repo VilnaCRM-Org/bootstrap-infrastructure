@@ -33,6 +33,19 @@ targets:
 watch: [user-service, api-gateway, logs]
 victoria-metrics-operator:
   watchNamespaces: [observability, user-service, api-gateway, logs]
+  # The leader works, the other one waits, on another node.
+  replicaCount: 2
+  podDisruptionBudget:
+    enabled: true
+    maxUnavailable: 1
+  topologySpreadConstraints:
+    - maxSkew: 1
+      topologyKey: kubernetes.io/hostname
+      whenUnsatisfiable: DoNotSchedule
+      matchLabelKeys: [pod-template-hash]
+# Two, so that alerts still fire while one node is down.
+alert:
+  replicas: 2
 # The gateway has a route of the edge, so it is in `services`.
 workloads: [user-service]
 metrics:
@@ -56,7 +69,10 @@ metrics:
       cpu: 50m
       memory: 256Mi
     limits:
+      cpu: "4"
       memory: 512Mi
+agent:
+  replicas: 2
 services:
   - name: website
     namespace: website
@@ -65,9 +81,10 @@ services:
   # The name of its Rollout, for which its canary analysis asks.
   - name: iam-gateway
     namespace: api-gateway
-# Nobody is notified until the owner step of docs/observability.md is done.
 alertmanager:
-  receiver: none
+  receiver: slack
+  slack:
+    channel: "#platform-events"
 nodes:
   count: 3
 tunnel:
@@ -76,6 +93,7 @@ dashboards:
   enabled: true
 view:
   enabled: true
+  replicas: 2
 # Off (docs/observability.md, "Probes"). The texts are those of the uptime page.
 probes:
   targets:

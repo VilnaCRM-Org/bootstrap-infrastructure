@@ -28,6 +28,10 @@ argo-rollouts:
   installCRDs: false
   # No RBAC from the chart: templates/rbac.yaml has the reviewed Roles.
   createClusterAggregateRoles: false
+  # templates/rbac.yaml has the account: the chart cannot switch its token off.
+  serviceAccount:
+    create: false
+    name: argo-rollouts-api-gateway
   controller:
     createClusterRole: false
     replicas: 1
@@ -44,6 +48,7 @@ argo-rollouts:
         cpu: 50m
         memory: 128Mi
       limits:
+        cpu: "1"
         memory: 512Mi
     # The plugin comes from its upstream image, so the controller downloads nothing
     # when it starts. The controller does not verify a file:// plugin; the init
@@ -64,6 +69,7 @@ argo-rollouts:
             cpu: 10m
             memory: 32Mi
           limits:
+            cpu: "1"
             memory: 128Mi
         securityContext:
           allowPrivilegeEscalation: false
@@ -83,7 +89,27 @@ argo-rollouts:
       - name: gatewayapi-plugin
         emptyDir:
           sizeLimit: 128Mi
+      # Mounted by hand, so the init container has no token.
+      - name: api-token
+        projected:
+          sources:
+            - serviceAccountToken:
+                path: token
+                expirationSeconds: 3600
+            - configMap:
+                name: kube-root-ca.crt
+                items:
+                  - key: ca.crt
+                    path: ca.crt
+            - downwardAPI:
+                items:
+                  - path: namespace
+                    fieldRef:
+                      fieldPath: metadata.namespace
     volumeMounts:
       - name: gatewayapi-plugin
         mountPath: /plugins
+        readOnly: true
+      - name: api-token
+        mountPath: /var/run/secrets/kubernetes.io/serviceaccount
         readOnly: true

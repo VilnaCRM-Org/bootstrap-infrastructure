@@ -118,6 +118,8 @@ known_first_party = [
     "platform_tenancy",
     "platform_tree",
     "platform_versions",
+    "platform_workload_risks",
+    "platform_workloads",
     "r2_backup_inventory",
     "r2_objects",
     "template_sync_rules",
@@ -347,6 +349,7 @@ source_modules = [
     "scripts.platform_local",
     "scripts.platform_local_config",
     "scripts.platform_local_data",
+    "scripts.platform_log_names",
     "scripts.platform_messaging_e2e",
     "scripts.platform_observability",
     "scripts.platform_portability",
@@ -359,6 +362,8 @@ source_modules = [
     "scripts.platform_tenancy",
     "scripts.platform_tree",
     "scripts.platform_versions",
+    "scripts.platform_workload_risks",
+    "scripts.platform_workloads",
     "scripts.service_render_rules",
 ]
 forbidden_modules = [

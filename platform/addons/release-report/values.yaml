@@ -35,12 +35,15 @@ reporterImage:
 # render fails when it is empty.
 apiServer:
   cidrs: []
+# Two in prod. Each pod writes its own report, so for up to `intervalSeconds` after a change
+# the two can differ (docs/release-report.md).
+replicas: 1
 # Seconds between two reports. A reader refuses one that is older than 180 seconds.
 intervalSeconds: 30
 resources:
   reporter:
     requests: {cpu: 10m, memory: 32Mi}
-    limits: {memory: 128Mi}
+    limits: {cpu: 500m, memory: 128Mi}
   server:
     requests: {cpu: 10m, memory: 16Mi}
-    limits: {memory: 64Mi}
+    limits: {cpu: 500m, memory: 64Mi}

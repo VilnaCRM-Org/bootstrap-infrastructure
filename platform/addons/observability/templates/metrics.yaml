@@ -22,6 +22,17 @@ spec:
         storage: {{ .Values.metrics.storage }}
   resources:
     {{- toYaml .Values.metrics.resources | nindent 4 }}
+  # Two vmalerts write the same results and two vmagents the same samples. Of equal series one
+  # sample stays for each interval, so it must be the scrape interval too.
+  extraArgs:
+    dedup.minScrapeInterval: {{ .Values.alert.evaluationInterval }}
+  # The operator sets none by itself. The port opens only after the start has read the
+  # store, so the store has five minutes before a restart.
+  livenessProbe:
+    initialDelaySeconds: 30
+    periodSeconds: 30
+    timeoutSeconds: 5
+    failureThreshold: 10
 ---
 apiVersion: operator.victoriametrics.com/v1beta1
 kind: VMAgent
@@ -31,6 +42,24 @@ spec:
   image:
     {{- toYaml .Values.agent.image | nindent 4 }}
   serviceAccountName: vmagent
+  # The operator then mounts a token by hand where one is needed.
+  disableAutomountServiceAccountToken: true
+  # Every pod reads every target, and the store keeps one sample of each interval
+  # (dedup.minScrapeInterval above).
+  replicaCount: {{ .Values.agent.replicas }}
+  {{- if gt (int .Values.agent.replicas) 1 }}
+  {{- if ne .Values.agent.scrapeInterval .Values.alert.evaluationInterval }}
+  {{- fail "two vmagents need agent.scrapeInterval equal to alert.evaluationInterval, or the store keeps every sample twice" }}
+  {{- end }}
+  topologySpreadConstraints:
+    - maxSkew: 1
+      topologyKey: kubernetes.io/hostname
+      whenUnsatisfiable: DoNotSchedule
+      labelSelector:
+        matchLabels:
+          {{- include "observability.podLabels" "vmagent" | nindent 10 }}
+      matchLabelKeys: [pod-template-hash]
+  {{- end }}
   scrapeInterval: {{ .Values.agent.scrapeInterval }}
   # Every ServiceMonitor of the watched namespaces, but none can read a file of
   # vmagent. `namespace` is always the namespace of the ServiceMonitor and not of the

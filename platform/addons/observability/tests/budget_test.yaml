@@ -1,0 +1,50 @@
+suite: observability, the two pods of vmagent and vmalert in prod
+release: {name: observability, namespace: observability}
+templates: [templates/metrics.yaml, templates/poddisruptionbudget.yaml]
+tests:
+  - it: lets a drain take one of the two pods in prod
+    values: [../values.yaml, ../values-prod.yaml]
+    template: templates/poddisruptionbudget.yaml
+    asserts:
+      - hasDocuments: {count: 2}
+      - equal: {path: spec.maxUnavailable, value: 1}
+      - equal: {path: spec.unhealthyPodEvictionPolicy, value: AlwaysAllow}
+      # The operator gives its pods these labels, and a budget of its own the name vmalert-metrics.
+      - documentSelector: {path: metadata.name, value: vmagent}
+        equal:
+          path: spec.selector.matchLabels
+          value: {app.kubernetes.io/instance: metrics, app.kubernetes.io/name: vmagent, managed-by: vm-operator}
+      - documentSelector: {path: metadata.name, value: vmalert}
+        equal:
+          path: spec.selector.matchLabels
+          value: {app.kubernetes.io/instance: metrics, app.kubernetes.io/name: vmalert, managed-by: vm-operator}
+  - it: has none for the one pod in test
+    values: [../values.yaml, ../values-test.yaml]
+    template: templates/poddisruptionbudget.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: runs two vmagents on two nodes in prod, and the store keeps one sample of both
+    values: [../values.yaml, ../values-prod.yaml]
+    template: templates/metrics.yaml
+    asserts:
+      - documentSelector: {path: kind, value: VMAgent}
+        equal: {path: spec.replicaCount, value: 2}
+      - documentSelector: {path: kind, value: VMAgent}
+        equal: {path: "spec.topologySpreadConstraints[0].topologyKey", value: kubernetes.io/hostname}
+      - documentSelector: {path: kind, value: VMAgent}
+        equal: {path: spec.scrapeInterval, value: 30s}
+      - documentSelector: {path: kind, value: VMSingle}
+        equal: {path: 'spec.extraArgs["dedup.minScrapeInterval"]', value: 30s}
+  - it: runs one vmagent in test
+    values: [../values.yaml, ../values-test.yaml]
+    template: templates/metrics.yaml
+    documentSelector: {path: kind, value: VMAgent}
+    asserts:
+      - equal: {path: spec.replicaCount, value: 1}
+      - notExists: {path: spec.topologySpreadConstraints}
+  - it: refuses two vmagents whose samples the store would keep twice
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {agent: {scrapeInterval: 15s}}
+    template: templates/metrics.yaml
+    asserts:
+      - failedTemplate: {errorPattern: two vmagents need agent.scrapeInterval}

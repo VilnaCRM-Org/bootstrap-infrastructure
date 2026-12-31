@@ -44,9 +44,13 @@ metrics:
       cpu: 50m
       memory: 192Mi
     limits:
+      cpu: "4"
       memory: 384Mi
 
 agent:
+  # Two in prod, so that the loss of a node leaves no gap in the measurements.
+  replicas: 1
+  # With two pods the same as alert.evaluationInterval; the render fails otherwise.
   scrapeInterval: 30s
   image:
     repository: docker.io/victoriametrics/vmagent
@@ -54,8 +58,10 @@ agent:
   resources:
     requests:
       cpu: 20m
-      memory: 64Mi
+      # Used in prod on 2026-12-29 with the sidecar: 98 MiB.
+      memory: 96Mi
     limits:
+      cpu: "1"
       memory: 192Mi
 
 # Services with recording rules and alerts. `name` is the name of the Rollout, of
@@ -142,9 +148,11 @@ alertmanager:
       cpu: 5m
       memory: 32Mi
     limits:
+      cpu: 500m
       memory: 96Mi
 
 alert:
+  replicas: 1
   evaluationInterval: 30s
   # Pods in other namespaces that may ask vmalert which alerts fire (port 8080), in the
   # form of metrics.clients: the status page in test.
@@ -152,11 +160,13 @@ alert:
   image:
     repository: docker.io/victoriametrics/vmalert
     tag: v1.157.0@sha256:c550cfc345a1f3e130a3c78b3f5a910122448c66b3008d9a29eaa0559e9a23dd
+  # Measured on 2026-12-28 in test and prod: 37 MiB with the sidecar, which requests 16.
   resources:
     requests:
       cpu: 10m
-      memory: 48Mi
+      memory: 32Mi
     limits:
+      cpu: "1"
       memory: 128Mi
 
 kubeStateMetrics:
@@ -168,6 +178,7 @@ kubeStateMetrics:
       cpu: 5m
       memory: 32Mi
     limits:
+      cpu: 500m
       memory: 96Mi
 
 # CPU, memory and disk of every node (S9.8, S38.11), without any access to the host: the
@@ -183,6 +194,7 @@ nodes:
       cpu: 5m
       memory: 16Mi
     limits:
+      cpu: 500m
       memory: 64Mi
 
 # Pods of cloudflared that must be connected; used when `cloudflared` is in `targets`.
@@ -211,6 +223,7 @@ probes:
       cpu: 5m
       memory: 16Mi
     limits:
+      cpu: 500m
       memory: 64Mi
 
 # The grow rule on live numbers (S38.11, docs/runbooks/grow-rule.md): what all pods request
@@ -230,11 +243,13 @@ dashboards:
   image:
     repository: docker.io/persesdev/perses
     tag: v0.55.1-distroless@sha256:292605f009770f07aa17217e70f877fabbc74858d0af9054d395064e1c411c06
+  # Measured on 2026-12-28 in test and prod: 47 MiB.
   resources:
     requests:
       cpu: 10m
-      memory: 96Mi
+      memory: 64Mi
     limits:
+      cpu: "2"
       memory: 256Mi
 
 # vmauth between the cluster view and the metrics: the addresses that only read, and only for
@@ -243,6 +258,7 @@ dashboards:
 view:
   enabled: false
   address: 10.43.0.90
+  replicas: 1
   image:
     repository: docker.io/victoriametrics/vmauth
     tag: v1.157.0@sha256:f2691155bd12c39153ec26439e5d1b145f3bedc326d6b4c72965b06220f1c092
@@ -251,6 +267,7 @@ view:
       cpu: 5m
       memory: 16Mi
     limits:
+      cpu: 500m
       memory: 64Mi
 
 # Sidecar that reloads a changed configuration (its image is set on the operator).
@@ -260,6 +277,7 @@ reloader:
       cpu: 5m
       memory: 16Mi
     limits:
+      cpu: 500m
       memory: 64Mi
 
 victoria-metrics-operator:
@@ -284,6 +302,30 @@ victoria-metrics-operator:
     create: false
     aggregatedClusterRoles:
       enabled: false
+  # The pod mounts its token by hand, with a life of one hour.
+  serviceAccount:
+    automountServiceAccountToken: false
+  extraVolumes:
+    - name: api-token
+      projected:
+        sources:
+          - serviceAccountToken:
+              path: token
+              expirationSeconds: 3600
+          - configMap:
+              name: kube-root-ca.crt
+              items:
+                - key: ca.crt
+                  path: ca.crt
+          - downwardAPI:
+              items:
+                - path: namespace
+                  fieldRef:
+                    fieldPath: metadata.namespace
+  extraVolumeMounts:
+    - name: api-token
+      mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+      readOnly: true
   # This namespace plus `watch`; the render fails when they differ.
   watchNamespaces: [observability]
   # The chart would create a new certificate at every render, and the webhook would
@@ -335,4 +377,5 @@ victoria-metrics-operator:
       cpu: 20m
       memory: 64Mi
     limits:
+      cpu: "2"
       memory: 256Mi

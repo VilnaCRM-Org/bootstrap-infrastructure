@@ -28,9 +28,13 @@ uptimePage:
 # way in git to close the view; docs/kube-access.md, "Close the view", has the files.
 clusterView:
   enabled: false
+  # The masked log lines under /logs/ of the same host, only together with `reader` of the
+  # add-on logs (tests/unit/test_log_masking.py).
+  logs: false
 resources:
   requests:
     cpu: 50m
     memory: 64Mi
   limits:
+    cpu: "2"
     memory: 256Mi

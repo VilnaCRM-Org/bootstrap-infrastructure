@@ -507,7 +507,7 @@ enables it. The object is `zeroTrust.publicHosts` in the stack file:
 | Key | Meaning |
 | --- | --- |
 | `enabled` | Declares one proxied CNAME per listed host to the ingress tunnel. Needs `zeroTrust.enabled` and a real `zoneId` (not the Access IdP or team). Only the boolean `true` counts; the switches sit inside `zeroTrust`, so Pulumi's string rewrite of top-level values does not touch them. |
-| `hosts` | Required once `enabled` is true: a non-empty list from `apex`, `www`, `app`, `flags`, `api`, `shadow-api` (order is ignored). Exposing a host is always an explicit choice. The committed value is `[apex, www, app, api]` in test and `[apex, www, app]` in prod: `flags` stays out until S9.6, `api` of prod until its [conditions](backend-launch.md#the-host-api) are met, and `shadow-api` until its service exists. A host that is not listed does not resolve at all. Adding one later is one reviewed change that adds its record and its rules (two for `flags`). |
+| `hosts` | Required once `enabled` is true: a non-empty list from `apex`, `www`, `app`, `flags`, `api`, `shadow-api` (order is ignored). Exposing a host is always an explicit choice. The committed value is `[apex, www, app, api]` in both stacks: `flags` stays out until S9.6, and `shadow-api` until its service exists. A host that is not listed does not resolve at all. Adding one later is one reviewed change that adds its record and its rules (two for `flags`). |
 | `serve` | Also routes the hosts in the ingress tunnel config. `flags` accepts only the OFREP evaluation paths; any other `flags` path gets a 404 from cloudflared. `serve` without `enabled` fails the preview. |
 | `edgeService` | `http://traefik.edge.svc.cluster.local:80`. Any other value, the https form included, fails the preview. |
 
@@ -556,7 +556,7 @@ Enable order. Test was opened this way. Prod opens after the website runs there,
 
 ### Hosts without a backend: `api`, `shadow-api` and `flags` (S3.7)
 
-Issue #413. The code, the guard and the tests know these hosts. Only the stack of test lists `api`; the
+Issue #413. The code, the guard and the tests know these hosts. Both stacks list `api`; the
 others have no record and do not resolve. A unit test refuses them in a stack file:
 the pull request that opens one changes that test too. Open a host only when:
 
@@ -625,7 +625,7 @@ without a change to the token.
 
 ### The host api
 
-S16.5 and S16.11. On in test, behind the login. In prod it is prepared and off; once it is on, `api.vilnacrm.com` is public. In test only the team may reach
+S16.5 and S16.11. On in test, behind the login, and in prod, where `api.vilnacrm.com` is public. In test only the team may reach
 `api.vilnacrmtest.com`, through Cloudflare Access (owner, 2026-12-26).
 
 `zeroTrust.publicHosts.apiLogin` holds exactly two keys, `enabled` and `teamDomain`. With `enabled: true` Pulumi declares
@@ -654,12 +654,19 @@ request of CORS never carries one. Tests from outside that need this ask the own
 
 **Prod, one pull request, only after the yes of the owner to the public name:** the listener is in prod, the gateway serves
 its reviewed list of routes, and test has worked. Read the [decision record on Coraza](../specs/issue-356-api-gateway-launch/coraza.md)
-first, and [what must be seen before the apply](backend-launch.md#the-host-api). Then add `api` to `hosts`. The preview shows the same two steps for `main`. After the `up`,
-[prove the client address](edge.md#prove-the-client-address-of-the-gateway) at once. **If the proof fails, take away the route of the
-gateway** (way back below), because every limit per address could then be passed by.
+first, and [what must be seen before the apply](backend-launch.md#the-host-api). Then add `api` to `hosts`, and in this order:
 
-Way back, in both: `api` cannot simply leave `hosts`, since its record is protected. **Take away the route of the gateway first:** the
-host answers 404, and no other host is touched. The listener can go later; that [restarts Traefik](edge.md#restart-traefik) for all hosts. To remove the name, use the steps for a record above.
+1. The pull request that [closes the host](edge.md#close-the-host-api) is ready, green and approved.
+2. [Stop the promotions](service-release.md#before-the-api-is-public) of both services.
+3. Approved `up`, while the pull request is open. The preview shows the same two steps for `main`.
+4. [Prove the client address](edge.md#prove-the-client-address-of-the-gateway) at once. **If the proof fails, close the host**, because
+   every limit per address could then be passed by.
+5. Run the [checks of the gateway](#api-gateway), and merge the same day, before the drift check at 01:43 UTC. **Merge also after a failed proof**, once
+   the host is closed: the record exists, and without the merge the drift check fails and the next preview of prod too.
+6. Start the promotions again.
+
+Way back, in both: `api` cannot simply leave `hosts`, since its record is protected. **[Close the host](edge.md#close-the-host-api)
+at the edge:** it answers 404. That restarts Traefik once, for all hosts. In test only a request with a login sees that 404. Without one the login page still comes, and so the site probe reports nothing. To remove the name, use the steps for a record above.
 Keep `apiLogin.enabled: true` in test as long as the record exists. Alone, the login opens nothing, so it can stay. Its
 application is protected as well: only a [withdrawal](#withdrawal-reverting-zerotrust) removes it.
 
@@ -822,7 +829,7 @@ come through Cloudflare and not from a cache.
 **The last two do not prove that a forged address is ignored.** They show that it opens nothing and breaks nothing. No answer
 says which address the gateway believes; its access log does. The proof is
 [Prove the client address of the gateway](edge.md#prove-the-client-address-of-the-gateway), directly after the apply in prod. In
-test, a member sees the own address in that log before prod opens
+test, a member runs the same proof with a login before prod opens
 ([conditions](../specs/issue-356-api-gateway-launch/coraza.md#conditions)).
 
 The routes that the gateway has for user-service must have `GET /api/health` and `GET /version.json` as anonymous and

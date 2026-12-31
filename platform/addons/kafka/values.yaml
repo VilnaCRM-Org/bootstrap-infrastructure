@@ -74,7 +74,7 @@ resources:
     limits: {memory: 1280Mi}
   exporter:
     requests: {cpu: 10m, memory: 32Mi}
-    limits: {memory: 64Mi}
+    limits: {cpu: 500m, memory: 64Mi}
   exporterUser:
     requests: {cpu: 50m, memory: 256Mi}
-    limits: {memory: 512Mi}
+    limits: {cpu: "1", memory: 512Mi}

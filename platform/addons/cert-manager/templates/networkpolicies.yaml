@@ -31,7 +31,9 @@ spec:
         - protocol: TCP
           port: 10250
 ---
-# The expiry dates of the certificates, for vmagent of the add-on observability only.
+# The expiry dates of the certificates, for vmagent of the add-on observability only. It
+# does not read the cainjector yet. That port is open to it because the upstream Service
+# points there, and the cluster view reports a Service that nothing may reach.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -39,8 +41,11 @@ metadata:
 spec:
   podSelector:
     matchLabels:
-      app.kubernetes.io/component: controller
       app.kubernetes.io/instance: {{ .Release.Name }}
+    matchExpressions:
+      - key: app.kubernetes.io/component
+        operator: In
+        values: [controller, cainjector]
   policyTypes:
     - Ingress
   ingress:

@@ -1,11 +1,11 @@
 name: Release PR
 
 # promote.yml reads the service from this title.
-run-name: Release PR ${{ inputs.service || (github.event.schedule == '14,29,44,59 * * * *' && 'crm') || (github.event.schedule == '2,17,32,47 * * * *' && 'user-service') || 'website' }}
+run-name: Release PR ${{ inputs.service || (github.event.schedule == '14,29,44,59 * * * *' && 'crm') || (github.event.schedule == '2,17,32,47 * * * *' && 'user-service') || (github.event.schedule == '5,20,35,50 * * * *' && 'api-gateway-service') || 'website' }}
 
 # S6.3 (issue 438). Looks for newly published commits of one service of the tenant
 # catalog: the first cron is the website, the second one the crm, the third one user-service,
-# a manual start names it. So a build of one service never ends the look for the other. Verifies their signatures and attestations and opens a pull
+# the fourth one api-gateway-service, a manual start names it. So a build of one service never ends the look for the other. Verifies their signatures and attestations and opens a pull
 # request in the service repository that changes only deploy/chart/release.yaml.
 # Pull based: a service repository holds no key that can start this workflow.
 # See docs/service-release.md. Off until RELEASE_AUTOMATION_ENABLED is `true`.
@@ -15,10 +15,11 @@ on:
     - cron: '7,22,37,52 * * * *'
     - cron: '14,29,44,59 * * * *'
     - cron: '2,17,32,47 * * * *'
+    - cron: '5,20,35,50 * * * *'
   workflow_dispatch:
     inputs:
       service:
-        description: Service to release. A scheduled run serves the website, the crm or user-service by its cron.
+        description: Service to release. A scheduled run serves the website, the crm, user-service or api-gateway-service by its cron.
         required: false
         default: website
         type: choice
@@ -67,7 +68,7 @@ jobs:
     # One scheduled run per service looks at a time and the next one takes over. A run that a
     # maintainer starts never waits for it.
     concurrency:
-      group: release-pr-look-${{ inputs.service || (github.event.schedule == '14,29,44,59 * * * *' && 'crm') || (github.event.schedule == '2,17,32,47 * * * *' && 'user-service') || 'website' }}-${{ github.event_name == 'schedule' && 'schedule' || github.run_id }}
+      group: release-pr-look-${{ inputs.service || (github.event.schedule == '14,29,44,59 * * * *' && 'crm') || (github.event.schedule == '2,17,32,47 * * * *' && 'user-service') || (github.event.schedule == '5,20,35,50 * * * *' && 'api-gateway-service') || 'website' }}-${{ github.event_name == 'schedule' && 'schedule' || github.run_id }}
       cancel-in-progress: false
     permissions:
       contents: read
@@ -103,7 +104,7 @@ jobs:
         id: plan
         env:
           GH_TOKEN: ${{ github.token }}
-          SERVICE: ${{ inputs.service || (github.event.schedule == '14,29,44,59 * * * *' && 'crm') || (github.event.schedule == '2,17,32,47 * * * *' && 'user-service') || 'website' }}
+          SERVICE: ${{ inputs.service || (github.event.schedule == '14,29,44,59 * * * *' && 'crm') || (github.event.schedule == '2,17,32,47 * * * *' && 'user-service') || (github.event.schedule == '5,20,35,50 * * * *' && 'api-gateway-service') || 'website' }}
           SOURCE_SHA: ${{ inputs.source-sha }}
           # Empty on the schedule; anything but `true` refuses such an image.
           ALLOW_STALE: ${{ inputs.allow-stale-predecessor }}

@@ -66,7 +66,7 @@ securityContext:
   capabilities: {drop: [ALL]}
 resources:
   requests: {cpu: 10m, memory: 32Mi}
-  limits: {memory: 128Mi}
+  limits: {cpu: 500m, memory: 128Mi}
 {{- end -}}
 
 {{/* A step that calls the API. */}}

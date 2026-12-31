@@ -8,6 +8,18 @@ spec:
     {{- toYaml .Values.alert.image | nindent 4 }}
   serviceAccountName: vmalert
   disableAutomountServiceAccountToken: true
+  # Every pod runs every rule, and Alertmanager takes equal alerts for one.
+  replicaCount: {{ .Values.alert.replicas }}
+  {{- if gt (int .Values.alert.replicas) 1 }}
+  topologySpreadConstraints:
+    - maxSkew: 1
+      topologyKey: kubernetes.io/hostname
+      whenUnsatisfiable: DoNotSchedule
+      labelSelector:
+        matchLabels:
+          {{- include "observability.podLabels" "vmalert" | nindent 10 }}
+      matchLabelKeys: [pod-template-hash]
+  {{- end }}
   evaluationInterval: {{ .Values.alert.evaluationInterval }}
   selectAllByDefault: true
   # Every series and alert carries the namespace of its rule. A service can add its
@@ -40,6 +52,8 @@ spec:
     {{- toYaml .Values.alertmanager.image | nindent 4 }}
   replicaCount: 1
   serviceAccountName: vmalertmanager
+  # The operator then mounts a token by hand where one is needed.
+  disableAutomountServiceAccountToken: true
   # Kubernetes replaces the pod. By default the operator evicts it, and it has no right to.
   rollingUpdateStrategy: RollingUpdate
   {{- $slack := eq .Values.alertmanager.receiver "slack" }}

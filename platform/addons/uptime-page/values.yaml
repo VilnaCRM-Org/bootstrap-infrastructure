@@ -37,7 +37,7 @@ alerts:
 resources:
   gatus:
     requests: {cpu: 10m, memory: 32Mi}
-    limits: {memory: 128Mi}
+    limits: {cpu: 500m, memory: 128Mi}
   proxy:
     requests: {cpu: 5m, memory: 8Mi}
-    limits: {memory: 32Mi}
+    limits: {cpu: 500m, memory: 32Mi}

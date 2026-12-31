@@ -26,6 +26,7 @@ store:
       cpu: 20m
       memory: 96Mi
     limits:
+      cpu: "2"
       memory: 256Mi
 
 # Vector, the collector.
@@ -41,6 +42,7 @@ collector:
       cpu: 20m
       memory: 64Mi
     limits:
+      cpu: "2"
       memory: 256Mi
 
 # Copy of the edge, block, gateway, auth and audit lines in the locked bucket (S36.15). The Secret comes from a
@@ -64,6 +66,7 @@ gateway:
 # `namespace` and nothing else. For prod, instead of `gateway`.
 proxy:
   enabled: false
+  replicas: 1
   # api-gateway in prod.
   namespace: ""
   secretName: victoria-logs-gateway-login
@@ -79,6 +82,25 @@ proxy:
       cpu: 5m
       memory: 16Mi
     limits:
+      cpu: 500m
+      memory: 64Mi
+
+# vmauth between the connector and the store, for people and AI agents: files/reader.yaml. It
+# needs a password that the owner has sealed (docs/kube-access.md, "Logs"). The image is `proxy.image`.
+reader:
+  enabled: false
+  # A new number for each new password, also in the seal. The new pod waits for this Secret,
+  # and the old one with its Secret goes.
+  secretName: victoria-logs-reader-login-1
+  # What kubeseal prints for the key `password`, this name, the namespace logs and this
+  # cluster. Not secret.
+  encryptedPassword: ""
+  resources:
+    requests:
+      cpu: 5m
+      memory: 16Mi
+    limits:
+      cpu: 500m
       memory: 64Mi
 
 # Blocked requests of the zone, read from the analytics API of Cloudflare (S36.10).
@@ -94,4 +116,5 @@ blocks:
       cpu: 5m
       memory: 64Mi
     limits:
+      cpu: "1"
       memory: 128Mi

@@ -20,7 +20,7 @@ change ("Switch on" below). The choice of the relay and of the providers is in t
 
 | Part | Setting |
 | --- | --- |
-| Pod | One replica with two containers. UID 65532, read-only root, no capabilities, no service account token |
+| Pod | One replica in test, two on two nodes in prod, with two containers each. UID 65532, read-only root, no capabilities, no service account token |
 | `relay` | Port 1031 for services, 1032 for health and metrics |
 | `refresh` | Port 9102. The relay has no metric for the age of its flags, so this script reads the date from `/info` and serves it |
 | Ingress | Service namespaces of the same environment, with the label above; vmagent on 1032 and 9102. Nothing else, the edge included |
@@ -136,7 +136,7 @@ Repair the file, or [turn the relay off](#turn-off) for all services. Read the l
 container `relay`: it names the file and the error. A restart of the container resets the age once,
 so the alert may come up to 5 minutes later.
 
-Like all alerts, these reach nobody until Alertmanager has a receiver
+Like all alerts, these go to Slack in test, and in prod reach nobody until its Alertmanager has a receiver
 ([observability](observability.md), "Who sees an alert").
 
 ## Evaluation events
@@ -244,7 +244,7 @@ next one. Nobody needs `kubectl` to switch it on; to turn it off, somebody does.
    9102]}` to `targets`. This writes Roles into `flags`, so `ADDON_EXTRA_NAMESPACES`,
    `platform/rbac/observability.yaml` and the project of `observability` change as well.
 6. **Switch.** `enabled: true` in `platform/addons/flags/values-<env>.yaml`, and a share of the
-   memory plan for `flags` in `SHARES` of `scripts/platform_budget.py` (it requests 93 MB). Without
+   memory plan for `flags` in `SHARES` of `scripts/platform_budget.py` (it requests 93 MB in test, 186 MB in prod). Without
    it the budget check fails.
 
 Check it: in test, the [status page](status-page.md) must show the Application `flags` as

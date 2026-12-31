@@ -116,6 +116,8 @@ def test_pyproject_declares_quality_tooling_contracts() -> None:
         "platform_tenancy",
         "platform_tree",
         "platform_versions",
+        "platform_workload_risks",
+        "platform_workloads",
         "r2_backup_inventory",
         "r2_objects",
         "template_sync_rules",

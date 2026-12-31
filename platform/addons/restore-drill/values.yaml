@@ -35,7 +35,7 @@ restoreDrill:
   report: false
   resources:
     requests: {cpu: 100m, memory: 512Mi}
-    limits: {memory: 1Gi}
+    limits: {cpu: "2", memory: 1Gi}
 cluster:
   image:
     repository: ghcr.io/cloudnative-pg/postgresql

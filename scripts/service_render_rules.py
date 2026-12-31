@@ -43,7 +43,7 @@ def _most_pods(workload: Mapping[str, Any], objects: Objects) -> int:
     return max([1, *(count for count in counts if isinstance(count, int))])
 
 
-def _expression_holds(expression: Mapping[str, Any], labels: Mapping[str, Any]) -> bool:
+def expression_holds(expression: Mapping[str, Any], labels: Mapping[str, Any]) -> bool:
     key, values = expression.get("key"), expression.get("values") or []
     return {
         "In": labels.get(key) in values,
@@ -62,7 +62,7 @@ def _selects(budget: Mapping[str, Any], workload: Mapping[str, Any]) -> bool:
     labels = _dig(workload, "spec", "template", "metadata", "labels") or {}
     wanted = selector.get("matchLabels") or {}
     return all(labels.get(key) == value for key, value in wanted.items()) and all(
-        _expression_holds(item, labels)
+        expression_holds(item, labels)
         for item in selector.get("matchExpressions") or []
     )
 

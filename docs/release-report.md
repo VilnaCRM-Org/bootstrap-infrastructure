@@ -95,5 +95,16 @@ Add it to `REPORTED` in `scripts/_release_report.py`, to `services` of the add-o
 workflows. If its tenant has another name than its repository, add it to `tenants` too. `releaseReport.applications` of the
 add-on argocd names the Application. `GAPS` in `scripts/_dark_gate.py` says which gate reads its chart.
 
-A change of the add-on restarts the reporter, and for some seconds there is no report. One look in that moment starts the soak
-of every service in the report again. So merge it while none of them soaks.
+A change of the add-on starts the new pod before the old one ends, and a pod gets requests only after its first round. A look in
+that moment gets the report of one of them. When a new pod cannot read the cluster, it has no report; one such look starts the
+soak of every service in the report again. So merge it while none of them soaks.
+
+## Two pods in prod
+
+Prod has two pods on two nodes, so the loss of a node does not take the report away. Each asks the API server by itself every 30
+seconds, so for up to 30 seconds after a change of a service one can still give the old answer:
+
+- **The watch of prod** (`scripts/prod_watch.py`) decides only after ten looks in a row that say the same, at least 30 seconds
+  apart. Two different answers are neither healthy nor failed there, so it looks on.
+- **The soak in test** has one pod.
+- Both pods use the same rule, and a report older than 180 seconds is refused. So the older answer cannot live longer.

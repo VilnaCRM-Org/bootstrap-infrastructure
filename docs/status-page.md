@@ -101,8 +101,9 @@ data. These are the controls, the strongest first:
    this repository and its Actions logs are public.
 4. **Redaction** of every line. Known token formats, `password=`-like pairs (also in
    escaped JSON), authorization and cookie headers, private keys, long base64 text, query
-   strings, e-mail addresses and public IP addresses are replaced. This is a best effort:
-   an unknown format passes.
+   strings, e-mail addresses and public IP addresses are replaced. Addresses of the cluster
+   and names of servers stay, because a diagnosis needs them. This is a best effort: an
+   unknown format passes.
 5. **Plain text.** The type is `text/plain` with `nosniff` and a `sandbox` policy, so no
    line can run as a script.
 

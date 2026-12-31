@@ -71,7 +71,7 @@ No pull request and no agent does these. Do the [drill of the lock](runbooks/liv
 6. After the merge start one copy, and read its log. It must end with `0 failed`:
 
    ```bash
-   kubectl -n backup-copy create job --from=cronjob/copy-backups-pg copy-by-hand
+   kubectl -n backup-copy create job --from=cronjob/backup-copy-backups-pg copy-by-hand
    ```
 
    ```bash
@@ -89,7 +89,8 @@ No pull request and no agent does these. Do the [drill of the lock](runbooks/liv
 
 Without one of the five values the add-on does not render, and Argo CD changes nothing.
 
-Way back: for etcd set its variable to anything else, for the databases `backupCopy.enabled: false`. The copies stay.
+Way back: for etcd set its variable to anything else, for the databases `backupCopy.enabled: false`, with `backup-copy` instead of
+`backup-copy/test` in `NO_WORKLOADS` of `scripts/platform_guardrails.py`, or `make test-platform-guardrails` refuses it. The copies stay.
 
 **Known limit:** nothing deletes the copies of the etcd snapshots after their lock has ended. They are small.
 

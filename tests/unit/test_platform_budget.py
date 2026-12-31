@@ -150,15 +150,26 @@ def test_postgresql_counts_with_its_backup_sidecar_and_pooler() -> None:
     assert demand.cpu == pytest.approx(0.05 * 8)
 
 
-def test_a_container_without_a_request_is_refused_except_for_argo_cd() -> None:
-    docs = [workload("Deployment", {})]
-    with pytest.raises(pt.UsageError, match="edge: a container sets no memory"):
-        pb.addon_demand("edge", docs, nodes=1)
-    # Argo CD requests nothing, so its share must not vanish from the sum.
+def test_a_container_without_a_request_is_refused() -> None:
+    bare = workload("Deployment", {})
+    mixed = [bare, workload("Deployment", resources("32Mi"))]
+    for name, docs in (("argocd", mixed), ("edge", [bare])):
+        with pytest.raises(pt.UsageError, match=f"{name}: a container sets no memory"):
+            pb.addon_demand(name, docs, nodes=1)
+
+
+def test_the_share_counts_for_an_argo_cd_that_requests_nothing() -> None:
+    counted = pb.addon_demand("argocd", [workload("Deployment", {})], nodes=1)
+    share = pb.SHARES["argocd"] * 1e6
+    assert counted == pb.Demand(share, 0.0, share)
+
+
+def test_a_job_that_runs_once_is_not_counted() -> None:
+    docs = [workload("Deployment", resources("32Mi"))]
     counted = pb.addon_demand("argocd", docs, nodes=1)
-    assert (counted.memory, counted.limit) == (450e6, 450e6)
-    assert pb.addon_demand("argocd", [], nodes=1) == pb.Demand()
+    assert counted.memory == 32 * MIB
     assert pb.addon_demand("argocd", [workload("Job"), *docs], nodes=1) == counted
+    assert pb.addon_demand("argocd", [], nodes=1) == pb.Demand()
 
 
 @pytest.mark.parametrize(

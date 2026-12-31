@@ -22,6 +22,9 @@ SECRETS = Path("/var/run/secrets/release-report")
 # The folder that the server publishes, and the path of a report in it.
 PUBLIC = Path("/report")
 REPORT = "platform/release/{service}.json"
+# Touched after every round, also after one without an answer. The probes read its age,
+# so a new pod gets no request before it has tried to write each report.
+ALIVE = ".alive"
 SCHEMA = 1
 TIMEOUT_SECONDS = 5
 ROUND_SECONDS = 20
@@ -202,6 +205,7 @@ def main(environ, rounds=None, public=PUBLIC):
         for service, target in targets.items():
             environment = environ["REPORT_ENVIRONMENT"]
             update(api, service, environment, target, tenants[service])
+        (public / ALIVE).touch()
         rounds = None if rounds is None else rounds - 1
         time.sleep(int(environ["REPORT_INTERVAL_SECONDS"]))
 

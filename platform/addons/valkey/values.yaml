@@ -91,10 +91,10 @@ resources:
     limits: {memory: 64Mi}
   exporter:
     requests: {cpu: 10m, memory: 16Mi}
-    limits: {memory: 64Mi}
+    limits: {cpu: 500m, memory: 64Mi}
   exporterUser:
     requests: {cpu: 10m, memory: 16Mi}
-    limits: {memory: 32Mi}
+    limits: {cpu: 500m, memory: 32Mi}
   gatewayLogin:
     requests: {cpu: 10m, memory: 16Mi}
-    limits: {memory: 32Mi}
+    limits: {cpu: 500m, memory: 32Mi}

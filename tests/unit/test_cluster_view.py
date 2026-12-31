@@ -54,6 +54,8 @@ WANTED = {
     ("", "pods"),
     ("", "services"),
     ("apps", "deployments"),
+    # Without it the view reports the budget of the database primary as a problem.
+    ("postgresql.cnpg.io", "clusters"),
 }
 
 # The committed switches: the tool with its rights, the way through the connector, and

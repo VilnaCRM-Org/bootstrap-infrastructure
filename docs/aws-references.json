@@ -65,6 +65,22 @@
   {
     "kind": "in use",
     "paths": [
+      "platform/addons/logs/files/names.csv"
+    ],
+    "lines": "^(?!.*aws)(?:file,crates/(?:authorization/iam|service/src)/|(?:crate|module),iam_(?:application|domain|infrastructure)|module,service::)|^crate,aws_lc_(?:rs|sys)$|^message,a refused IAM request could not be (?:described|offered)$|^operation,iam\\.bootstrap$",
+    "reason": "Names of source files, modules and libraries of our own services, two of their log texts and one operation. `iam` is the identity part of the API gateway, and AWS-LC is an open-source library for cryptography that needs no account."
+  },
+  {
+    "kind": "guard",
+    "paths": [
+      "tests/unit/test_platform_log_names.py"
+    ],
+    "lines": "aws_(sdk_s3|config|client|iam)\\b",
+    "reason": "Tests that a library of the old platform in the list of log names is still found."
+  },
+  {
+    "kind": "in use",
+    "paths": [
       "tests/fixtures/cloudflare/audit.json"
     ],
     "lines": "\"product\": \"iam\"",
