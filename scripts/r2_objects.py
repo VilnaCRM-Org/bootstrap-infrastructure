@@ -229,7 +229,10 @@ class Bucket:
             failure.status = error.code
             raise failure from None
         except (OSError, http.client.HTTPException) as error:
-            raise R2Error(f"{what} failed: {type(error).__name__}") from None
+            # urllib hides an error of the connection, such as a timeout, in a URLError.
+            inner = getattr(error, "reason", None)
+            cause = inner if isinstance(inner, Exception) else error
+            raise R2Error(f"{what} failed: {type(cause).__name__}") from None
 
     def items(self, prefix: str = "") -> Iterator[Item]:
         """Yield every object below a prefix."""

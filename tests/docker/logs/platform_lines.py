@@ -11,14 +11,20 @@ import json
 import re
 from typing import Any, NamedTuple
 
-# An invented word that stands for a secret.
 ANY_ERROR = "error: *"
+# An invented word that stands for a secret, and one of digits only.
 WORD = "Zorblat7quimby"
+NUMBER = "84738291650"
 KEY = f"pg/base/{WORD}/data.tar"
 KLOG = "1231 02:27:00.123456       1"
 LOG4J = "[2026-12-31 02:27:00,123]"
 CACHE = "1:X 31 Dec 2026 02:27:00.123"
 SENTRY = "org.apache.kafka.common.network.Selector"
+
+
+# The containers whose only line is a hostile one.
+FIRST = "first-"
+FIRST_EVERY = 23
 
 
 class Line(NamedTuple):
@@ -143,14 +149,64 @@ LINES = (
         "release-report",
         "reporter",
         f"{WORD}: no report (Unclear: the API server answers 503)",
-        own(
-            "*: no report (*: *)",
-            reason="the API server answers *",
-            status=503,
-            exception="Unclear",
-        ),
+        own("*: no report (*: *)", status=503, exception="Unclear"),
     ),
     Line("release-report", "reporter", "user-service: written", None),
+    Line(
+        "backup-copy",
+        "copy",
+        f"error: {KEY}: PUT on backups-pg-locked failed: gaierror",
+        own(ANY_ERROR, reason="* failed: *", exception="gaierror"),
+    ),
+    Line(
+        "backup-copy",
+        "copy",
+        f"error: the key pair is not set: {WORD} and {WORD}",
+        own(ANY_ERROR, reason="the key pair is not set: * and *"),
+    ),
+    # argparse repeats the arguments, so only the sentence of ours counts.
+    Line("backup-copy", "copy", f"backup_copy.py: error: no {WORD}", None),
+    Line(
+        "backup-copy",
+        "copy",
+        "error: the command line is not valid",
+        own("error: the command line is not valid"),
+    ),
+    Line(
+        "databases",
+        "verdict",
+        f"FAIL {WORD}: public.{WORD} differs: 3 rows, the source has 4",
+        own("FAIL *", reason="* differs: * rows, the source has *"),
+        "stdout",
+    ),
+    Line(
+        "databases",
+        "verdict",
+        f"FAIL {WORD}: public.{WORD} is missing",
+        own("FAIL *", reason="* is missing"),
+        "stdout",
+    ),
+    Line(
+        "databases",
+        "verdict",
+        f"FAIL {WORD}: the source database cannot be read",
+        own("FAIL *", reason="the source database cannot be read"),
+        "stdout",
+    ),
+    Line(
+        "flags",
+        "relay-metrics",
+        '  File "/app/refresh_metrics.py", line 41, in refreshed',
+        {"level": "error", "source_file": "refresh_metrics.py", "source_line": 41},
+    ),
+    # A number of a program that is no service is not written.
+    Line(
+        "argocd",
+        "server",
+        json.dumps({"level": "error", "duration_ms": 412}),
+        {"level": "error"},
+        "stdout",
+    ),
     # A sentence of ours means nothing where none of our scripts run.
     Line("argocd", "server", "error: the run broke (KeyError)", None),
     # PostgreSQL and the programs of CloudNativePG.
@@ -390,10 +446,18 @@ CLOSED = (
 
 
 def hostile() -> list[Line]:
-    """Each line above, once for each of its words with a secret in the place of it."""
+    """Each line above, for each of its words with a secret in the place of it.
+
+    Then some of them again as the first line of a file, which goes another way.
+    """
     found = []
     for line in LINES:
         for word in re.finditer(r"\w+", line.text, re.ASCII):
-            text = line.text[: word.start()] + WORD + line.text[word.end() :]
-            found.append(line._replace(text=text, record=None))
-    return found
+            for secret in (WORD, NUMBER):
+                text = line.text[: word.start()] + secret + line.text[word.end() :]
+                found.append(line._replace(text=text, record=None))
+    starts = [
+        line._replace(container=f"{FIRST}{number}")
+        for number, line in enumerate(found[::FIRST_EVERY])
+    ]
+    return found + starts

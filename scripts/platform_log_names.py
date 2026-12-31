@@ -246,7 +246,7 @@ def read_rows(path: Path) -> list[Row]:
 def platform_rows(root: Path = ROOT) -> set[Row]:
     """The rows of the platform: its own scripts and the programs that it runs."""
     return {
-        *platform_log_own.rows_of(root),
+        *platform_log_own.rows_of(root)[0],
         *(("exception", name) for name in EXCEPTIONS),
         *read_rows(PROGRAMS),
     }

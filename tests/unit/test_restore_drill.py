@@ -111,7 +111,10 @@ def test_a_difference_fails_the_database(
     assert not rd.judge(tmp_path, ["core"], alone=False)
     out = capsys.readouterr().out
     assert out.startswith("FAIL core:")
-    assert problem in out
+    # The log records know a failure on stdout by its first word.
+    problems = [line for line in out.splitlines()[1:] if problem in line]
+    assert problems
+    assert all(line.startswith("FAIL core: ") for line in problems)
 
 
 @pytest.mark.parametrize(

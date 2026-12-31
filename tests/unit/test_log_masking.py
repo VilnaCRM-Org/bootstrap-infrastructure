@@ -25,6 +25,7 @@ from test_platform_tree_support import ROOT, pt
 # isort: split
 # The import above puts `scripts` on the path.
 import contabo_preapply_guard as guard
+import platform_log_own
 
 LOGS = ROOT / "platform/addons/logs"
 RECORDS = ROOT / "tests/docker/logs/masking_cases.py"
@@ -89,7 +90,7 @@ RULES = {
     "1": "4bf3a2a3f0c9bd79886c42925c1739e218d9da687e7c31a0d4f0eec5e48a925a",
     "2": "17a2eb404daba13f3b980db29b01d7fffbe1cb6b5d7d5169ccaee26c19ddd8ae",
     "3": "d5e285854821a99a356cbb7180d86c217c0fe042043d4852d19bb436b54b96c7",
-    "4": "84a21eb5fb2fe22331ee5b1c33d1e481b1a6fbaed52448f4b8a987898740da51",
+    "4": "607db384ce954d4e641fcdb79b7d0b19395d60f93d556465d182127eaf00e607",
 }
 STEPS = ("container_whole", "container_lines", "safe_lines")
 
@@ -234,6 +235,23 @@ def running(env: str | None = None) -> set[str]:
     return {*found, "argocd", "cloudflared", "kube-system"} - {"api-gateway-secrets"}
 
 
+def own_scripts() -> set[str]:
+    """The namespaces of the add-ons with scripts, in every environment.
+
+    ``flags`` is one: its script writes no sentence, but a crash names file and class.
+    ``alert-bridge`` is none: it is a program in Rust, and no add-on yet. Its namespace
+    opens with the add-on, as every new one (docs/kube-access.md).
+    """
+    found = set()
+    for script in platform_log_own.scripts_of(ROOT):
+        addon = script.relative_to(ROOT / "platform/addons").parts[0]
+        for name in ("values.yaml", "values-test.yaml", "values-prod.yaml"):
+            file = ROOT / "platform/addons" / addon / name
+            given = (load(file) or {}) if file.is_file() else {}
+            found.add(given.get("namespace", addon if name == "values.yaml" else None))
+    return found - {None}
+
+
 def test_a_reader_sees_only_what_was_opened() -> None:
     """The services and the parts of the platform of prod, by the owner on 2026-12-30
     and 2026-12-31.
@@ -247,8 +265,9 @@ def test_a_reader_sees_only_what_was_opened() -> None:
     wanted = sorted(name + end for name in services for end in ("", "-test"))
     assert json.loads(listed) == wanted
     assert json.loads(platform) == sorted(running())
-    # Where our own scripts run.
-    assert set(json.loads(scripts)) <= running()
+    # Where our own scripts run: exactly the add-ons that have some.
+    assert json.loads(scripts) == sorted(own_scripts())
+    assert own_scripts() <= running()
     # None of test.
     assert reader_filter()[1] == sorted({*services, *running("prod")})
     assert not [name for name in reader_filter()[1] if name.endswith("-test")]

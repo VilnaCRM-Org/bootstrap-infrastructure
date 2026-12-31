@@ -266,7 +266,7 @@ def open_bucket(name: str, role: str, environ: Mapping[str, str]) -> r2.Bucket:
     names = f"{role}_ACCESS_KEY_ID", f"{role}_SECRET_ACCESS_KEY"
     pair = environ.get(names[0], ""), environ.get(names[1], "")
     if not all(pair):
-        raise r2.R2Error(f"{names[0]} and {names[1]} are not set")
+        raise r2.R2Error(f"the key pair is not set: {names[0]} and {names[1]}")
     return r2.Bucket(account, name, pair)
 
 
@@ -334,7 +334,12 @@ def run(args: argparse.Namespace, environ: Mapping[str, str]) -> int:
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Command line entry point."""
-    args = parse(argv)
+    try:
+        args = parse(argv)
+    except SystemExit as end:
+        if end.code:  # not for --help
+            print("error: the command line is not valid", file=sys.stderr)
+        raise
     signal.signal(signal.SIGTERM, stop)
     try:
         return run(args, os.environ)

@@ -166,8 +166,26 @@ def test_restore_needs_a_copy_and_a_time_with_a_zone(
     command = ["fetch", "--bucket", "backups-pg", "--to", "x"]
     assert bc.main(command) == 1
     assert "no copy of backups-pg" in capsys.readouterr().err
-    with pytest.raises(SystemExit):
+    with pytest.raises(SystemExit) as end:
         bc.main([*command, "--before", "2026-12-25T12:00:00"])
+    assert end.value.code == 2
+    # The one line of it that the collector knows, so it holds no argument.
+    last = capsys.readouterr().err.splitlines()[-1]
+    assert last == "error: the command line is not valid"
+    with pytest.raises(SystemExit) as end:
+        bc.main(["--help"])
+    assert end.value.code == 0
+    assert not capsys.readouterr().err
+
+
+def test_a_missing_key_pair_is_named_without_a_value(
+    fake: FakeR2, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The names of the variables, in a sentence that the log records know."""
+    monkeypatch.setenv("COPY_ACCESS_KEY_ID", "")
+    assert bc.main(["check", "--bucket", "backups-pg"]) == 1
+    error = "error: the key pair is not set: COPY_ACCESS_KEY_ID and "
+    assert capsys.readouterr().err == f"{error}COPY_SECRET_ACCESS_KEY\n"
 
 
 def test_fetch_writes_a_new_private_folder(fake: FakeR2, tmp_path: Path) -> None:

@@ -3,25 +3,31 @@
 A safe log record holds no text of a program (docs/kube-access.md, "Logs"), only rows of
 a reviewed list. This module reads those rows out of the source of our own scripts below
 ``platform/addons/*/files`` and runs nothing of them. Of Python it reads the syntax
-tree, of a shell script the calls of ``echo`` and ``printf`` on a line of their own.
+tree, of a shell script each line with ``>&2``, ``echo "FAIL`` or ``problem "``.
 
 A value in a sentence becomes ``*``, so the list never holds one. The collector compares
 a line with the rows and writes the row, never the line. There are two kinds:
 
 sentence  a whole line that tells about a failure: it goes to stderr, or names a FAIL.
-reason    the text of an exception of ours, which stands somewhere in such a line.
+reason    the text of an error, or of a list `problems`: a part of such a line.
+
+A text that is no row must stand in ``LEFT_OUT``. Not seen are a failure on stdout
+without the word FAIL, and scripts inside the templates of a chart.
 """
 
 from __future__ import annotations
 
 import ast
 import re
-from collections.abc import Iterator
 from pathlib import Path
 
 Row = tuple[str, str]
 
+# Stands for a use of stderr in Python that this module cannot read.
+UNKNOWN = "`sys.stderr` in another way"
+
 SCRIPTS = "platform/addons/*/files"
+KINDS = frozenset({".py", ".sh"})
 # Not in prod, and its page shows its errors.
 NO_READER = frozenset({"status-page"})
 # Rows that are not listed, so that the list stays short enough for a review. A unit
@@ -30,11 +36,23 @@ LEFT_OUT = frozenset(
     {
         # No failure: one for each round.
         "*: written",
+        # Only a class or a number in it, and the record has both beside the sentence.
+        "*: *",
+        "`http.client.HTTPException(answer.status)`",
+        "the API server answers *",
+        "the scratch cluster was refused (status *)",
+        # The text of another program, which may hold a value.
+        '[ -n "$waited" ] || echo "$1 $2: waiting: $(tail -1 "$errors")" >&2',
+        'cat "$errors" >&2',
+        'grep -m 3 "Exception" "$work/login" >&2 || true',
         # Another row says the same.
+        "FAIL *: *",
         "FAIL *: * tables, * rows, *",
         "FAIL no table was checked, so the drill proves nothing",
         "error: *: *",
+        "cannot remove *: status *, or not of the drill",
         "nothing was changed",
+        "restore drill FAILED",
         "refused: the password of * must be 24 to 128 letters and digits*",
         "the password of admin must be 24 to 128 letters and digits",
         # Only in commands that a person runs by hand (docs/backup-copy.md).
@@ -45,7 +63,45 @@ LEFT_OUT = frozenset(
         "no copy of * from before *",
         "restore into a scratch bucket, never into a bucket in use",
         "the key pair can read or change *",
-        # So rare that the broader row for the line is enough.
+        "write the time with its zone, as in 10:00Z",
+        # A mistake in the declaration of the topics. `refused: *` tells that there is
+        # one, the Job of test tells it first, and the pull request shows the rest.
+        "* is declared twice",
+        "* owns nothing in the grants",
+        "*: bad cluster name",
+        "*: bad name",
+        "*: bad pattern *",
+        "*: bad type",
+        "*: only these operations are allowed: *",
+        "*: the group does not belong to *",
+        "*: the topic belongs to another service and no grant names it",
+        "*: the transactional id does not belong to *",
+        "ACL of *: the user is not declared",
+        "line * of the declaration is not known",
+        "the password of user * must be 24 to 128 letters and digits",
+        "topic * does not belong to *",
+        "topic * exists but is not declared any more*",
+        "topic * has * partitions and cannot get fewer",
+        "topic * is declared twice",
+        "topic * is not named <context>.<stream>.v<major>[.retry|.dlq]",
+        "topic * needs retention.ms or retention.bytes",
+        "topic *: * is set twice",
+        "topic *: bad partitions",
+        "topic *: the setting * is not allowed",
+        "unknown line in the grants: *",
+        "user * does not belong to *",
+        "user * has no password in the Secret kafka-user-*",
+        "user * is declared twice",
+        "user *: bad byte rate",
+        # The next run of the standby repair does the work, or finds nothing to do.
+        "* is not ready for * seconds only",
+        "* is the primary",
+        "there is no Pod *",
+        # So rare that the broader row for the line is enough. The admission refuses an
+        # image without a digest, and the account and the buckets come from the chart.
+        "a pod names its image without a digest",
+        "the account id or the bucket name is not valid",
+        "there are too many pods",
         "it is not known since when * is not ready",
         "the listing ends without its next page",
         "the listing has a document type",
@@ -57,10 +113,15 @@ WORD = re.compile(r"[A-Za-z]{4}")
 # No quote, no digit in a row that could be an id, and no sign that only a value has.
 FORM = re.compile(r"(?!.*\d{4})[A-Za-z0-9 ,.:()*'-]{4,199}")
 # A text in double quotes without a command in it.
-SHELL_TEXT = r'"(?P<text>(?:[^"\\`$]|\\.|\$\w+|\$\{\w+\})*)"'
-SHELL_ECHO = re.compile(rf"^\s*echo {SHELL_TEXT}(?P<to> >&2)?\s*$", re.MULTILINE)
-SHELL_PRINTF = re.compile(r"^\s*printf '(?P<text>[^'\\]*)\\n' .*>&2\s*$", re.MULTILINE)
-SHELL_VALUE = re.compile(r'\\?"?(?:\$\{\w+\}|\$\w+)\\?"?|%s')
+SHELL_TEXT = r'"(?P<text>(?:[^"\\`$]|\\.|\$\w+|\$\{[^}"]+\})*)"'
+SHELL_ECHO = re.compile(rf"\becho {SHELL_TEXT}(?P<to> >&2)?")
+SHELL_PRINTF = re.compile(r"\bprintf '(?P<text>[^'\\]*)\\n' .*>&2")
+# The function that collects what is wrong, as the list `problems` does in Python.
+SHELL_PROBLEM = re.compile(rf"\bproblem {SHELL_TEXT}")
+# What makes a line of a script a failure, in whatever form it is written.
+SHELL_FAILS = re.compile(r""">&2|/dev/stderr|\becho .FAIL(?!.*>&2)|\bproblem ["'$]""")
+SHELL_COMMENT = re.compile(r"^\s*#.*", re.MULTILINE)
+SHELL_VALUE = re.compile(r'\\?"?(?:\$\{[^}"]+\}|\$\w+)\\?"?|%s')
 
 
 def folded(text: str) -> str:
@@ -70,7 +131,7 @@ def folded(text: str) -> str:
 
 def usable(text: str) -> bool:
     """Whether a row says something, and holds only plain signs."""
-    return bool(WORD.search(text) and FORM.fullmatch(text)) and text not in LEFT_OUT
+    return bool(WORD.search(text) and FORM.fullmatch(text))
 
 
 def texts(node: ast.expr) -> list[str]:
@@ -91,13 +152,17 @@ def texts(node: ast.expr) -> list[str]:
     return ["*"]
 
 
-def calls(tree: ast.AST) -> Iterator[tuple[str, ast.expr, str]]:
-    """The last name of each call, its first argument, and the file it writes to."""
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Call) and node.args:
-            files = [ast.unparse(k.value) for k in node.keywords if k.arg == "file"]
-            name = ast.unparse(node.func).rsplit(".", 1)[-1]
-            yield name, node.args[0], "".join(files)
+def is_code(node: ast.expr) -> bool:
+    """Whether the run ends with a number: itself, or what ``main()`` returns."""
+    if isinstance(node, ast.Constant):
+        return not isinstance(node.value, str)
+    return isinstance(node, ast.Call) and ast.unparse(node.func) == "main"
+
+
+def rows_with(kind: str, node: ast.AST, said: ast.expr) -> set[Row]:
+    """The rows of a text. One that is only a value is the code itself, for a look."""
+    code = f"`{ast.unparse(node)}`"
+    return {(kind, code if text == "*" else text) for text in texts(said)}
 
 
 def values(tree: ast.AST) -> dict[str, ast.expr]:
@@ -111,62 +176,143 @@ def values(tree: ast.AST) -> dict[str, ast.expr]:
     }
 
 
-def exceptions_of(tree: ast.AST) -> set[str]:
-    """The names of the exceptions that a file defines."""
-    return {
-        node.name
+def exceptions_of(trees: list[ast.Module]) -> set[str]:
+    """The names of the exceptions that the files define, also one below another."""
+    classes = {
+        node.name: {ast.unparse(base).rsplit(".", 1)[-1] for base in node.bases}
+        for tree in trees
         for node in ast.walk(tree)
         if isinstance(node, ast.ClassDef)
-        and any(re.search(r"Exception$", ast.unparse(base)) for base in node.bases)
     }
+    bases = set().union(*classes.values())
+    known = {name for name in bases if re.search(r"(Exception|Error)$", name)}
+    for _ in classes:
+        known |= {name for name, above in classes.items() if above & known}
+    return known & set(classes)
+
+
+def of_print(node: ast.Call, said: ast.expr) -> set[Row]:
+    """The rows of a line that goes to stderr, or that names a FAIL."""
+    file = [ast.unparse(k.value) for k in node.keywords if k.arg == "file"]
+    failed = re.compile("" if file == ["sys.stderr"] else r"\bFAIL(?:ED)?\b")
+    rows = rows_with("sentence", node, said)
+    return {row for row in rows if failed.search(row[1])}
+
+
+def of_call(node: ast.Call, given: dict[str, ast.expr], ours: set[str]) -> set[Row]:
+    """The rows of one call that prints, ends the run or makes an error."""
+    first, whole = node.args[0], ast.unparse(node.func)
+    name = whole.rsplit(".", 1)[-1]
+    said = given.get(first.id, first) if isinstance(first, ast.Name) else first
+    if name == "print":
+        return of_print(node, said)
+    ends = name in {"SystemExit", "exit"} and not is_code(said)
+    if ends or whole == "sys.stderr.write":
+        return rows_with("sentence", node, said)
+    if name in ours - {NO_FAILURE} or whole == "problems.append":
+        return rows_with("reason", node, said)
+    return set()
+
+
+def of_raise(node: ast.Raise) -> set[Row]:
+    """The text of any error, also of one of Python, but for those that end the run."""
+    if not isinstance(node.exc, ast.Call) or not node.exc.args:
+        return set()
+    name = ast.unparse(node.exc.func).rsplit(".", 1)[-1]
+    if name in {"SystemExit", NO_FAILURE}:
+        return set()
+    return rows_with("reason", node.exc, node.exc.args[0])
+
+
+def of_problems(node: ast.Assign) -> set[Row]:
+    """The texts that a list `problems` starts with."""
+    if ast.unparse(node.targets[0]) != "problems":
+        return set()
+    said = node.value
+    parts = said.elts if isinstance(said, ast.List) else []
+    if isinstance(said, ast.ListComp):
+        parts = [said.elt]
+    return {("reason", text) for part in parts for text in texts(part)}
+
+
+def other_stderr(tree: ast.AST) -> bool:
+    """Whether ``sys.stderr`` stands anywhere but in ``print`` and its ``write``."""
+    known = 0
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            code = ast.unparse(node)
+            known += code.startswith("sys.stderr.write(")
+            known += code.startswith("print(") and "file=sys.stderr" in code
+    names = [n for n in ast.walk(tree) if isinstance(n, ast.Attribute)]
+    return known < sum(ast.unparse(name) == "sys.stderr" for name in names)
 
 
 def python_rows(tree: ast.AST, ours: set[str]) -> set[Row]:
-    """The rows of one Python file. ``ours`` are the exceptions of all scripts."""
-    rows = set()
+    """All that one Python file says of a failure. ``ours`` are our own exceptions."""
+    rows = {("sentence", UNKNOWN)} if other_stderr(tree) else set()
     given = values(tree)
-    for name, first, file in calls(tree):
-        if name == "print":
-            said = given.get(first.id, first) if isinstance(first, ast.Name) else first
-            rows |= {
-                ("sentence", folded(text))
-                for text in texts(said)
-                if file == "sys.stderr" or re.search(r"\bFAIL(?:ED)?\b", text)
-            }
-        elif name in ours - {NO_FAILURE}:
-            rows |= {("reason", folded(text)) for text in texts(first)}
-    return rows
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and node.args:
+            rows |= of_call(node, given, ours)
+        elif isinstance(node, ast.Raise):
+            rows |= of_raise(node)
+        elif isinstance(node, ast.Assign):
+            rows |= of_problems(node)
+    return {(kind, folded(text)) for kind, text in rows}
+
+
+def said_on(line: str) -> list[tuple[str, re.Match[str]]]:
+    """The texts of a failure on one line of a shell script."""
+    echoes = SHELL_ECHO.finditer(line)
+    return [
+        *(("sentence", e) for e in echoes if e["to"] or e["text"].startswith("FAIL")),
+        *(("sentence", said) for said in SHELL_PRINTF.finditer(line)),
+        *(("reason", said) for said in SHELL_PROBLEM.finditer(line)),
+    ]
 
 
 def shell_rows(source: str) -> set[Row]:
-    """The rows of one shell script."""
-    found = [*SHELL_ECHO.finditer(source), *SHELL_PRINTF.finditer(source)]
-    return {
-        ("sentence", folded(SHELL_VALUE.sub("*", match["text"])))
-        for match in found
-        if match["text"].startswith("FAIL") or ">&2" in match.group()
-    }
+    """All that one shell script says of a failure. A line of another form is a row."""
+    rows = set()
+    for line in SHELL_COMMENT.sub("", source).splitlines():
+        found = said_on(line)
+        for kind, said in found:
+            rows.add((kind, folded(SHELL_VALUE.sub("*", said["text"]))))
+        if len(found) < len(SHELL_FAILS.findall(line)):
+            rows.add(("sentence", line.strip()))
+    return rows
 
 
-def said_in(folders: list[Path], ours: set[str], trees: list[ast.Module]) -> set[Row]:
-    """The usable rows of all scripts; ``text*`` also stands for ``text``."""
+def scripts_of(root: Path) -> list[Path]:
+    """The Python and shell files of the add-ons, but for those without a reader."""
+    folders = [f for f in root.glob(SCRIPTS) if f.parent.name not in NO_READER]
+    return sorted(p for f in folders for p in f.rglob("*") if p.suffix in KINDS)
+
+
+def said_in(paths: list[Path], ours: set[str], trees: list[ast.Module]) -> set[Row]:
+    """All that the scripts say of a failure; ``text*`` also stands for ``text``."""
     said = {row for tree in trees for row in python_rows(tree, ours)}
-    for folder in folders:
-        for path in folder.rglob("*.sh"):
+    for path in paths:
+        if path.suffix == ".sh":
             said |= shell_rows(path.read_text(encoding="utf-8"))
-    longer = {(kind, text[:-1]) for kind, text in said if text.endswith("*")}
-    return {row for row in said - longer if usable(row[1])}
+    return said - {(kind, text[:-1]) for kind, text in said if text.endswith("*")}
 
 
-def rows_of(root: Path) -> set[Row]:
-    """The rows of every script of the add-ons, and the names of the Python files."""
-    found = root.glob(SCRIPTS)
-    folders = [folder for folder in found if folder.parent.name not in NO_READER]
-    paths = [path for folder in folders for path in folder.rglob("*.py")]
-    trees = [ast.parse(path.read_text(encoding="utf-8")) for path in paths]
-    ours = {name for tree in trees for name in exceptions_of(tree)}
-    return {
-        *said_in(folders, ours, trees),
-        *(("exception", name) for name in ours),
-        *(("script", path.name) for path in paths),
-    }
+def exception_rows(ours: set[str], files: list[Path]) -> set[Row]:
+    """The names for a crash: the classes and the files."""
+    return {("exception", name) for name in ours} | {("script", f.name) for f in files}
+
+
+def rows_of(root: Path) -> tuple[set[Row], set[str]]:
+    """The rows of every script, and the texts that are neither listed nor left out.
+
+    A test refuses such a text: the script needs plainer words, or ``LEFT_OUT`` a row
+    that says why.
+    """
+    paths = scripts_of(root)
+    files = [path for path in paths if path.suffix == ".py"]
+    trees = [ast.parse(path.read_text(encoding="utf-8")) for path in files]
+    ours = exceptions_of(trees)
+    said = {row for row in said_in(paths, ours, trees) if row[1] not in LEFT_OUT}
+    listed = {row for row in said if usable(row[1])}
+    return listed | exception_rows(ours, files), {text for _, text in said - listed}

@@ -4347,31 +4347,31 @@ operation,user_events.apply
 operation,user_events.commit
 operation,user_events.decode
 operation,user_events.poll
+reason,* came back empty
+reason,"* differs: * rows, the source has *"
 reason,* failed with HTTP *
 reason,* failed: *
 reason,"* has no new base backup, so no copy may go"
 reason,"* is empty, so there is no backup to copy"
-reason,* is not ready for * seconds only
-reason,* is the primary
+reason,* is missing
 reason,*: status *
 reason,GET on * gave another size than the listing
-reason,a pod names its image without a digest
 reason,an object of * bytes needs a multipart upload
-reason,"cannot remove *: status *, or not of the drill"
 reason,no restored cluster after * minutes: *
+reason,no right to read *
 reason,not healthy: *
-reason,the API server answers *
-reason,the account id or the bucket name is not valid
 reason,the certificate has no * yet
 reason,the condition * is not True
 reason,the customer key is not 32 bytes in base64
 reason,the instances are not the expected ones
+reason,the key pair is not set: * and *
 reason,the listing is not readable
 reason,the primary is changing or not known
+reason,the restored database cannot be read
+reason,the restored state is * bytes of WAL behind
 reason,the scratch cluster is still there*
-reason,the scratch cluster was refused (status *)
-reason,there are too many pods
-reason,there is no Pod *
+reason,the smoke query did not give t
+reason,the source database cannot be read
 script,_sigv4.py
 script,backup_copy.py
 script,r2_objects.py
@@ -4394,11 +4394,11 @@ sentence,cannot check the login of *:
 sentence,"cannot remove the ACL *, which is not declared"
 sentence,collect: cannot read * of *
 sentence,error: *
+sentence,error: the command line is not valid
 sentence,error: the run broke (*)
 sentence,error: the run was stopped before its end
 sentence,nobody says who is primary*
 sentence,refused: *
-sentence,restore drill FAILED
 sentence,standby-repair: *
 sentence,the host name * does not end in the number of the pod
 sentence,the key * of the Secret must be a SHA-256 in lowercase hex*

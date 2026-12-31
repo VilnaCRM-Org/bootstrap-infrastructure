@@ -447,7 +447,7 @@ transforms:
 
         # The failures of our own scripts. A row of the list stands for the line, and what is
         # behind a `*` of it is not written. Of the rows that fit, the longest counts.
-        if word == "" && entry == {} && text != "" && includes(["backup-copy", "databases", "kafka", "kafka-test", "release-report", "valkey", "valkey-test"], path.namespace) && !match(text, r'^\s+at ') {
+        if word == "" && entry == {} && text != "" && includes(["backup-copy", "databases", "flags", "kafka", "kafka-test", "release-report", "valkey", "valkey-test"], path.namespace) && !match(text, r'^\s+at ') {
           said = strip_whitespace(text)
           rows = find_enrichment_table_records("names", {"kind": "sentence"}) ?? []
           rows = append(rows, find_enrichment_table_records("names", {"kind": "reason"}) ?? [])
@@ -490,7 +490,8 @@ transforms:
               if includes(["AccessDenied", "BadDigest", "EntityTooLarge", "ExpiredToken", "InternalError", "InvalidAccessKeyId", "InvalidArgument", "InvalidDigest", "InvalidRequest", "MethodNotAllowed", "NoSuchBucket", "NoSuchKey", "NotImplemented", "PreconditionFailed", "RequestTimeTooSkewed", "RequestTimeout", "ServiceUnavailable", "SignatureDoesNotMatch", "SlowDown", "TooManyRequests"], code) { record.error_code = code }
             }
             for_each(parse_regex_all(said, r'\b(?P<name>[A-Za-z][A-Za-z0-9]{4,39})\b') ?? []) -> |_i, found| {
-              if match(to_string(found.name), r'[A-Z]') {
+              # Only this one has no capital letter: no address for the name of a host.
+              if match(to_string(found.name), r'[A-Z]|^gaierror$') {
                 row = get_enrichment_table_record("names", {"kind": "exception", "name": found.name}, case_sensitive: true) ?? {}
                 if exists(row.name) { record.exception = row.name }
               }
@@ -550,7 +551,7 @@ transforms:
       status = int(entry."http.response.status_code") ?? int(entry.status) ?? 0
       if status >= 100 && status <= 599 { record.status = status }
       took = int(entry.duration_ms) ?? -1
-      if took >= 0 && took <= 3600000 { record.duration_ms = took }
+      if !platform && took >= 0 && took <= 3600000 { record.duration_ms = took }
       # The module, or else the crate alone. What is written is the name in the list.
       module = string(entry.target) ?? to_string(plain.module)
       if module != "" {

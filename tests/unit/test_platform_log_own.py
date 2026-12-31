@@ -23,6 +23,12 @@ class CopyError(Exception):
 class NothingToDoError(Exception):
     """No failure."""
 
+class Below(module.CopyError):
+    """One below another."""
+
+class OfPython(ValueError):
+    """One below an error of Python."""
+
 class Helper(Base):
     """No exception."""
 
@@ -31,9 +37,19 @@ def work(name, code, good):
         raise CopyError(f"{name} {code}: status {code} at once")
     failure = module.CopyError("the store is full; delete something")
     raise NothingToDoError("the work is done")
-    raise ValueError("an error of Python")
+    raise ValueError("a text in a traceback")
+    raise Below("the disk is broken")
     raise CopyError(name)
     raise CopyError
+    raise
+    raise failure
+
+def judge(rows):
+    problems = [f"no right to read {name}" for name in rows]
+    problems = ["nothing can be read"]
+    problems = other()
+    problems.append(f"{name} differs")
+    others = ["a list of something else"]
 
 def main():
     print("all is good")
@@ -48,6 +64,12 @@ def main():
     log("a line of another function", file=sys.stderr)
     print("the id 12345 stands here", file=sys.stderr)
     print(f"{name}: {code}", file=sys.stderr)
+    sys.stderr.write("the pipe is closed\\n")
+    sys.exit("no input was given")
+    sys.exit(reason)
+    sys.exit(2)
+    sys.exit(main())
+    raise SystemExit("the end came early" if good else 1)
 '''
 SHELL = r"""
 echo "all is good"
@@ -60,15 +82,40 @@ echo "secret=$password" > "$work/login"
 printf 'refused: %s\n' "${problems[@]}" >&2
 printf '%s' "$out"
 printf 'to a file %s\n' "$out" > file
+[ -n "$1" ] || { echo "no name for ${list//,/ }" >&2; exit 1; }
+[ -n "$1" ] || problem "user $1 has no password"
+problem() { problems+=("$1"); }
+# echo "a comment" >&2
+echo 'one quote' >&2
+cat >&2 <<END
+echo "all is good"; echo "$(work)" >&2
 """
 
 
 def test_a_python_file_gives_its_failures_as_templates() -> None:
     tree = ast.parse(SOURCE)
-    ours = own.exceptions_of(tree)
-    assert ours == {"CopyError", "NothingToDoError"}
-    rows = {row for row in own.python_rows(tree, ours) if own.usable(row[1])}
-    assert rows == {
+    ours = own.exceptions_of([tree])
+    assert ours == {"CopyError", "NothingToDoError", "Below", "OfPython"}
+    rows = own.python_rows(tree, ours)
+    # What says nothing comes too, for the test that no text is forgotten.
+    assert {text for _, text in rows if not own.usable(text)} == {
+        "*: *",
+        "the id 12345 stands here",
+        "`CopyError(name)`",
+        # The call of `log`.
+        own.UNKNOWN,
+        "`sys.exit(reason)`",
+        "`SystemExit('the end came early' if good else 1)`",
+    }
+    assert {row for row in rows if own.usable(row[1])} == {
+        ("reason", "a text in a traceback"),
+        ("reason", "the disk is broken"),
+        ("reason", "no right to read *"),
+        ("reason", "nothing can be read"),
+        ("reason", "* differs"),
+        ("sentence", "the pipe is closed"),
+        ("sentence", "no input was given"),
+        ("sentence", "the end came early"),
         ("reason", "*: status * at once"),
         ("reason", "the store is full*"),
         ("sentence", "error: *"),
@@ -83,7 +130,30 @@ def test_a_shell_script_gives_only_what_goes_to_stderr_or_fails() -> None:
         ("sentence", "the ACL * stays"),
         ("sentence", "FAIL: *: it cannot be read"),
         ("sentence", "refused: *"),
+        ("sentence", "no name for *"),
+        ("reason", "user * has no password"),
+        # A line of another form is there as it is, so that somebody looks at it.
+        ("sentence", 'echo "$1 $2: waiting: $(tail -1 "$errors")" >&2'),
+        ("sentence", "echo 'one quote' >&2"),
+        ("sentence", "cat >&2 <<END"),
+        ("sentence", 'echo "all is good"; echo "$(work)" >&2'),
     }
+
+
+@pytest.mark.parametrize(
+    ("line", "known"),
+    [
+        ("print('a text', file=sys.stderr)", True),
+        ("sys.stderr.write('a text')", True),
+        ("out = sys.stderr", False),
+        ("sys.stderr.writelines(['a text'])", False),
+        ("run(stderr=PIPE)", True),
+    ],
+)
+def test_another_way_to_stderr_is_not_silent(line: str, known: bool) -> None:
+    rows = own.python_rows(ast.parse(line), set())
+    assert (("sentence", own.UNKNOWN) not in rows) is known
+    assert not own.usable(own.UNKNOWN)
 
 
 @pytest.mark.parametrize(
@@ -99,7 +169,9 @@ def test_the_list_holds_what_the_scripts_say_now() -> None:
 
 
 def test_no_script_is_forgotten(monkeypatch: pytest.MonkeyPatch) -> None:
-    rows = own.rows_of(ROOT)
+    rows, forgotten = own.rows_of(ROOT)
+    # Use plainer words in the script, or give LEFT_OUT a row and say why.
+    assert forgotten == set()
     said = {text for kind, text in rows if kind in {"sentence", "reason"}}
     # What the failed run of 2026-12-31 could have said.
     assert {"error: *", "* failed with HTTP *", "* failed: *"} <= said
@@ -108,7 +180,8 @@ def test_no_script_is_forgotten(monkeypatch: pytest.MonkeyPatch) -> None:
     assert ("exception", "R2Error") in rows
     # A row that is left out is still said, so the list of them does not grow old.
     monkeypatch.setattr(own, "LEFT_OUT", frozenset())
-    everything = {text for _, text in own.rows_of(ROOT)}
+    listed, others = own.rows_of(ROOT)
+    everything = {text for _, text in listed} | others
     left_out = _left_out()
     assert left_out and left_out <= everything
     assert not left_out & said
@@ -128,4 +201,10 @@ def test_a_longer_row_stands_for_the_shorter_one(tmp_path: Path) -> None:
     hidden = tmp_path / "platform/addons/status-page/files"
     hidden.mkdir(parents=True)
     (hidden / "b.sh").write_text('echo "not in prod" >&2\n', encoding="utf-8")
-    assert own.rows_of(tmp_path) == {("sentence", "the key is short*")}
+    assert own.rows_of(tmp_path) == ({("sentence", "the key is short*")}, set())
+    (folder / "a.sh").write_text('echo "a=$1" >&2\n', encoding="utf-8")
+    (folder / "b.py").write_text("raise ValueError(text)\n", encoding="utf-8")
+    assert own.rows_of(tmp_path) == (
+        {("script", "b.py")},
+        {"a=*", "`ValueError(text)`"},
+    )

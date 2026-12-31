@@ -5,10 +5,13 @@ from __future__ import annotations
 import base64
 import hashlib
 import io
+import socket
+import ssl
 import sys
 import urllib.request
 from pathlib import Path
 from typing import Any
+from urllib.error import URLError
 
 import pytest
 
@@ -92,7 +95,15 @@ def test_a_wrong_size_and_a_big_file_are_refused(
 
 @pytest.mark.parametrize(
     ("answer", "text"),
-    [(403, "HTTP 403"), (TimeoutError("secret"), "failed: TimeoutError")],
+    [
+        (403, "HTTP 403"),
+        (TimeoutError("secret"), "failed: TimeoutError$"),
+        # urllib puts an error of the connection into another one.
+        (URLError(TimeoutError("secret")), "failed: TimeoutError$"),
+        (URLError(socket.gaierror(-2, "secret")), "failed: gaierror$"),
+        (URLError(ssl.SSLCertVerificationError("secret")), "failed: SSLCertV"),
+        (URLError("secret"), "failed: URLError$"),
+    ],
 )
 def test_an_error_names_the_verb_and_the_bucket_only(answer: Any, text: str) -> None:
     """No body and no credential is in the message."""

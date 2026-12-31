@@ -118,7 +118,7 @@ sign-in events or another namespace, such as those of test, and never a record f
 | Field | What may be in it |
 | --- | --- |
 | `level` | trace, debug, info, warn, error |
-| `status`, `duration_ms` | a number from 100 to 599, a number up to one hour |
+| `status`, `duration_ms` | a number from 100 to 599, a number up to one hour (only for the four services) |
 | `trace_id` | 32 hex digits, only for user-service, which checks the header itself |
 | `event` | a constant text of an error or a warning, only for user-service and api-gateway, and only when the whole message is the same as a row of the list |
 | `operation`, `dependency`, `error_kind` | why a call failed, only for api-gateway: an operation of the list such as `kafka.metadata`, and two words of fixed lists such as `message_broker` and `timeout` |
@@ -160,7 +160,9 @@ and which part of the program it was. Everything else is a number or a row of th
 | Argo CD, Argo Rollouts, sealed-secrets, cloudflared, nginx, Perses, the exporters | the level alone |
 
 - **Only warnings and errors**, so the small store does not fill. A line without a level that is no failure of our scripts gets no record at all,
-  not even a counted one: the output of Radar and Gatus, the trace of a Java error. `fatal` and `panic` count as `error`.
+  not even a counted one: the trace of a Java error, the output of Gatus. `fatal` and `panic` count as `error`.
+- **Radar gives no record**, because its lines have no level. No record of `cluster-view` does not mean that it has no errors.
+- **There is no rate limit.** A program that writes errors without a pause makes a record of each line, and the store can then drop its oldest day before the time of retention is over.
 - **Never there:** the access lines of Traefik, the requests that Cloudflare blocked, the sign-in and audit events, and the log of the collector itself.
 - **The first line of a container** has `withheld: "no start"`, because after a restart of the collector it could be the end of a longer line. For the platform
   the known words of it are still there: a Job that fails at once writes no other line. A line above 16 KiB gives no record.
@@ -168,10 +170,13 @@ and which part of the program it was. Everything else is a number or a row of th
 - **A killed Job:** `error: the run was stopped before its end` means that Kubernetes ended the backup copy, for example after its 50 minutes. A process that runs out
   of memory writes nothing; the state of the pod says `OOMKilled`.
 
-The sentences come from the source of the scripts: `make platform-log-names-own` reads the syntax tree of the Python files and the lines with `echo` to stderr, and puts `*`
-for every value. A unit test fails when a script says something new and the list was not made again. **Read every new `sentence` and `reason` row in the review.**
-With the messages of the services there may be 250 of these texts, so `LEFT_OUT` in `scripts/platform_log_own.py` names what is not listed and why. Such a line still gets the record
-of a broader row, such as `error: *`. The words of other programs are in `scripts/platform_log_programs.csv`, taken from the pinned releases in its rows `upstream`. No message of them is listed.
+The sentences come from the source of the scripts below `platform/addons/*/files`: `make platform-log-names-own` reads the syntax tree of the Python files and the lines to stderr
+of the shell scripts, and puts `*` for every value. **Read every new `sentence` and `reason` row in the review.** With the messages of the services there may be 250 of these texts, so
+`LEFT_OUT` in `scripts/platform_log_own.py` names what is not listed and why. A unit test fails for a text of a failure that is in neither of the two, and when the list was not made again.
+It does not see a failure that goes to stdout without the word `FAIL`, nor a script inside a template of a chart. A reason that is left out still gives the record of its line, such as `error: *`.
+A whole line that is left out gives one only if a broader row fits: the text that `kafka-topics.sh` or `psql` wrote never does. `flags` is in the list of namespaces because a crash of its script names file and
+class. `alert-bridge` is not: it is a program in Rust and no add-on yet, and its namespace needs a look at its lines when it becomes one.
+The words of other programs are in `scripts/platform_log_programs.csv`, taken from the pinned releases in its rows `upstream`. No message of them is listed.
 
 ```bash
 cloudflared access curl https://cluster.vilnacrm.com/logs/select/logsql/query --config ~/.config/vilna-logs/curlrc \

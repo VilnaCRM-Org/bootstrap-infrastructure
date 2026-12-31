@@ -25,7 +25,7 @@ from typing import Any
 
 from masking_cases import PEM, SHA, TRACE, named
 from platform_lines import CLOSED as CLOSED_LINES
-from platform_lines import LINES, WORD, Line, hostile
+from platform_lines import FIRST, LINES, NUMBER, WORD, Line, hostile
 
 ROOT = Path(__file__).resolve().parents[3]
 FILES = ROOT / "platform/addons/logs/files"
@@ -280,14 +280,14 @@ def wrong_platform(record: dict[str, Any], names: dict[str, set[str]]) -> list[s
         "node": record.get("node") == FIXED["node"],
         "namespace": record.get("namespace") in {line.namespace for line in LINES},
         "pod": record.get("pod") == "case-1",
-        "container": record.get("container") in {line.container for line in LINES},
+        "container": record.get("container") in {line.container for line in LINES}
+        or record.get("container", "").startswith(FIRST),
         "stream": record.get("stream") in {"stdout", "stderr"},
         "timestamp": bool(re.fullmatch(r"[0-9TZ:-]{20}", record.get("timestamp", ""))),
         "message": record.get("message") == message_of(record),
         "level": record.get("level") in {"warn", "error"},
         "withheld": record.get("withheld", "no start") == "no start",
         "status": record.get("status", 200) in range(100, 600),
-        "duration_ms": record.get("duration_ms", 0) in range(3_600_001),
         "module": record.get("module", "sqlx") in names["module"] | names["crate"],
         "component": record.get("component", "postgres") in names["component"],
         "source_file": record.get("source_file", PLACE)
@@ -317,7 +317,7 @@ def platform_problems(lines: list[Line], found: list[dict[str, Any]]) -> list[st
         text = json.dumps(record)
         if bad := wrong_platform(record, names):
             result.append(f"{bad} in {text}")
-        if WORD in text or CODE in text:
+        if any(secret in text for secret in (WORD, NUMBER, CODE)):
             result.append(f"a value came out: {text}")
     fixed = {*FIXED, "timestamp", "namespace", "pod", "message", "withheld"}
     for number, line in enumerate([*lines[: len(LINES)], *CLOSED_LINES]):
@@ -331,6 +331,9 @@ def platform_problems(lines: list[Line], found: list[dict[str, Any]]) -> list[st
             result.append(f"{line.namespace}: a wrong withheld of {line.text}")
     if not {"no start"} & {record.get("withheld") for record in found}:
         result.append("no first line of a file has a record")
+    starts = [item for item in found if item["container"].startswith(FIRST)]
+    if not starts or any(item.get("withheld") != "no start" for item in starts):
+        result.append("a hostile first line did not go the way of a first line")
     return result
 
 
