@@ -22,7 +22,8 @@ It uses only the standard library, because it runs in the cluster (add-on
 Each bucket has its own key pair: SOURCE_, COPY_ and RESTORE_ before ACCESS_KEY_ID and
 SECRET_ACCESS_KEY. ``check`` also takes the read token of CI. Without
 ``--go``, ``copy``, ``restore``, ``fetch`` and ``lock`` print what they would do.
-Exit codes: 0 good, 1 a problem, 2 usage.
+Exit codes: 0 good, 1 a problem, 2 usage. Each failure ends with one line on stderr,
+because the cluster keeps no other trace of a Job.
 """
 
 from __future__ import annotations
@@ -30,6 +31,7 @@ from __future__ import annotations
 import argparse
 import datetime
 import os
+import signal
 import sys
 import tempfile
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -50,6 +52,15 @@ MAX_LAG = datetime.timedelta(hours=1)
 KEEP = datetime.timedelta(days=35)
 # `pg` makes a base backup every day; without it the WAL files restore nothing.
 BASE_AGE = datetime.timedelta(days=2)
+
+
+class Stopped(Exception):
+    """The cluster ends the run. The handlers of a failed object catch R2Error only."""
+
+
+def stop(_number: int, _frame: object) -> None:
+    """Turn SIGTERM into an exception. The first process of a container ignores it."""
+    raise Stopped
 
 
 def copy_name(bucket: str, item: r2.Item) -> str:
@@ -255,7 +266,7 @@ def open_bucket(name: str, role: str, environ: Mapping[str, str]) -> r2.Bucket:
     names = f"{role}_ACCESS_KEY_ID", f"{role}_SECRET_ACCESS_KEY"
     pair = environ.get(names[0], ""), environ.get(names[1], "")
     if not all(pair):
-        raise r2.R2Error(f"{names[0]} and {names[1]} are not set")
+        raise r2.R2Error(f"the key pair is not set: {names[0]} and {names[1]}")
     return r2.Bucket(account, name, pair)
 
 
@@ -323,12 +334,22 @@ def run(args: argparse.Namespace, environ: Mapping[str, str]) -> int:
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Command line entry point."""
-    args = parse(argv)
+    try:
+        args = parse(argv)
+    except SystemExit as end:
+        if end.code:  # not for --help
+            print("error: the command line is not valid", file=sys.stderr)
+        raise
+    signal.signal(signal.SIGTERM, stop)
     try:
         return run(args, os.environ)
     except r2.R2Error as error:
         print(f"error: {error}", file=sys.stderr)
-        return 1
+    except Stopped:
+        print("error: the run was stopped before its end", file=sys.stderr)
+    except Exception as error:  # noqa: BLE001 - its text may hold a value
+        print(f"error: the run broke ({type(error).__name__})", file=sys.stderr)
+    return 1
 
 
 if __name__ == "__main__":  # pragma: no cover

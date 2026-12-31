@@ -1045,7 +1045,7 @@ tests:
         alertname: RateLimitStoreFails
         exp_alerts: &limiter
           - exp_labels: {severity: warning, workload: user-service-test}
-            exp_annotations: {summary: "Valkey did not answer the rate limiter of user-service-test, so requests other than /api/health got a 503. One such failure aborts a canary."}
+            exp_annotations: {summary: "Valkey, the shared store of the rate limits and lockouts of user-service-test, did not answer. PostgreSQL takes its place, so sign-in goes on. Only when that does not answer either do requests get a 503. One such failure aborts a canary."}
       - {eval_time: 50m, groupname: workloads, alertname: RateLimitStoreFails, exp_alerts: []}
 
   - name: a new pod whose first value is a failure already
@@ -1102,6 +1102,60 @@ tests:
         alertname: NodeCpuMissing
         exp_alerts: &missing
           - exp_labels: {severity: warning, node: n1}
-            exp_annotations: {summary: "The node n1 does not get more than 15 percent of its CPU time from the host, which does not show as steal. Stores and probes there may stall."}
+            exp_annotations: {summary: "The node n1 gets less than 85 percent of the time of its CPUs. The host does not run our virtual CPUs, and the kernel does not see it, so steal can show 0. Stores and probes there may stall. Compare with the other nodes. When only this one is short for hours, write to the provider."}
       - {eval_time: 50m, groupname: nodes, alertname: NodeCpuMissing, exp_alerts: *missing}
       - {eval_time: 50m, groupname: nodes, alertname: NodeCpuSteal, exp_alerts: []}
+
+  # As main-3 on 2026-12-31: one CPU at 70 percent. All others get at least 95 percent. The pod
+  # of node-exporter on n2 is replaced, and for 4 minutes both report. On n3 a new pod comes 6
+  # minutes after the old one. On n4 three scrapes are missing, and n5 is not scraped for 15.
+  - name: a host that runs a CPU for 70 percent, and nodes that only look like it
+    interval: 1m
+    input_series:
+      - series: 'node_cpu_seconds_total{namespace="observability",node="n1",cpu="0",mode="idle"}'
+        values: 0+42x90
+      - series: 'node_cpu_seconds_total{namespace="observability",node="n2",pod="old",cpu="0",mode="idle"}'
+        values: 0+57x34 _x56
+      - series: 'node_cpu_seconds_total{namespace="observability",node="n2",pod="new",cpu="0",mode="idle"}'
+        values: _x30 1710+57x60
+      - series: 'node_cpu_seconds_total{namespace="observability",node="n3",pod="old",cpu="0",mode="idle"}'
+        values: 0+57x30 _x60
+      - series: 'node_cpu_seconds_total{namespace="observability",node="n3",pod="new",cpu="0",mode="idle"}'
+        values: _x37 2109+57x53
+      - series: 'node_cpu_seconds_total{namespace="observability",node="n4",cpu="0",mode="idle"}'
+        values: 0+57x30 _x3 1938+57x56
+      - series: 'node_cpu_seconds_total{namespace="observability",node="n5",cpu="0",mode="idle"}'
+        values: 0+57x30 _x15 2622+57x44
+    alert_rule_test:
+      - eval_time: 30m
+        groupname: nodes
+        alertname: NodeCpuMissing
+        exp_alerts: *missing
+      - eval_time: 35m
+        groupname: nodes
+        alertname: NodeCpuMissing
+        exp_alerts: *missing
+      - eval_time: 40m
+        groupname: nodes
+        alertname: NodeCpuMissing
+        exp_alerts: *missing
+      - eval_time: 45m
+        groupname: nodes
+        alertname: NodeCpuMissing
+        exp_alerts: *missing
+      - eval_time: 50m
+        groupname: nodes
+        alertname: NodeCpuMissing
+        exp_alerts: *missing
+      - eval_time: 55m
+        groupname: nodes
+        alertname: NodeCpuMissing
+        exp_alerts: *missing
+      - eval_time: 60m
+        groupname: nodes
+        alertname: NodeCpuMissing
+        exp_alerts: *missing
+      - eval_time: 80m
+        groupname: nodes
+        alertname: NodeCpuMissing
+        exp_alerts: *missing

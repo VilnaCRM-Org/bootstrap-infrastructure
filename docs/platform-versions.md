@@ -259,7 +259,8 @@ the upstream release page.
 
 ## Age waivers
 
-PV007 has two exceptions, `age_waivers` at the top of `platform/versions.yaml`:
+PV007 had two exceptions, `age_waivers` at the top of `platform/versions.yaml`. Both ended on
+2026-12-31, when the releases were 14 days old, and their entries are deleted:
 
 - **Traefik v3.8.3** with chart 43.3.1 in the add-on `edge`, approved by the owner on
   2026-12-22: it is the latest version, it fixes three security advisories, and it had
@@ -267,7 +268,7 @@ PV007 has two exceptions, `age_waivers` at the top of `platform/versions.yaml`:
 - **cert-manager v1.21.4**, approved on 2026-12-27: it is the first version with the fix
   of CVE-2026-97054, and Kafka and Valkey in test wait for it.
 
-What the check does with them:
+What the check does with an entry:
 
 - Each names the add-on, the chart version, the sha256 of the upstream chart archive,
   every image with its digest, the release date, the approver, the approval date, the
@@ -279,13 +280,15 @@ What the check does with them:
   `scripts/platform_versions.py`. `adopted` keeps the true adoption date.
 - Renovate's `minimumReleaseAge` and every other rule stay as they are.
 
-**Remove both from 2026-12-31 on.** From that day the check prints a GitHub warning for
-each that names the entry to delete, and it still passes, so the date alone never turns
-`main` red. The release is then 14 days old, so the warning hides no risk. In one
-change, delete `age_waivers` and set `adopted` of `edge` and `cert-manager` to the date of
-that change. The second step is needed because PV007 compares `adopted` with
-`released`, and the first adoption stays younger than 14 days forever. A new
-version of either makes its waiver void, and the check then fails until the entry is deleted.
+**The end of a waiver.** From its end date on the check prints a GitHub warning that names
+the entry to delete, and it still passes, so the date alone never turns `main` red. The
+release is then 14 days old, so the warning hides no risk. One change deletes the entry and
+sets `adopted` of the add-on to the date of that change. The second step is needed because
+PV007 compares `adopted` with `released`, and the first adoption stays younger than 14 days
+forever. So `adopted` of `edge` and `cert-manager` is 2026-12-31, although Traefik runs since
+2026-12-22 and cert-manager since 2026-12-27. The tests of PV016 use both entries from
+`tests/fixtures/platform/age_waivers.yaml` with the present pins. The next version of either
+add-on makes them useless: remove the rule, `WAIVED_RELEASES` and the tests in that change.
 
 **Why the pinned digest is not the current tag.** The tag `traefik:v3.8.3` was pushed
 again on Docker Hub: on 2026-12-20 the official-images build added the `riscv64`

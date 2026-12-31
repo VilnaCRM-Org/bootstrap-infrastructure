@@ -11,7 +11,14 @@ text with a placeholder is left out, because a value stands in it. The collector
 such a text only when the message of a line is exactly the same. An operation, such as
 ``kafka.metadata``, is listed only from the gateway, where a call makes a failure.
 
-``make platform-log-names`` fetches the public repositories and writes the list.
+With ``--platform`` the list also holds what a record of the platform may name: the
+sentences of our own scripts (``platform_log_own``), the exceptions of Python, and the
+words of other programs in ``platform_log_programs.csv``. That file is made by hand from
+the pinned releases, and its rows ``upstream`` name the commits. Without a checkout the
+rows of the services stay as they are.
+
+``make platform-log-names`` fetches the public repositories and writes the list,
+``make platform-log-names-own`` writes only the rows of the platform again.
 """
 
 from __future__ import annotations
@@ -25,10 +32,26 @@ import sys
 from collections.abc import Iterable, Iterator
 from pathlib import Path, PurePosixPath
 
+import platform_log_own
 import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
 LIST = ROOT / "platform/addons/logs/files/names.csv"
+PROGRAMS = ROOT / "scripts/platform_log_programs.csv"
+# The kinds that come from the source of the services.
+SERVICE_KINDS = ("source", "crate", "file", "message", "module", "operation")
+# The exceptions of the standard library that our scripts can meet. A traceback ends
+# with such a name, and a script writes it when a call fails.
+EXCEPTIONS = """ArithmeticError AssertionError AttributeError BlockingIOError
+BrokenPipeError ConnectionAbortedError ConnectionError ConnectionRefusedError
+ConnectionResetError EOFError Exception FileExistsError FileNotFoundError HTTPError
+HTTPException ImportError IncompleteRead IndexError IsADirectoryError JSONDecodeError
+KeyError KeyboardInterrupt LookupError MemoryError ModuleNotFoundError NameError
+NotADirectoryError NotImplementedError OSError OverflowError PermissionError
+RecursionError RemoteDisconnected RuntimeError SSLCertVerificationError
+SSLEOFError SSLError SSLZeroReturnError StopIteration SyntaxError SystemExit
+TimeoutError TypeError URLError UnicodeDecodeError UnicodeEncodeError ValueError
+ZeroDivisionError gaierror""".split()
 # The server of website and crm. It comes as an image, so no Cargo.lock names it.
 EXTRA_CRATES = ("static_web_server",)
 FILE = re.compile(r"crates/(?:[a-z0-9_-]+/)+[a-z0-9_]+\.rs")
@@ -214,6 +237,36 @@ def names_of(
     return rows | {("crate", name) for name in found if CRATE.fullmatch(name)}
 
 
+def read_rows(path: Path) -> list[Row]:
+    """The rows of a list, without its head."""
+    with path.open(encoding="utf-8") as file:
+        return [(row["kind"], row["name"]) for row in csv.DictReader(file)]
+
+
+def platform_rows(root: Path = ROOT) -> set[Row]:
+    """The rows of the platform: its own scripts and the programs that it runs."""
+    return {
+        *platform_log_own.rows_of(root)[0],
+        *(("exception", name) for name in EXCEPTIONS),
+        *read_rows(PROGRAMS),
+    }
+
+
+def kept(path: Path) -> str:
+    """The list with the rows of the services as they are, and the others anew."""
+    rows = [row for row in read_rows(path) if row[0] in SERVICE_KINDS]
+    sources = [row for row in rows if row[0] == "source"]
+    return as_csv(sources, {*rows, *platform_rows()} - set(sources))
+
+
+def as_csv(sources: list[Row], rows: set[Row]) -> str:
+    """The rows in order, behind those that name the commits."""
+    text = io.StringIO()
+    writer = csv.writer(text, lineterminator="\n")
+    writer.writerows([("kind", "name"), *sources, *sorted(rows)])
+    return text.getvalue()
+
+
 def render(repositories: dict[str, Path], ref: str) -> str:
     """The list as CSV: where it comes from first, then the names in order."""
     rows: set[Row] = {("crate", name) for name in EXTRA_CRATES}
@@ -222,10 +275,7 @@ def render(repositories: dict[str, Path], ref: str) -> str:
         commit = git(folder, "rev-parse", ref).strip()
         sources.append(("source", f"{name}@{commit}"))
         rows |= names_of(folder, commit, name in MESSAGES, name == FAILURES)
-    text = io.StringIO()
-    writer = csv.writer(text, lineterminator="\n")
-    writer.writerows([("kind", "name"), *sources, *sorted(rows)])
-    return text.getvalue()
+    return as_csv(sources, rows)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -233,10 +283,17 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ref", default="HEAD")
     parser.add_argument("--out", type=Path, default=LIST)
-    parser.add_argument("checkouts", nargs="+", type=Path, metavar="checkout")
+    parser.add_argument("--platform", action="store_true")
+    parser.add_argument("checkouts", nargs="*", type=Path, metavar="checkout")
     args = parser.parse_args(argv)
-    text = render({path.name: path for path in args.checkouts}, args.ref)
-    args.out.write_text(text, encoding="utf-8")
+    if not args.checkouts and not args.platform:
+        parser.error("name a checkout, or use --platform")
+    if args.checkouts:
+        text = render({path.name: path for path in args.checkouts}, args.ref)
+        args.out.write_text(text, encoding="utf-8")
+    if args.platform:
+        text = kept(args.out)
+        args.out.write_text(text, encoding="utf-8")
     print(f"{text.count(chr(10)) - 1} rows in {args.out}")
     return 0
 

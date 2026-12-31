@@ -29,7 +29,7 @@ spec:
             workload: {{ . }}
             severity: warning
           annotations:
-            summary: Valkey did not answer the rate limiter of {{ . }}, so requests other than /api/health got a 503. One such failure aborts a canary.
+            summary: Valkey, the shared store of the rate limits and lockouts of {{ . }}, did not answer. PostgreSQL takes its place, so sign-in goes on. Only when that does not answer either do requests get a 503. One such failure aborts a canary.
         {{- end }}
         {{- end }}
 {{- end }}

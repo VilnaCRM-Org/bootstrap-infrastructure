@@ -8,13 +8,14 @@ seconds and only the standard library.
 
 from __future__ import annotations
 
+import csv
 import json
 import re
 import sys
 from collections.abc import Callable
 from typing import Any
 
-from masking_compare import FILE, HEAD, pinned, rules, run
+from masking_compare import CONFIG, FILE, HEAD, pinned, rules, run
 
 SIZE = 16_000
 COPIES = 5
@@ -22,6 +23,10 @@ COPIES = 5
 # Before the limits a list of 8000 numbers behind a name took 2600 ms.
 LIMIT_MS = 60
 LOOKUP = re.compile(r'get_enrichment_table_record\("names", .*?\) \?\? \{\}')
+# The rows of our own scripts, each of which is compared with a line.
+ROWS = re.compile(r'find_enrichment_table_records\("names", \{"kind": "(\w+)"\}\)')
+# A namespace of the platform, where the forms of all programs are tried.
+PLATFORM = "/var/log/pods/databases_web-1_0a1b/web/0.log"
 
 
 def packed(value: Any) -> str:
@@ -99,18 +104,32 @@ def shapes() -> dict[str, str]:
     for piece in pieces:
         found[f"many {piece!r}"] = (piece * SIZE)[:SIZE]
     found["token and many ' is'"] = "token" + " is" * 5000
+    # A line of our own scripts with values that look like all that is taken from one.
+    for piece in ["HTTP 503 (SlowDown) ", "Timeouts ", "* failed: ", "a", "error: "]:
+        found[f"error and many {piece!r}"] = ("error: " + piece * SIZE)[:SIZE]
     return found
+
+
+def listed(kind: str) -> str:
+    """An expression that gives the rows of a kind, as the list of names does."""
+    with CONFIG.with_name("names.csv").open(encoding="utf-8") as file:
+        rows = [row for row in csv.DictReader(file) if row["kind"] == kind]
+    return f"parse_json({json.dumps(json.dumps(rows))})"
 
 
 def main() -> int:
     """Measure every shape in both programs, and print the slow ones."""
     sent = [(name, line) for name, line in shapes().items() for _ in range(COPIES)]
-    # In a namespace that has both records.
-    records = [{"file": FILE, "message": HEAD + line} for _, line in sent]
+    # A service has both records, and the platform the longest rules.
+    steps = (("container_lines", FILE), ("safe_lines", FILE), ("safe_lines", PLATFORM))
     slow = 0
-    for step in ("container_lines", "safe_lines"):
+    for step, file in steps:
+        records = [{"file": file, "message": HEAD + line} for _, line in sent]
         # Only a running collector has the list of names. A lookup takes microseconds.
         program = LOOKUP.sub('parse_json("{}") ?? {}', rules(step))
+        program = ROWS.sub(lambda match: f"array({listed(match[1])} ?? null)", program)
+        # A line that gets no record is measured to its end too.
+        program = program.replace("{ abort }", "{ null }")
         program = f"began = now()\n{program}\nlast = now()\n"
         program += 'took = to_unix_timestamp(last, "microseconds")\n'
         program += (
@@ -120,7 +139,7 @@ def main() -> int:
         for (name, _), took in zip(sent, run(pinned(), program, records), strict=True):
             best[name] = min(best.get(name, 1e9), int(took) / 1000)
         most, name = max((took, shape) for shape, took in best.items())
-        print(f"{step}: at most {most:.1f} ms, {name}")
+        print(f"{step} of {file.split('/')[4]}: at most {most:.1f} ms, {name}")
         bad = {shape: took for shape, took in best.items() if took > LIMIT_MS}
         slow += len(bad)
         for shape, took in bad.items():

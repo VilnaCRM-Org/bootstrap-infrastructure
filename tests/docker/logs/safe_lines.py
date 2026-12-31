@@ -4,6 +4,7 @@ Runs the pinned Vector with ``files/collect.yaml`` on made-up lines of the servi
 one for each way past the masking that a review found, and random lines. No rule can
 find every secret, so this does not look for them. It checks that each field of each
 record is a number in its range, a word of a list, or a name of ``files/names.csv``.
+``platform_lines.py`` holds the lines of the programs of the platform.
 Needs Docker, half a minute and only the standard library.
 """
 
@@ -23,6 +24,8 @@ from pathlib import Path
 from typing import Any
 
 from masking_cases import PEM, SHA, TRACE, named
+from platform_lines import CLOSED as CLOSED_LINES
+from platform_lines import FIRST, LINES, NUMBER, WORD, Line, hostile
 
 ROOT = Path(__file__).resolve().parents[3]
 FILES = ROOT / "platform/addons/logs/files"
@@ -37,9 +40,8 @@ CONSOLE_FILE = "console.yaml"
 SECONDS = 90
 STAMP = "2026-12-28T10:00:00Z"
 OPEN = ("api-gateway", "crm", "user-service", "website")
-CLOSED = ("argocd", "databases", "edge", "kafka", "logs", "crm-evil")
-# An invented word and an invented number, which must not come out in any form.
-WORD = "Zorblat7quimby"
+CLOSED = ("core-service", "notification-service", "api-gateway-secrets", "crm-evil")
+# WORD and this invented number must not come out in any form.
 CODE = "zxq9hidden"
 # An invented login. It is put together here, because in one piece the secret scan takes
 # it for a real one.
@@ -52,7 +54,7 @@ TEXTS = (OURS, GATEWAY)
 EVENT = "a registration could not be stored"
 FIXED = {
     "kind": "safe",
-    "mask": "3",
+    "mask": "5",
     "node": "node-test",
     "container": "app",
     "stream": "stdout",
@@ -71,6 +73,13 @@ KINDS |= {"authentication", "permission_denied", "not_found", "conflict", "other
 KINDS |= {"invalid_data", "rejected", "overloaded", "canceled", "configuration"}
 KINDS |= {"panic", "invariant_broken"}
 LEVELS = {"trace", "debug", "info", "warn", "error"}
+# The answers of an S3 store that a record may name.
+S3_CODES = {"AccessDenied", "BadDigest", "EntityTooLarge", "ExpiredToken"}
+S3_CODES |= {"InternalError", "InvalidAccessKeyId", "InvalidArgument", "InvalidDigest"}
+S3_CODES |= {"InvalidRequest", "MethodNotAllowed", "NoSuchBucket", "NoSuchKey"}
+S3_CODES |= {"NotImplemented", "PreconditionFailed", "RequestTimeTooSkewed"}
+S3_CODES |= {"RequestTimeout", "ServiceUnavailable", "SignatureDoesNotMatch"}
+S3_CODES |= {"SlowDown", "TooManyRequests"}
 TRACE_FORM = re.compile(r"[0-9a-f]{32}")
 PLACE = "crates/service/src/main.rs"
 
@@ -248,10 +257,112 @@ def random_records(count: int = 3000) -> list[str]:
     return [line.replace("\n", " ") for line in found]
 
 
+def stamped(number: int) -> str:
+    """A time of its own for each line of the platform, to find its record again."""
+    return (
+        f"2026-12-28T{10 + number // 3600:02}:{number // 60 % 60:02}:{number % 60:02}Z"
+    )
+
+
+def platform_lines() -> list[Line]:
+    """The known lines, then every way past the masking in each kind of program."""
+    places = sorted({(line.namespace, line.container, line.stream) for line in LINES})
+    ways = [*WAYS, *random_records(60)]
+    more = [Line(a, b, text, None, c) for a, b, c in places for text in ways]
+    return [*LINES, *CLOSED_LINES, *hostile(), *more]
+
+
+def wrong_platform(record: dict[str, Any], names: dict[str, set[str]]) -> list[str]:
+    """The fields of a record of the platform that are not made of known parts."""
+    checks = {
+        "kind": record.get("kind") == "safe",
+        "mask": record.get("mask") == FIXED["mask"],
+        "node": record.get("node") == FIXED["node"],
+        "namespace": record.get("namespace") in {line.namespace for line in LINES},
+        "pod": record.get("pod") == "case-1",
+        "container": record.get("container") in {line.container for line in LINES}
+        or record.get("container", "").startswith(FIRST),
+        "stream": record.get("stream") in {"stdout", "stderr"},
+        "timestamp": bool(re.fullmatch(r"[0-9TZ:-]{20}", record.get("timestamp", ""))),
+        "message": record.get("message") == message_of(record),
+        "level": record.get("level") in {"warn", "error"},
+        "withheld": record.get("withheld", "no start") == "no start",
+        "status": record.get("status", 200) in range(100, 600),
+        "module": record.get("module", "sqlx") in names["module"] | names["crate"],
+        "component": record.get("component", "postgres") in names["component"],
+        "source_file": record.get("source_file", PLACE)
+        in names["file"] | names["gofile"] | names["script"],
+        "source_line": record.get("source_line", 1) in range(1, 100_000),
+        "event": record.get("event", "error: *")
+        in names["sentence"] | names["sentinel"],
+        "reason": record.get("reason", "* failed: *") in names["reason"],
+        "exception": record.get("exception", "OSError") in names["exception"],
+        "error_code": record.get("error_code", "SlowDown") in S3_CODES,
+        "sql_state": record.get("sql_state", "23505") in names["sqlstate"],
+        "unlisted": record.get("unlisted", True) is True,
+    }
+    return [name for name, right in checks.items() if not right] + [
+        name for name in record if name not in checks
+    ]
+
+
+def platform_problems(lines: list[Line], found: list[dict[str, Any]]) -> list[str]:
+    """Everything that is wrong with the records of the platform."""
+    names = listed()
+    result = []
+    records = {(item["namespace"], item["timestamp"]): item for item in found}
+    if len(records) != len(found):
+        result.append("a line of the platform has two records")
+    for record in found:
+        text = json.dumps(record)
+        if bad := wrong_platform(record, names):
+            result.append(f"{bad} in {text}")
+        if any(secret in text for secret in (WORD, NUMBER, CODE)):
+            result.append(f"a value came out: {text}")
+    fixed = {*FIXED, "timestamp", "namespace", "pod", "message", "withheld"}
+    for number, line in enumerate([*lines[: len(LINES)], *CLOSED_LINES]):
+        record = records.get((line.namespace, stamped(number)))
+        kept = record and {k: v for k, v in record.items() if k not in fixed}
+        if kept != line.record:
+            result.append(
+                f"{line.namespace}: not {line.record} but {kept} of {line.text}"
+            )
+        if record:
+            result += wrong_origin(record, line, first(lines, number))
+    if not {"no start"} & {record.get("withheld") for record in found}:
+        result.append("no first line of a file has a record")
+    starts = [item for item in found if item["container"].startswith(FIRST)]
+    if not starts or any(item.get("withheld") != "no start" for item in starts):
+        result.append("a hostile first line did not go the way of a first line")
+    return result
+
+
+def wrong_origin(record: dict[str, Any], line: Line, start: bool) -> list[str]:
+    """What a record says wrongly about the file of its line and its place in it."""
+    checks = {
+        "container": record.get("container") == line.container,
+        "stream": record.get("stream") == line.stream,
+        "withheld": (record.get("withheld") == "no start") == start,
+    }
+    return [
+        f"{line.namespace}: a wrong {name} of {line.text}"
+        for name, right in checks.items()
+        if not right
+    ]
+
+
+def first(lines: list[Line], number: int) -> bool:
+    """Whether a line is the first of its stream in the file of its container."""
+    before = {(a.namespace, a.container, a.stream) for a in lines[:number]}
+    line = lines[number]
+    return (line.namespace, line.container, line.stream) not in before
+
+
 def message_of(record: dict[str, Any]) -> str:
     """The message that the collector puts together from the other fields."""
     names = ("level", "withheld", "status", "module", "source_file", "event")
-    names += ("operation", "dependency", "error_kind")
+    names = (*names[:4], "component", *names[4:], "reason", "operation", "dependency")
+    names += ("error_kind", "sql_state", "exception", "error_code")
     return " ".join(str(record[name]) for name in names if name in record) or "line"
 
 
@@ -305,14 +416,29 @@ def write(pods: Path, namespace: str, lines: list[str]) -> None:
     (folder / "0.log").write_text(body, encoding="utf-8")
 
 
-def collect(image: str, sent: dict[str, list[str]]) -> dict[str, list[dict[str, Any]]]:
+def write_platform(pods: Path, lines: list[Line]) -> None:
+    """One file for each container, and no line in front: a Job writes none either."""
+    for number, line in enumerate(lines):
+        # The collector knows its own log by the name of the pod.
+        pod = "vector-1" if line.container == "vector" else "case-1"
+        folder = pods / f"{line.namespace}_{pod}_0a1b" / line.container
+        folder.mkdir(parents=True, exist_ok=True)
+        with (folder / "0.log").open("a", encoding="utf-8") as file:
+            file.write(f"{stamped(number)} {line.stream} F {line.text}\n")
+
+
+def collect(
+    image: str, sent: dict[str, list[str]], platform: list[Line]
+) -> dict[str, list[dict[str, Any]]]:
     """The safe records of each namespace, in the order of the lines."""
     folder = Path(tempfile.mkdtemp(prefix=NAME))
     want = sum(len(sent[name]) + 1 for name in OPEN)
+    want += sum(line.record is not None for line in platform)
     try:
         folder.chmod(0o755)
         for namespace, lines in sent.items():
             write(folder / "pods", namespace, lines)
+        write_platform(folder / "pods", platform)
         (folder / CONSOLE_FILE).write_text(CONSOLE, encoding="utf-8")
         argv = ["run", "--detach", "--name", NAME, "--network", "none"]
         argv += ["--env", f"VECTOR_NODE_NAME={FIXED['node']}"]
@@ -331,9 +457,11 @@ def collect(image: str, sent: dict[str, list[str]]) -> dict[str, list[dict[str, 
         while time.monotonic() < deadline and text.count("\n") < want:
             time.sleep(1)
             text = docker("logs", NAME)
-        # A line of a closed namespace would come now.
-        time.sleep(2)
-        text = docker("logs", NAME)
+        # A line of a closed namespace would come now, and the hostile ones too.
+        before = ""
+        while time.monotonic() < deadline and text != before:
+            time.sleep(3)
+            before, text = text, docker("logs", NAME)
     finally:
         with contextlib.suppress(subprocess.CalledProcessError):
             docker("rm", "--force", "--volumes", NAME)
@@ -386,7 +514,11 @@ def main() -> int:
         GATEWAY: [*known, *WAYS, *random_records(1000), *named()],
         **dict.fromkeys(CLOSED, known),
     }
-    found = problems(sent, collect(image, sent))
+    platform = platform_lines()
+    records = collect(image, sent, platform)
+    ours = {line.namespace for line in LINES}
+    shown = [item for name in ours for item in records.pop(name, [])]
+    found = [*problems(sent, records), *platform_problems(platform, shown)]
     print(
         "\n".join(["FAIL", *(line[:500] for line in found[:40])]) if found else "PASS"
     )

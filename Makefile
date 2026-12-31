@@ -169,7 +169,7 @@ VECTOR_IMAGE = ghcr.io/vectordotdev/vector:0.63.0-distroless-static@sha256:44d58
 PLATFORM_LOGS = platform/addons/logs
 FLAG_EVENTS = charts/flag-events
 
-.PHONY: test-platform-logs test-platform-logs-start test-platform-logs-split test-platform-logs-safe platform-log-names test-platform-logs-reader test-platform-metrics-view test-flag-events
+.PHONY: test-platform-logs test-platform-logs-start test-platform-logs-split test-platform-logs-safe platform-log-names platform-log-names-own test-platform-logs-reader test-platform-metrics-view test-flag-events
 .PHONY: test-platform-tree test-platform-tenancy test-platform-cluster
 test-platform-tree: ## Check the platform tree offline (PT001-PT014, PT017), size the database connections and run its unit tests at 100% coverage.
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_tree.py check
@@ -213,7 +213,10 @@ platform-log-names: ## Make the list of names that a safe log record may hold, f
 	mkdir -p .artifacts/log-names
 	for name in user-service api-gateway-service; do \
 		git clone --quiet --depth 1 --no-checkout "https://github.com/VilnaCRM-Org/$$name" ".artifacts/log-names/$$name" || exit 1; done
-	python3 ./scripts/platform_log_names.py .artifacts/log-names/user-service .artifacts/log-names/api-gateway-service
+	python3 ./scripts/platform_log_names.py --platform .artifacts/log-names/user-service .artifacts/log-names/api-gateway-service
+
+platform-log-names-own: ## Write the rows of the platform in that list again, from the scripts of the add-ons and scripts/platform_log_programs.csv. Needs no network.
+	python3 ./scripts/platform_log_names.py --platform
 
 test-platform-logs-reader: ## Ask for log lines through the proxy of the readers, with the pinned store and proxy: only safe records come back.
 	python3 ./tests/docker/logs/reader.py

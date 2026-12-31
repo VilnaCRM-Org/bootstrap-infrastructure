@@ -1,43 +1,5 @@
 # Platform pin file; see docs/platform-versions.md. helm and kubeconform pins verified against upstream checksums on 2026-12-17; kubectl, k3d, kind, node images and the argocd add-on verified on 2026-12-17 UTC; syft, buildx and build images verified on 2026-12-17; cosign verified against the release checksums on 2026-12-20; cloudflared verified against the release notes checksums and the cloudflared add-on image digest against the registry on 2026-12-21.
 schema_version: 1
-# One-time exceptions to the 14-day age rule PV007; docs/platform-versions.md, "Age
-# waivers". Each fits exactly one release. A new version needs none after 14 days.
-age_waivers:
-  - addon: edge
-    chart:
-      version: 43.3.1
-      archive_sha256: dab046af32b64911ab9be7f5406aefef7547f6a47b226362967c56577a9d4142
-    images:
-      - name: docker.io/traefik
-        tag: v3.8.3
-        digest: sha256:06107e29a84b949f5c194b49407c5d09370ebc7e43d4fb1ae2b4652231cf7fb7
-    released: 2026-12-17
-    approved_by: Kravalg
-    approved: 2026-12-22
-    reason: Latest version with security fixes (three advisories); it already passed the k3d edge harness.
-    expires: 2026-12-31
-  - addon: cert-manager
-    chart:
-      version: v1.21.4
-      archive_sha256: 5c5c7bc9ef81192ea5b4e3f32cf5d1524557d39c26b86ef4f3ebd96429750ae2
-    images:
-      - name: quay.io/jetstack/cert-manager-controller
-        tag: v1.21.4
-        digest: sha256:797e6681925f16de9db1661c1aa59404ee47588e0a0a2ab2223a5747bc81a287
-      - name: quay.io/jetstack/cert-manager-webhook
-        tag: v1.21.4
-        digest: sha256:28d1af89de94754473c10924624a9089cf6eaaf5881e119ec2ea89a53ce71924
-      - name: quay.io/jetstack/cert-manager-cainjector
-        tag: v1.21.4
-        digest: sha256:453ca3e493397081a3331ae22109eda02c37cda0f6798d6117c2645f3127f520
-      - name: quay.io/jetstack/cert-manager-acmesolver
-        tag: v1.21.4
-        digest: sha256:f057492e8473fdb09018bd534fa293dfe554356a90a0e753b3bdd3b680a7c3fa
-    released: 2026-12-17
-    approved_by: Kravalg
-    approved: 2026-12-27
-    reason: First version with the fix of CVE-2026-97054; Kafka and Valkey in test wait for it.
-    expires: 2026-12-31
 tools:
   helm:
     version: 3.22.1
@@ -237,7 +199,7 @@ addons:
       version: v1.21.4
       digest: sha256:6f717bb561d395a8557fee98e83f5dbd452024dfcd2b13a8412b9cc08baeb9f3
     released: 2026-12-17
-    adopted: 2026-12-27
+    adopted: 2026-12-31
     images:
       - name: quay.io/jetstack/cert-manager-controller
         # renovate: datasource=docker depName=quay.io/jetstack/cert-manager-controller addon=cert-manager
@@ -474,7 +436,7 @@ addons:
       path: platform/addons/observability
       # renovate: datasource=helm registryUrl=https://victoriametrics.github.io/helm-charts depName=victoria-metrics-operator addon=observability
       version: 0.69.0
-      digest: sha256:72a6eed1018f608033bde5f831d60a9dbc6e12a47a6b776e7d31a70d95ce1de6
+      digest: sha256:948ab8395514f70e888b4f6b1fae602a4e0ea99c338adad770d5b68f3892662d
     released: 2026-11-27
     adopted: 2026-12-22
     images:
@@ -540,7 +502,7 @@ addons:
       path: platform/addons/logs
       upstream: false
       version: 0.1.0
-      digest: sha256:de4256b2c976dc73ad53c4e7d27084d6e313a823b3abde7bf491e88a8798ae29
+      digest: sha256:c07faf8d3791a1f7e19709da6d0ed381e0bf442ba628ef5be7e8391e218a0a7c
     released: 2026-11-30
     adopted: 2026-12-27
     images:
@@ -580,7 +542,7 @@ addons:
       version: 43.3.1
       digest: sha256:32c62473266a3591efba153405f7a468cc956eafa8dbd90c65cab86b1b75608a
     released: 2026-12-17
-    adopted: 2026-12-22
+    adopted: 2026-12-31
     images:
       - name: docker.io/traefik
         # renovate: datasource=docker depName=docker.io/traefik addon=edge
@@ -786,7 +748,7 @@ addons:
       path: platform/addons/backup-copy
       upstream: false
       version: 0.1.0
-      digest: sha256:c7782098fe6b12b98efa36366116a6c1455c0788b5e5b442a2159b95dc291e9b
+      digest: sha256:41ca0b111ab72000e17252013377cdd4c82b2169cccfd35ffa3f32b39434f40d
     released: 2026-12-09
     adopted: 2026-12-27
     images:
@@ -814,7 +776,7 @@ addons:
       path: platform/addons/restore-drill
       upstream: false
       version: 0.1.0
-      digest: sha256:d8201cde006a59dad5e51f370f2f9335afa98cfc6baff957e938560dfccda538
+      digest: sha256:29e6e5dccbb3de137bcda8c457d0b445b38ac938f2b5c282fa07a093aa30a121
     released: 2026-12-10
     adopted: 2026-12-27
     images:

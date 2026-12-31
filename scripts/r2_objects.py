@@ -128,7 +128,7 @@ def _parse_listing(body: bytes) -> tuple[list[Item], str]:
     """Return the objects of one page and the token of the next one."""
     # The answer comes from R2 over TLS; a DTD, the way to an entity attack, is refused.
     if b"<!DOCTYPE" in body:
-        raise R2Error("the listing has a document type")
+        raise R2Error("the listing is not readable: it has a document type")
     try:
         root = ElementTree.fromstring(body)  # nosec B314
         items = [
@@ -145,7 +145,7 @@ def _parse_listing(body: bytes) -> tuple[list[Item], str]:
     more = _text(root, "IsTruncated") == "true"
     token = _text(root, "NextContinuationToken")
     if more and not token:
-        raise R2Error("the listing ends without its next page")
+        raise R2Error("the listing is not readable: its next page is missing")
     return items, token if more else ""
 
 
@@ -229,7 +229,10 @@ class Bucket:
             failure.status = error.code
             raise failure from None
         except (OSError, http.client.HTTPException) as error:
-            raise R2Error(f"{what} failed: {type(error).__name__}") from None
+            # urllib hides an error of the connection, such as a timeout, in a URLError.
+            inner = getattr(error, "reason", None)
+            cause = inner if isinstance(inner, Exception) else error
+            raise R2Error(f"{what} failed: {type(cause).__name__}") from None
 
     def items(self, prefix: str = "") -> Iterator[Item]:
         """Yield every object below a prefix."""
